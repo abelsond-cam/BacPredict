@@ -1,6 +1,14 @@
 # BacPredict — project state
 
-> **Last verified: 2026-11-20 @ `23ebf7d`** (branch `refactor/consolidate-engine`).
+> **Last verified: 2026-11-26 @ `fe5868e`** (branch `refactor/consolidate-engine`).
+>
+> **Verification scope, this pass (2026-11-26, fifth): §3.7 only — the cross-species PsA ladder,
+> rungs 1 and 2.** Every number read on CSD3 from the artifact named beside it: the ten
+> `cross_species_psaonly_v2/models/<drug>/results.json` and their `eval_scores*.npz`, the ten v1
+> counterparts under `paeruginosa/models/`, and the `*_split.csv` of both arms (ST identity and the
+> v1 ⊆ v2 subset check read from the tables' `st_key` and `split` columns). Paired deltas recomputed
+> from the npz score files, not copied from any panel. **Rung 3 was still training and is recorded as
+> in flight, with no numbers of record. Nothing else was re-verified this pass.**
 >
 > **Verification scope, this pass (2026-11-20, fourth): §3.1 the first cohort-scale attribution
 > result only**, at `23ebf7d`. Every number read from the four tables under
@@ -1617,6 +1625,124 @@ Later: the AMR-GNN-cut benchmark, ANI thinning, and causal attribution of the pr
 
 **Owns.** `engine/ast_labels/{breakpoints,ast_tests,build_binary_ast_labels}.py`,
 `engine/ast_labels/eucast_v15_breakpoints.csv`, `apps/pa/`.
+
+---
+
+### 3.7 Cross-species AMR ladder — PsA v1 → PsA v2 → balanced cross-species
+
+**Status.** A three-rung ladder answering one question of David's: *can cross-species training data
+improve* P. aeruginosa*-specific prediction?* **Rung 1** (v1 PsA-only) and **rung 2** (v2 PsA-only, the
+same task on a larger PsA cohort) are **complete, 10 drugs each**. **Rung 3** (v2 balanced cross-species
+— PsA + Enterobacterales) is **training**, 10 drugs, epoch 3.0–10.5 of a 40-epoch cap, every one still
+improving (0–2 evaluations past its best). **Only PsA holdout AUROC is reported**, for cells with n > 100;
+rung 3's mixed-species validation AUROC is *not* comparable to rungs 1–2 and must never be quoted against
+them.
+
+All three rungs are the same trainer and the same hyperparameters —
+`macwiatrak/bacformer-large-masked-complete-genomes`, bf16 master weights, mask-mean pooling, lr 1.5e-4,
+batch 1 × grad-accum 8, seed 1, 40-epoch cap. Rungs 2 and 3 use `early_stopping_patience=30` at one
+evaluation per half-epoch (= 15 epochs of patience); rung 1 used patience 15 at one evaluation per
+~2.1 epochs. The LR-decay horizon is `min(max_steps, steps_per_epoch × 40)` in every rung, so the
+schedule *shape* is identical.
+
+**Numbers of record — rung 2, v2 PsA-only.** Read from
+`$R/amr_prediction/processed/cross_species_psaonly_v2/models/<drug>/results.json` (`holdouts.holdout`
+and `holdouts.holdout_st`). Split tables: `.../cross_species_psaonly_v2/splits/<drug>_split.csv`.
+
+| Drug | n | prev | AUROC | AUPRC | sens | spec | bal acc | ST155 AUROC (n) |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| tobramycin | 1,092 | 0.350 | 0.9406 | 0.9148 | 0.835 | 0.948 | 0.891 | 0.9116 (113) |
+| imipenem | 1,122 | 0.619 | 0.9152 | 0.9427 | 0.875 | 0.862 | 0.868 | 0.8721 (106) |
+| amikacin | 1,200 | 0.215 | 0.8946 | 0.7895 | 0.601 | 0.963 | 0.782 | 0.6792 (117) |
+| levofloxacin | 789 | 0.559 | 0.8860 | 0.9162 | 0.846 | 0.756 | 0.801 | 0.8305 (172) |
+| meropenem | 1,507 | 0.428 | 0.8809 | 0.8528 | 0.780 | 0.809 | 0.794 | 0.7778 (207) |
+| ciprofloxacin | 1,393 | 0.633 | 0.8659 | 0.9259 | 0.861 | 0.624 | 0.742 | 0.8316 (123) |
+| piperacillin-tazobactam | 1,199 | 0.540 | 0.8601 | 0.8854 | 0.728 | 0.844 | 0.786 | 0.5559 (106) |
+| ceftazidime | 1,472 | 0.463 | 0.8268 | 0.8101 | 0.779 | 0.733 | 0.756 | 0.7031 (205) |
+| cefepime | 1,019 | 0.501 | 0.8204 | 0.8283 | 0.716 | 0.762 | 0.739 | 0.7055 (182) |
+| aztreonam | 1,097 | 0.449 | 0.7552 | 0.7572 | 0.663 | 0.715 | 0.689 | 0.6236 (99) |
+
+**Mean holdout AUROC 0.8646** over ten drugs (range 0.7552–0.9406). **All ten early-stopped at patience
+30**, reaching epoch 19.96–23.50; none hit the step cap, none was truncated by a wall.
+
+**Numbers of record — rung 1 → 2, paired.** Both arms' `eval_scores.npz` restricted to the genomes
+**both** held out (v1 `$R/amr_prediction/processed/paeruginosa/models/<drug>/`, v2 as above). v1→v2 split
+assignment is stable by construction: the v2 tables were built with `--pin-from` against v1, so v1's
+holdout ⊆ v2's holdout and no v1 holdout genome moved into v2 training.
+
+| Drug | shared n | v1 | v2 | Δ |
+|---|--:|--:|--:|--:|
+| piperacillin-tazobactam | 386 | 0.7529 | 0.8339 | +0.0810 |
+| amikacin | 464 | 0.7900 | 0.8588 | +0.0688 |
+| cefepime | 229 | 0.7138 | 0.7672 | +0.0534 |
+| ciprofloxacin | 619 | 0.8173 | 0.8564 | +0.0392 |
+| levofloxacin | 292 | 0.8227 | 0.8462 | +0.0235 |
+| ceftazidime | 543 | 0.7484 | 0.7692 | +0.0208 |
+| tobramycin | 507 | 0.9325 | 0.9437 | +0.0112 |
+| imipenem | 410 | 0.8845 | 0.8910 | +0.0065 |
+| meropenem | 527 | 0.8098 | 0.8153 | +0.0056 |
+| aztreonam | 357 | 0.7456 | 0.7113 | −0.0343 |
+
+**Mean +0.0276, nine of ten positive.** The gain is largest where v1 was weakest and ~zero where v1 was
+already strong.
+
+**⚠ A headline v1-vs-v2 comparison overstates this.** v2 scores 0.8860 on its full 789-genome levofloxacin
+holdout but 0.8462 on the 292 v1 also held out — the genomes v2 *added* to the holdout are easier. The
+naive difference (+0.063) is 2.7× the honest paired one (+0.024). **Always compare rungs on shared
+genomes.**
+
+**Numbers of record — ST155 generalisation (rung 1 → 2).** `eval_scores_holdout_st.npz`, both arms.
+**The held-out ST is `paeruginosa:155` in rung 1, rung 2 and rung 3 alike**, and v1's ST holdout is a
+perfect subset of v2's (0 genomes in v1 not in v2), so this is a like-for-like test of out-of-lineage
+generalisation on identical genomes.
+
+| Drug | n (R / S) | v1 | v2 | Δ |
+|---|--:|--:|--:|--:|
+| levofloxacin | 54 (42 / 12) | 0.6865 | 0.9008 | +0.2143 |
+| ciprofloxacin | 78 (56 / 22) | 0.6615 | 0.8182 | +0.1567 |
+| amikacin | 75 (7 / 68) | 0.5924 | 0.7416 | +0.1492 |
+| imipenem | 69 (48 / 21) | 0.7649 | 0.8710 | +0.1062 |
+| meropenem | 75 (20 / 55) | 0.6673 | 0.7382 | +0.0709 |
+| tobramycin | 75 (26 / 49) | 0.9819 | 0.9545 | −0.0275 |
+| ceftazidime | 77 (33 / 44) | 0.6856 | 0.6391 | −0.0465 |
+| cefepime | 47 (25 / 22) | 0.6664 | 0.6055 | −0.0609 |
+| aztreonam | 66 (21 / 45) | 0.6899 | 0.5894 | −0.1005 |
+| piperacillin-tazobactam | 66 (36 / 30) | 0.6796 | 0.5282 | −0.1514 |
+
+**Five of ten positive.** The unweighted mean (+0.0310) is carried by the two smallest minority-class
+drugs; pooling all ten drugs' scores (n = 682; 314 R, 368 S) gives **0.8164 → 0.8049, Δ −0.0115**
+(95% CI −0.0416 to +0.0181), and weighting each drug by its minority-class count gives ≈ +0.002.
+**More PsA data did not improve out-of-lineage generalisation to ST155.** Per-drug minority classes are
+7–33 genomes, so each per-drug figure is imprecise and the swings are large in both directions.
+
+**In flight.** Rung 3 (balanced) — 10 GPU jobs, 36 h walls, resumed by segment under
+`setup/.../resume_xspecies.sh` with `MAX_SEGMENTS=6`. A probe job scores rung 3's **current best**
+checkpoints on the PsA rows only (`load_splits(..., species="paeruginosa")` on the balanced split table,
+whose PsA rows are byte-identical to rung 2's), writing
+`$R/amr_prediction/processed/cross_species_cabbage_v2_balanced/psa_probe/psa_scores.json`.
+
+**Next.** (a) Read rung 3's PsA numbers against the matched-epoch rung 2 baseline; (b) when rung 3
+completes, the paired rung 2 → 3 comparison on shared PsA genomes — the actual answer to the cross-species
+question; (c) decide where MIC-vs-binary modelling and phylogenetic thinning enter.
+
+**Caveats.**
+
+- **`best_model_checkpoint` and the early-stopping counter disagree by design.** HF updates the best
+  checkpoint on *any* improvement but resets patience only on one exceeding `early_stopping_threshold`
+  (0.005). "Evaluations since the best checkpoint" therefore **undercounts** patience, and a run that
+  looks like it stopped short (rung 2: cefepime 28, pip-tazo 27, ceftazidime 19 of 30) in fact stopped
+  correctly. Replay the counter before concluding a run was truncated.
+- **Rung 3's `.err` AUROC is mixed-species.** It reads ~0.92–0.96 against rung 2's ~0.86 and means
+  something different. Only the `by_species` block of its holdout report, or the PsA-restricted probe, is
+  comparable.
+- **Rung 1 and rung 2 differ in evaluation cadence** (every ~2.1 epochs vs every 0.5), so rung 2 selects
+  its best checkpoint off a four-times finer grid — a small bias in rung 2's favour. All other
+  hyperparameters are identical; rung 1 reached epoch 23.5–40, so it was not undertrained.
+- **ST155 cells are small** (47–78 genomes, 7–33 in the minority class). Treat any single-drug ST155
+  movement as a lead, not a result.
+
+**Owns.** `$R/amr_prediction/processed/{paeruginosa,cross_species_psaonly_v2,cross_species_cabbage_v2_balanced}/`;
+`engine/splits/build_amr_holdout_splits.py` (`--pin-from`, `--holdout-st`).
 
 ---
 
