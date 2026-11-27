@@ -37,7 +37,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import average_precision_score, roc_auc_score
 from sklearn.preprocessing import StandardScaler
 
-from gene_array_lasso.group_spec import EMB_DIM, GroupLayout, uniform_block_layout
+from bacpredict.gene_array_lasso.group_spec import EMB_DIM, GroupLayout, uniform_block_layout
 
 CAUSAL_HINTS = {
     "tetracycline": ["tet"],
@@ -63,14 +63,17 @@ def load_array(array_dir: Path, drug: str) -> tuple[sparse.csr_matrix, pd.DataFr
     return Xk, samples[keep].reset_index(drop=True), genes
 
 
-def build_estimator(layout: GroupLayout, alpha: float, tau: float, max_iter: int, tol: float) -> GeneralizedLinearEstimator:
+def build_estimator(
+    layout: GroupLayout, alpha: float, tau: float, max_iter: int, tol: float
+) -> GeneralizedLinearEstimator:
     """The skglm sparse-group-lasso estimator. ``tau`` = per-feature L1 weight (small = conservative)."""
     wg = np.sqrt(layout.block if layout.block else 1.0) * np.ones(layout.n_groups)
     wf = tau * np.ones(layout.n_features)
     return GeneralizedLinearEstimator(
         datafit=QuadraticGroup(grp_ptr=layout.grp_ptr, grp_indices=layout.grp_indices),
-        penalty=WeightedL1GroupL2(alpha=alpha, weights_groups=wg, weights_features=wf,
-                                  grp_ptr=layout.grp_ptr, grp_indices=layout.grp_indices),
+        penalty=WeightedL1GroupL2(
+            alpha=alpha, weights_groups=wg, weights_features=wf, grp_ptr=layout.grp_ptr, grp_indices=layout.grp_indices
+        ),
         # fit_intercept=False: skglm's QuadraticGroup sparse path mis-shapes w vs the penalty weights when an
         # intercept is added. We instead center y (below) — the offset is irrelevant to AUROC ranking anyway.
         solver=GroupBCD(max_iter=max_iter, tol=tol, ws_strategy="fixpoint", fit_intercept=False, verbose=0),
@@ -106,9 +109,15 @@ def fit_path(X, y, layout, alphas, tau, max_iter, tol) -> list[dict]:
             converged = not any(issubclass(c.category, ConvergenceWarning) for c in caught)
         coef = np.asarray(est.coef_).ravel()
         gnorms = np.array([np.linalg.norm(coef[layout.columns(g)]) for g in range(layout.n_groups)])
-        out.append({"alpha": float(a), "converged": bool(converged),
-                    "n_selected": int((gnorms > 1e-8).sum()), "coef": coef,
-                    "intercept": float(np.atleast_1d(est.intercept_)[0]) if est.intercept_ is not None else 0.0})
+        out.append(
+            {
+                "alpha": float(a),
+                "converged": bool(converged),
+                "n_selected": int((gnorms > 1e-8).sum()),
+                "coef": coef,
+                "intercept": float(np.atleast_1d(est.intercept_)[0]) if est.intercept_ is not None else 0.0,
+            }
+        )
     return out
 
 
@@ -120,11 +129,13 @@ def score(coef, intercept, X, y) -> dict:
 
 def mean_pool_baseline(Xtr, ytr, Xev, yev, layout) -> dict:
     """Genome mean-pool comparator: mean of present gene-blocks → 960-vec → logistic regression."""
+
     def pool(X):
         n_genes = layout.n_groups
         B = np.asarray(X.todense()).reshape(X.shape[0], n_genes, EMB_DIM)
         present = (np.abs(B).sum(2) > 0).sum(1, keepdims=True)
         return B.sum(1) / np.clip(present, 1, None)
+
     sc = StandardScaler().fit(pool(Xtr))
     lr = LogisticRegression(max_iter=2000).fit(sc.transform(pool(Xtr)), ytr)
     p = lr.predict_proba(sc.transform(pool(Xev)))[:, 1]
@@ -146,8 +157,16 @@ def causal_hits(sel: pd.DataFrame, drug: str) -> list[dict]:
         return []
     txt = (sel["gene"].astype(str) + " " + sel.get("annotation", "").astype(str)).str.lower()
     hit = sel[txt.apply(lambda t: any(h in t for h in hints))]
-    return [{"rank": int(i), "gene": r["gene"], "annotation": r.get("annotation", ""),
-             "coef_norm": float(r["coef_norm"]), "prevalence": float(r["prevalence"])} for i, r in hit.iterrows()]
+    return [
+        {
+            "rank": int(i),
+            "gene": r["gene"],
+            "annotation": r.get("annotation", ""),
+            "coef_norm": float(r["coef_norm"]),
+            "prevalence": float(r["prevalence"]),
+        }
+        for i, r in hit.iterrows()
+    ]
 
 
 def run_smoke(array_dir: Path, drug: str, n_genomes: int, tau: float, max_iter: int, tol: float) -> None:
@@ -169,6 +188,7 @@ def run_smoke(array_dir: Path, drug: str, n_genomes: int, tau: float, max_iter: 
 
     def support(c):  # which genes are selected (group-norm > 0)
         return frozenset(g for g in range(layout.n_groups) if np.linalg.norm(c[layout.columns(g)]) > 1e-8)
+
     scale = max(np.abs(coef64).max(), 1e-12)
     # "doesn't move the solution" = identical selected support AND coefficients close in RELATIVE terms.
     f32_rel = float(np.abs(coef64 - cf).max() / scale)
@@ -176,8 +196,10 @@ def run_smoke(array_dir: Path, drug: str, n_genomes: int, tau: float, max_iter: 
     gate4 = bool(np.allclose(coef64, cd, atol=1e-6))
     print(f"GATE1 duality gap closes (not max_iter): {gate1}")
     print("GATE2 group indexing: see tests/gene_array_lasso/test_group_indexing.py (run pytest)")
-    print(f"GATE3 float32 doesn't move solution: {gate3}  (same support={support(coef64)==support(cf)}, "
-          f"max rel|diff|={f32_rel:.2e})")
+    print(
+        f"GATE3 float32 doesn't move solution: {gate3}  (same support={support(coef64) == support(cf)}, "
+        f"max rel|diff|={f32_rel:.2e})"
+    )
     print(f"GATE4 sparse==dense coef: {gate4}  (max|diff| {np.abs(coef64 - cd).max():.2e})")
     sel = selected_genes(coef64, genes, layout)
     print(f"selected {len(sel)} genes; top: {sel['gene'].head(8).tolist()}")
@@ -199,8 +221,17 @@ def _cols(M, cols):
     return M if cols is None else M[:, cols]
 
 
-def run_fit(array_dir: Path, drug: str, out_dir: Path, n_alphas: int, tau: float, max_iter: int, tol: float,
-            dense: bool = False, min_gene_prev: float = 0.0) -> None:
+def run_fit(
+    array_dir: Path,
+    drug: str,
+    out_dir: Path,
+    n_alphas: int,
+    tau: float,
+    max_iter: int,
+    tol: float,
+    dense: bool = False,
+    min_gene_prev: float = 0.0,
+) -> None:
     """Full warm-started fit with optional prevalence gene-filter and dense/sparse mode.
 
     ``min_gene_prev`` keeps only genes above that prevalence (e.g. >0.15 shell, >0.90 core); ``dense`` fits the
@@ -222,15 +253,23 @@ def run_fit(array_dir: Path, drug: str, out_dir: Path, n_alphas: int, tau: float
         if int(Xs.nnz) > MAX_TRAIN_NNZ:  # cap train nnz under skglm's 2^31 limit (stratified subsample)
             frac = MAX_TRAIN_NNZ / float(Xs.nnz)
             rng, ytr0 = np.random.default_rng(0), y[tr]
-            loc = np.sort(np.concatenate([rng.choice(np.where(ytr0 == c)[0], max(1, int((ytr0 == c).sum() * frac)),
-                                                     replace=False) for c in np.unique(ytr0)]))
+            loc = np.sort(
+                np.concatenate(
+                    [
+                        rng.choice(np.where(ytr0 == c)[0], max(1, int((ytr0 == c).sum() * frac)), replace=False)
+                        for c in np.unique(ytr0)
+                    ]
+                )
+            )
             tr = tr[loc]
             Xs = _cols(X[tr], cols).tocsr()
         Xs.sort_indices()
         Xtr, tr_nnz, subsampled = Xs.astype(np.float32), int(Xs.nnz), len(tr) < n_tr0
 
-    print(f"[{drug}] {'DENSE' if dense else 'sparse'} genes={layout.n_groups}(>{min_gene_prev:.0%} of {len(genes)}) "
-          f"tr/va/ev={len(tr)}(of {n_tr0})/{len(va)}/{len(ev)} train_nnz={tr_nnz:,} Xtr={tuple(Xtr.shape)}")
+    print(
+        f"[{drug}] {'DENSE' if dense else 'sparse'} genes={layout.n_groups}(>{min_gene_prev:.0%} of {len(genes)}) "
+        f"tr/va/ev={len(tr)}(of {n_tr0})/{len(va)}/{len(ev)} train_nnz={tr_nnz:,} Xtr={tuple(Xtr.shape)}"
+    )
 
     amax = alpha_max_group(Xtr, y[tr], layout)
     alphas = np.geomspace(amax, amax * 1e-3, n_alphas)  # 3 decades so the path reaches the selecting regime
@@ -244,21 +283,45 @@ def run_fit(array_dir: Path, drug: str, out_dir: Path, n_alphas: int, tau: float
     out_dir.mkdir(parents=True, exist_ok=True)
     sel.to_csv(out_dir / "selected_genes.csv", index=False)
     result = {
-        "drug": drug, "engine": "skglm-QuadraticGroup-WeightedL1GroupL2-GroupBCD",
-        "dense": dense, "min_gene_prevalence": min_gene_prev,
-        "n_genes": layout.n_groups, "n_genes_full": len(genes),
+        "drug": drug,
+        "engine": "skglm-QuadraticGroup-WeightedL1GroupL2-GroupBCD",
+        "dense": dense,
+        "min_gene_prevalence": min_gene_prev,
+        "n_genes": layout.n_groups,
+        "n_genes_full": len(genes),
         "splits": {"train": len(tr), "validate": len(va), "evaluate": len(ev)},
-        "n_train_total": n_tr0, "n_train_used": len(tr), "train_nnz": tr_nnz,
+        "n_train_total": n_tr0,
+        "n_train_used": len(tr),
+        "train_nnz": tr_nnz,
         "train_subsampled_for_int32_cap": subsampled,
-        "best_alpha": best["alpha"], "best_alpha_converged": best["converged"], "tau": tau,
-        "n_selected_genes": int(len(sel)), "sgl_evaluate": sgl_ev, "mean_pool_evaluate": baseline,
+        "best_alpha": best["alpha"],
+        "best_alpha_converged": best["converged"],
+        "tau": tau,
+        "n_selected_genes": int(len(sel)),
+        "sgl_evaluate": sgl_ev,
+        "mean_pool_evaluate": baseline,
         "delta_auroc_vs_mean_pool": sgl_ev["auroc"] - baseline["auroc"],
-        "top_selected": sel.head(15).to_dict(orient="records"), "causal_family_hits": causal,
+        "top_selected": sel.head(15).to_dict(orient="records"),
+        "causal_family_hits": causal,
         "path": [{k: r[k] for k in ("alpha", "converged", "n_selected")} for r in path],
     }
     (out_dir / "results.json").write_text(json.dumps(result, indent=2, default=float))
-    print(json.dumps({k: result[k] for k in ("sgl_evaluate", "mean_pool_evaluate", "delta_auroc_vs_mean_pool",
-                                              "best_alpha", "n_selected_genes", "causal_family_hits")}, indent=2))
+    print(
+        json.dumps(
+            {
+                k: result[k]
+                for k in (
+                    "sgl_evaluate",
+                    "mean_pool_evaluate",
+                    "delta_auroc_vs_mean_pool",
+                    "best_alpha",
+                    "n_selected_genes",
+                    "causal_family_hits",
+                )
+            },
+            indent=2,
+        )
+    )
     print(f"Wrote {out_dir}/results.json")
 
 
@@ -271,22 +334,43 @@ def main() -> None:
     p.add_argument("--smoke", action="store_true", help="Run Stage-1 gates on --n-genomes samples.")
     p.add_argument("--n-genomes", type=int, default=100)
     p.add_argument("--n-alphas", type=int, default=20)
-    p.add_argument("--tau", type=float, default=0.05, help="Per-feature L1 weight (small = conservative; "
-                   "embeddings have correlated dims, aggressive within-group L1 over-prunes).")
+    p.add_argument(
+        "--tau",
+        type=float,
+        default=0.05,
+        help="Per-feature L1 weight (small = conservative; "
+        "embeddings have correlated dims, aggressive within-group L1 over-prunes).",
+    )
     p.add_argument("--max-iter", type=int, default=200)
     p.add_argument("--tol", type=float, default=1e-8)
-    p.add_argument("--dense", action="store_true",
-                   help="Fit densified train (all samples, no int32 nnz wall) — cheap for small gene sets.")
-    p.add_argument("--min-gene-prevalence", type=float, default=0.0,
-                   help="Keep only genes above this prevalence (e.g. 0.15 shell, 0.90/0.95/0.99 core).")
+    p.add_argument(
+        "--dense",
+        action="store_true",
+        help="Fit densified train (all samples, no int32 nnz wall) — cheap for small gene sets.",
+    )
+    p.add_argument(
+        "--min-gene-prevalence",
+        type=float,
+        default=0.0,
+        help="Keep only genes above this prevalence (e.g. 0.15 shell, 0.90/0.95/0.99 core).",
+    )
     args = p.parse_args()
     if args.smoke:
         run_smoke(args.array_dir, args.drug, args.n_genomes, args.tau, args.max_iter, args.tol)
     else:
         if args.out_dir is None:
             p.error("--out-dir required for a full fit")
-        run_fit(args.array_dir, args.drug, args.out_dir, args.n_alphas, args.tau, args.max_iter, args.tol,
-                dense=args.dense, min_gene_prev=args.min_gene_prevalence)
+        run_fit(
+            args.array_dir,
+            args.drug,
+            args.out_dir,
+            args.n_alphas,
+            args.tau,
+            args.max_iter,
+            args.tol,
+            dense=args.dense,
+            min_gene_prev=args.min_gene_prevalence,
+        )
 
 
 if __name__ == "__main__":
