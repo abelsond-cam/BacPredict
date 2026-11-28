@@ -103,6 +103,7 @@
 # validate-fitted scale. Neither scale can move AUROC, AUPRC or the R/S call.
 #
 # Settings: SMOKE_DRUG / SMOKE_ARM, ONLY (comma-separated drugs), ARMS (comma-separated arm names),
+# JOB_NAME (the SLURM name for a submit, and the name no_live guards on -- give each arm group its own),
 # ARRAY_CONCURRENT (a %N throttle), SMOKE_TIME / TRAIN_TIME (walls), OVERWRITE=1 (rebuild interval tables).
 set -euo pipefail
 
@@ -149,6 +150,12 @@ declare -A ARM_SPEC=(
 declare -A ARM_SIGMA=([censored_interval_sigma04]=0.4 [censored_interval_sigma06]=0.6 [censored_mic_cells]=0.5)
 ARM_ORDER=(bce_mic_cells mse_imputed_point censored_interval)
 if [[ -n ${ARMS:-} ]]; then IFS=, read -r -a ARM_ORDER <<<"$ARMS"; fi
+# The SLURM job name for a `submit`, and the name `no_live` guards on. One name for every arm is unreadable
+# once more than one arm group is in flight, and it makes the guard coarse: it refuses a submission into a
+# DIFFERENT arm's output dirs merely because some other arm is still training. Naming each group separately
+# keeps the guard exact -- the collision that matters is caught by the per-arm/per-drug directory check below,
+# which is precise -- and lets `squeue` say which group a task belongs to.
+JOB_NAME=${JOB_NAME:-pa-mic-finetune}
 SMOKE_DRUG=${SMOKE_DRUG:-ciprofloxacin}
 SMOKE_ARM=${SMOKE_ARM:-censored_interval}
 TASK_LABEL=pa_mic_ast
@@ -370,7 +377,7 @@ submit)
     array_repo=${ARRAY_REPO:?set ARRAY_REPO to a detached worktree at the SHA to run (see the header)}
     same_array_code "$array_repo"
     need_tables "${PA_DRUGS[@]}"
-    no_live pa-mic-finetune
+    no_live "$JOB_NAME"
     for a in "${ARM_ORDER[@]}"; do
         arm_spec "$a" >/dev/null
         for d in "${PA_DRUGS[@]}"; do
@@ -404,7 +411,7 @@ submit)
         read -r objective cells <<<"$(arm_spec "$a")"
         echo "arm $a: --mic-objective $objective --mic-cells $cells -> $MODELS/$a/<drug>"
         submit --array=0-$((${#PA_DRUGS[@]} - 1))${ARRAY_CONCURRENT:+%$ARRAY_CONCURRENT} \
-            --time="${TRAIN_TIME:-18:00:00}" --job-name=pa-mic-finetune \
+            --time="${TRAIN_TIME:-18:00:00}" --job-name="$JOB_NAME" \
             --export="ALL,REPO=$array_repo,EXPECT_SHA=$sha,TASK=$TASK_LABEL,DRUGS=$drugs,SPLIT_DIR=$SPLITS,SPLIT_MANIFEST_MD5=$md5,EMBEDDINGS_DIR=$ESM,OUT_ROOT=$MODELS/$a,MIC_DIR=$INTERVALS,MIC_OBJECTIVE=$objective,MIC_CELLS=$cells,MIC_SIGMA=${ARM_SIGMA[$a]:-}" \
             "$array_repo/$ARRAY"
     done
