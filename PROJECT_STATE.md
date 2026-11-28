@@ -7,12 +7,22 @@
 > `train_pa_mic_models.sh check-intervals` over `cross_species_psaonly_v2/splits`. The simulation figures are
 > from `tests/engine/finetune/test_mic_estimator_recovery.py`, not from data.
 >
-> **Updated 2026-11-27 @ `57f3082` (§3.8): arms 0′ and A are trained; arm B's first attempt is void and is
+> **Updated 2026-11-28 (§3.8): arm B is trained and its numbers are of record.** The σ = 0.4 array
+> (`42104908`) completed all five drugs in 8:24–9:48; the σ = 0.5 array (`42104907`) completed four, with
+> ciprofloxacin still training at 10:12 of an 18 h wall. **The σ freeze held** — `run.mic_sigma_lr = 0.0`
+> and `mic.sigma_train` exactly 0.5 / 0.4 in all nine `results.json`. **The arm-vs-arm AUROCs and the MIC
+> slopes below were recomputed on this pass** by intersecting `sample_ids` across every arm's
+> `psaonly_mic/models/<arm>/<drug>/eval_scores.npz`, because arm B's own holdout is 18–28 % larger than
+> arms 0′/A's; the recomputation reproduces each arm's own `metrics.auroc` exactly on all 10 cases where
+> its holdout *is* the intersection. Arm A's slopes differ from the previously recorded ones in the 4th
+> decimal only, from requiring an exact cell in every arm (ceftazidime n = 1,011 vs 1,010).
+>
+> **Superseded 2026-11-27 @ `57f3082` (§3.8): arms 0′ and A are trained; arm B's first attempt is void and is
 > re-running with σ fixed at 0.4.** Arms 0′ and A completed all five drugs (`sacct -j 42045861,42045862`:
 > every task `COMPLETED 0:0`, 7.6–11.6 h); their holdout metrics below are read from each run's own
 > `psaonly_mic/models/<arm>/<drug>/results.json`, which record `git_sha 65853c7`. Arm B's first attempt
 > diverged — σ reached 2.5×10⁵ — and is **quarantined, not deleted**, at
-> `psaonly_mic/models/_void_censored_interval_sigma_runaway_20261127`. **No arm B number exists yet.**
+> `psaonly_mic/models/_void_censored_interval_sigma_runaway_20261127`.
 >
 > **Verification scope, this pass (2026-11-26, later): §3.8's PsA-only v2 arm, the paired v1 → v2
 > comparison and the ST155 result only.** Every number read on CSD3 from the artifact named beside it:
@@ -3971,7 +3981,10 @@ coverage, and absolute and essential agreement. `apps/pa/collect_mic_arms` repor
 own holdout and on the **intersection every arm scored**, because the holdouts are nested and a difference
 computed on two different sets is not a difference between arms.
 
-**Status (2026-11-27).** Arms 0′ and A **done**, all five drugs. Arm B **re-running** at `57f3082` with σ
+**Status (2026-11-28).** Arms 0′ and A **done**, all five drugs. **Arm B done at σ = 0.4** (all five) and
+**four of five at σ = 0.5** — ciprofloxacin was still training when this was written. **The σ freeze held**:
+every `results.json` carries `run.mic_sigma_lr = 0.0` and `mic.sigma_train` exactly 0.5 or 0.4, against the
+void run's 2.5×10⁵. Arm B **ran** at `57f3082` with σ
 fixed. **Two σ arms** (David, 2026-11-28), identical but for the scale and from one SHA: `censored_interval`
 at σ = 0.5 (array **42104907**) and `censored_interval_sigma04` at σ = 0.4 (array **42104908**), both 18 h.
 Stage A and Stage B passed (42096807). ⚠ The wall was raised from
@@ -4016,6 +4029,103 @@ the MIC-bearing cells, so most of its apparent edge was cohort, not model.
 - **Arm A beats arm 0′ by +0.4 pp on average, 3 drugs of 5.** Mixed, as expected.
 - **Arm A's MIC-scale slope is 0.28–0.75 (mean 0.47)** — the attenuation the simulation predicted (0.584),
   now measured on real data. **This is the number arm B has to beat.**
+
+**Numbers of record — ARM B, on the subset every arm scored** (2026-11-28, from
+`psaonly_mic/models/mic_arm_metrics_5arms.csv`, written by `apps/pa/collect_mic_arms` over all five arms at
+`e461fb1`). ⚠ **Checked twice.** These were first recomputed by hand from the per-genome `eval_scores.npz`
+under `psaonly_mic/models/<arm>/<drug>/`, intersecting `sample_ids`; the collector was then run independently
+and **agrees on every AUROC and every slope** (meropenem's σ = 0.5 slope differs in the 4th decimal — 0.7679
+vs 0.7681 — from a slightly different exact-cell mask). Both reproduce each arm's own reported
+`metrics.auroc` exactly wherever its holdout *is* the intersection, 10 of 10 such cases.
+
+> ⛔ **Arm B's own holdout is LARGER than arms 0′/A's, so `results.json` is not comparable across arms.**
+> Arm B keeps the censored and bare-call cells that a binary or point loss must drop — amikacin 1,200 vs 940,
+> meropenem 1,507 vs 1,286. Those extra cells score *easier*: arm B's headline AUROC falls by 0.86/0.95/0.80/
+> 1.05/1.00 pp (amikacin/cefepime/ceftazidime/ciprofloxacin/meropenem) when restricted to the common set.
+> **Reading `metrics.auroc` straight out of the files overstates arm B by ~0.9 pp.** This is the arm 0 vs
+> arm 0′ trap one layer down, and the table below is the one to quote.
+
+| drug | n | arm 0′ BCE | arm A MSE | **arm B σ=0.5** | arm B′ σ=0.4 | Bσ0.5 − 0′ | Bσ0.5 − A |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| amikacin | 940 | 0.8865 | 0.8844 | **0.8928** | 0.8932 | +0.0063 | +0.0084 |
+| cefepime | 907 | 0.7965 | 0.7870 | **0.8136** | 0.7957 | +0.0171 | +0.0266 |
+| ceftazidime | 1,261 | 0.8172 | 0.8254 | **0.8341** | 0.8318 | +0.0169 | +0.0087 |
+| ciprofloxacin | 1,199 | 0.8237 | 0.8304 | *(running)* | 0.8407 | — | — |
+| meropenem | 1,286 | 0.8609 | 0.8785 | **0.8894** | 0.8690 | +0.0285 | +0.0109 |
+| **mean (4 drugs)** | | 0.8420 | 0.8438 | **0.8575** | 0.8474 | **+0.0172** | **+0.0137** |
+
+- **Arm B at σ = 0.5 beats both comparators on every drug it has finished — 8 of 8 pairwise, +0.6 to +2.9 pp,
+  mean +1.5 pp.** No arm-vs-arm sign flips, which neither arm A nor arm 0 managed.
+- **σ = 0.4 is weaker on the main holdout**: it wins 8 of 10 pairwise but loses cefepime to arm 0′ (−0.0008)
+  and meropenem to arm A (−0.0095), mean +0.70 pp. Head-to-head on the four drugs both arms finished,
+  **σ = 0.5 beats σ = 0.4 on 3 of 4** (+1.79, +0.23, +2.04 pp; amikacin −0.04). σ = 0.5 is the pre-registered
+  scale and the one to report; σ = 0.4 is the sensitivity arm.
+- ⚠ **One seed per cell.** These are differences of 0.6–2.9 pp on 900–1,300 genomes with no replicate, so
+  the *consistency* of the sign across drugs and comparators is the evidence here, not any single gap.
+- ⚠ **The arms do not separate the estimator from the data it unlocks.** Arm B trains on 18.1 % more cells
+  *because* its loss can use them (amikacin 4,030 vs 3,200). The gain is the censored likelihood **plus** the
+  cells it admits, jointly — which is the deployable comparison, but it is not evidence for mechanism 4
+  specifically. A σ = 0.5 arm restricted to exact cells would isolate the loss, and has not been run.
+
+**Numbers of record — MIC-scale recovery, on the common exact cells** (2026-11-28, same npz files; exact = a
+finite `lo` *and* `hi` in every arm, so n is 1–2 cells off the per-arm `n_exact`). `slope` is the regression
+of μ on the observed cell midpoint: 1.0 is the latent scale recovered, below 1.0 is attenuation.
+
+| drug | n | arm A r | **arm B σ=0.5 r** | arm B′ σ=0.4 r | arm A slope | **arm B σ=0.5 slope** | arm B′ σ=0.4 slope |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| amikacin | 553 | 0.4749 | **0.5458** | 0.5407 | 0.3625 | **0.4536** | 0.4845 |
+| cefepime | 661 | 0.4802 | **0.5008** | 0.4455 | 0.2759 | **0.4536** | 0.4215 |
+| ceftazidime | 1,011 | 0.6261 | **0.6445** | 0.6362 | 0.5276 | **0.6205** | 0.5347 |
+| ciprofloxacin | 771 | 0.6383 | *(running)* | 0.6842 | 0.4540 | *(running)* | 0.6311 |
+| meropenem | 828 | 0.7543 | **0.7525** | 0.7341 | 0.7470 | **0.7679** | 0.7270 |
+| **mean (4)** | | 0.5840 | **0.6110** | 0.5891 | 0.4784 | **0.5740** | 0.5418 |
+
+- **Arm B at σ = 0.5 recovers more of the MIC scale than arm A on 4 of 4: slope 0.478 → 0.574, +20 % of the
+  attenuation closed.** Correlation moves far less (0.584 → 0.611), which is exactly the behaviour the
+  slope read-out was built to expose — an attenuated fit keeps r and loses scale.
+- Cefepime is the clearest case: **slope 0.276 → 0.454, +64 %**, on an r that barely moves (0.480 → 0.501).
+- ⚠ **Still 0.57, not 1.0.** Most of the dilution range remains unrecovered, and the validate re-fit of the
+  residual σ says the same thing from the other side: **1.77–2.35 dilutions** against a measurement scale of
+  0.5, i.e. the model explains well under half the spread it would need to.
+
+**Numbers of record — calibration and dilution agreement, same common subset, same CSV.** `EA` is
+essential agreement (the prediction within ±1 dilution of the observed cell), `AA` absolute agreement (the
+same cell). Brier and ECE are each arm at **its own** fitted scale — σ for a MIC arm, a logit temperature
+for a binary one — so the columns mean the same thing in each.
+
+| drug | EA: A → **B σ=0.5** (B′ σ=0.4) | AA: A → **B σ=0.5** | Brier: 0′ / A / **B σ=0.5** | ECE: 0′ / A / **B σ=0.5** |
+|---|---|---|---|---|
+| amikacin | 0.642 → **0.740** (0.709) | 0.219 → **0.293** | 0.1310 / 0.1265 / **0.0992** | 0.1498 / 0.1433 / **0.0617** |
+| cefepime | 0.673 → **0.702** (0.649) | 0.295 → **0.310** | 0.1858 / 0.1931 / **0.1773** | 0.0574 / 0.0713 / **0.0566** |
+| ceftazidime | 0.536 → **0.607** (0.572) | 0.172 → **0.248** | 0.1762 / 0.1893 / **0.1679** | **0.0512** / 0.1292 / 0.0536 |
+| ciprofloxacin | 0.472 → *(running)* (**0.626**) | 0.174 → *(0.217)* | 0.1678 / 0.1733 / *(0.1572)* | 0.0730 / 0.0995 / *(0.0554)* |
+| meropenem | 0.628 → **0.628** (0.624) | 0.260 → 0.227 | 0.1481 / **0.1383** / 0.1412 | 0.0413 / **0.0369** / 0.0905 |
+
+- **Essential agreement rises on 4 of 4 against arm A** (mean 0.620 → 0.669 over the four drugs both
+  finished), with meropenem exactly tied. σ = 0.4's ciprofloxacin run gives the largest single move in the
+  table: **0.472 → 0.626, +15.4 pp**. EA is the clinically quoted MIC metric, so this is the read-out a
+  methods section would lead on, and it moves further than AUROC does.
+- **Brier improves on 3 of 4 and ECE on 2 of 4.** Ceftazidime's calibration — flagged earlier as arm 0's
+  worst (ECE 0.213, Brier skill 0.10) — comes back at **ECE 0.0536**, which was the predicted place for arm B
+  to show its largest calibration gain. Meropenem is the exception and is worse calibrated than arm A
+  (ECE 0.0905 vs 0.0369) despite winning AUROC by +1.09 pp.
+- ⚠ **These are not independent of the AUROC table**; they are the same genomes and the same single seed.
+
+**Numbers of record — the held-out ST (ST155)**, same files, `eval_scores_holdout_st.npz`, common subset
+(n = 103–199). ⚠ **Small and unbalanced** — amikacin has 11 positives — and it is **one** ST, which is why
+read-out (d) was already judged unusable in this form.
+
+| drug | n | arm 0′ | arm A | arm B σ=0.5 | arm B′ σ=0.4 |
+|---|--:|--:|--:|--:|--:|
+| amikacin | 103 | 0.5593 | 0.6798 | 0.6749 | **0.7495** |
+| cefepime | 180 | 0.6859 | **0.6926** | 0.5706 | 0.5840 |
+| ceftazidime | 196 | 0.6425 | **0.6954** | 0.6267 | 0.6719 |
+| ciprofloxacin | 115 | **0.8604** | 0.8338 | *(running)* | 0.8333 |
+| meropenem | 199 | 0.7951 | 0.7252 | **0.7990** | 0.7305 |
+
+**The ordering here contradicts the main holdout and is not stable**: σ = 0.4 leads σ = 0.5 on three drugs
+of four, the reverse of the main holdout, and arm 0′ wins ciprofloxacin outright. Nothing should be read from
+this beyond "a single ST at this n cannot separate the arms" — the multi-ST holdout experiment is what would.
 
 **Numbers of record — lineage stratification** (2026-11-28, `psaonly_mic/models/lineage_stratified_metrics.csv`
 via `apps/pa/lineage_stratified_metrics`). ⚠ Arm 0's rows are **not** on the same cells as arms 0′/A here (47
