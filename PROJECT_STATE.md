@@ -4052,7 +4052,7 @@ vs 0.7681 — from a slightly different exact-cell mask). Both reproduce each ar
 | ceftazidime | 1,261 | 0.8172 | 0.8254 | **0.8341** | 0.8318 | +0.0169 | +0.0087 |
 | ciprofloxacin | 1,199 | 0.8237 | 0.8304 | *(running)* | 0.8407 | — | — |
 | meropenem | 1,286 | 0.8609 | 0.8785 | **0.8894** | 0.8690 | +0.0285 | +0.0109 |
-| **mean (4 drugs)** | | 0.8420 | 0.8438 | **0.8575** | 0.8474 | **+0.0172** | **+0.0137** |
+| **mean (4 drugs)** | | 0.8403 | 0.8438 | **0.8575** | 0.8474 | **+0.0172** | **+0.0137** |
 
 - **Arm B at σ = 0.5 beats both comparators on every drug it has finished — 8 of 8 pairwise, +0.6 to +2.9 pp,
   mean +1.5 pp.** No arm-vs-arm sign flips, which neither arm A nor arm 0 managed.
