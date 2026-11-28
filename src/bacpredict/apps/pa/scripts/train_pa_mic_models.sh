@@ -28,6 +28,17 @@
 #                                           comparator this whole design exists to test censoring against
 #   arm B   interval-censored Gaussian      the proposed estimator: every cell, each as the interval the
 #                                           assay actually reports, bare R/S calls included as open intervals
+#   arm C   interval-censored, mic_only     ARM B'S LOSS ON ARM A'S CELLS (David, 2026-11-28). The mechanism
+#                                           control: arm B wins on the common holdout, but it also trains on
+#                                           17.9% more cells, because its loss is the only one that can use a
+#                                           bare R/S call. C holds the cells fixed at A's and changes only the
+#                                           estimator, so C - A is the loss and B - C is the data it unlocks.
+#
+# ⚠ C IS NOT "EXACT CELLS ONLY", and deliberately so. `--mic-cells` takes `all` or `mic_only`; `mic_only`
+# keeps every cell whose interval came from a measured MIC, INCLUDING the one-sided `<=`/`>=` ones, which are
+# 18.7-45.4% of PsA tests. Stripping those too would remove the censoring axis -- the very thing this
+# experiment tests -- and would answer a narrower question than the one asked. C's cells are exactly A's, so
+# C vs A is a clean estimator contrast with the data held fixed.
 #
 # Arm 0 is NOT re-run. It exists, it was trained by this same trainer from these same tables at this same
 # seed, and re-running it would only add noise to the comparison.
@@ -37,8 +48,15 @@
 # be the cohort, and nothing in the result would say which.
 #
 # THE FIVE DRUGS were chosen before any of this was built, on the v1 -> v2 PsA-only AUROCs: moderate-or-poor
-# in v1 and moderate-or-good in v2, where there is room to move. Excluded: tobramycin (0.933 -> 0.941, David's
-# instruction — already excellent) and imipenem (0.884 -> 0.915, already strong).
+# in v1 and moderate-or-good in v2, where there is room to move. Originally excluded: tobramycin
+# (0.933 -> 0.941, David's instruction — already excellent) and imipenem (0.884 -> 0.915, already strong).
+#
+# ⚠ EXTENDED TO ALL TEN (David, 2026-11-28), once arm B won on all four finished drugs: the remaining five
+# are tobramycin, imipenem, levofloxacin, piperacillin-tazobactam and aztreonam, run at sigma = 0.5. This
+# SUPERSEDES the exclusion above — tobramycin and imipenem are now in, as the hardest cases for the arm to
+# improve (little headroom), which is what makes them worth having. Split tables for all ten already exist;
+# only the interval tables had to be built. Of the five, aztreonam is the weakest arm-0 drug (0.7552) and
+# piperacillin-tazobactam has the worst held-out-ST generalisation (0.5559).
 #
 # SIGMA. The censored model needs a residual spread for log2 MIC, in doubling dilutions. It is FIXED at 0.4
 # during training (David, 2026-11-27) — the PsA MIC assay's own measured analytical reproducibility, not a
@@ -122,11 +140,13 @@ declare -A ARM_SPEC=(
     [mse_imputed_point]="mse mic_only"      # arm A : least squares on David's hand-imputed point
     [censored_interval]="censored all"      # arm B : the proposed estimator, every cell
     [censored_interval_sigma04]="censored all"  # arm B': the same estimator at the WITHIN-lab sigma
+    [censored_interval_sigma06]="censored all"  # arm B'': the same estimator at a DELIBERATELY LOOSE sigma
+    [censored_mic_cells]="censored mic_only"    # arm C : arm B's loss on arm A's cells -- the mechanism control
 )
 # arm name -> the fixed sigma to train at, in doubling dilutions. Empty means the default assay scale in
 # censored_mic_loss.ASSAY_SIGMA_DILUTIONS (0.5, the between-lab figure for this pooled cohort). The 0.4 arm
 # is the within-lab figure, run as its own arm so the choice is settled by measurement, not by argument.
-declare -A ARM_SIGMA=([censored_interval_sigma04]=0.4)
+declare -A ARM_SIGMA=([censored_interval_sigma04]=0.4 [censored_interval_sigma06]=0.6 [censored_mic_cells]=0.5)
 ARM_ORDER=(bce_mic_cells mse_imputed_point censored_interval)
 if [[ -n ${ARMS:-} ]]; then IFS=, read -r -a ARM_ORDER <<<"$ARMS"; fi
 SMOKE_DRUG=${SMOKE_DRUG:-ciprofloxacin}
