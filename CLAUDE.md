@@ -315,7 +315,13 @@ conflate them (this was the pre-2026-07 confusion):
   **Consumed by `kleb_iso_source`, not the AST pipeline**, and it lives only on CSD3 — it is **not**
   present on Isambard. Don't point AST work at it.
 
-Each `.pt` holds `prot_embeddings` (shape `[n_proteins, dim]`), `attention_mask`, contig indices. **No labels.**
+Each `.pt` holds `protein_embeddings` (shape `[1, n_proteins, dim]` — TB reads `(1, ~4100, 960)`),
+`attention_mask` and `contig_ids`. **No labels.**
+
+> `LabelInjectingFileDataset` reads `data.get("prot_embeddings", data.get("protein_embeddings"))`, so the
+> legacy name still loads and is what most tests build. **Every real store, and every `engine/concat`
+> module, uses `protein_embeddings`** — write that name in new code. A probe of the TB store on
+> 2026-11-28 found `protein_embeddings`, float32, 960-dim.
 
 **2. Label CSV — labels, NOT the holdout.**
 

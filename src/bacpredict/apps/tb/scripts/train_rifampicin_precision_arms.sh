@@ -72,9 +72,16 @@ arm_env() {  # the ONE place an arm differs from its siblings
 }
 
 check_store() {
-    local n; n=$(ls "$ESM" 2>/dev/null | wc -l)
+    local n; n=$(ls -U "$ESM" 2>/dev/null | wc -l)
     echo "embedding store $ESM: $n files (expect $N_STORE)"
-    (( n == N_STORE )) || { echo "store incomplete — the RDV restore has not finished or did not verify"; return 1; }
+    # A short store is NOT evidence of a bad transfer. On 2026-11-28 the RDV restore completed and
+    # verified exactly -- 38,248 files, 603,490,158,604 bytes, matching the move note byte for byte --
+    # and the store was still 69 short, because those genomes had never been embedded at all. The
+    # restore was faithful to an archive that was itself incomplete. Compare protein_sequences against
+    # esm, then top the difference up with engine/embedding/scripts/esm_embeddings_array.sh (SAMPLES=).
+    (( n == N_STORE )) || {
+        echo "store incomplete — $(( N_STORE - n )) short. Compare protein_sequences to esm before blaming a transfer"
+        return 1; }
 }
 
 case ${1:-check} in
