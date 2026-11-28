@@ -3952,7 +3952,7 @@ working with, and it is a publishable result in its own right.
 
 Three consequences, and together they are the case for the censored arm rather than a description of it:
 
-- **Arm B trains on 21,375 cells against arms 0′/A's 18,101 — `+18.1 %`.** A bare R/S call is an open interval
+- **Arm B trains on 21,375 cells against arms 0′/A's 18,124 — `+17.9 %`.** (Corrected 2026-11-28 from a pre-run 18,101/`+18.1 %`: summing `split.n_train` across the five `results.json` of `psaonly_mic/models/mse_imputed_point` gives 3,200 + 2,928 + 3,987 + 3,890 + 4,119 = **18,124**. Over all four splits it is **34,092 vs 28,939, `+17.8 %`**, and the share arms 0′/A must discard runs **4.3 % (cefepime) to 20.7 % (amikacin)** of the cells available for that drug.)** A bare R/S call is an open interval
   to a censored likelihood and nothing at all to a point model.
 - **31.9 % of arm A's own cells are bounds it must invent a point for.** Nearly a third of the point model's
   training data is not a point.
