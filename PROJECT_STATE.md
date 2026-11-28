@@ -3444,6 +3444,22 @@ figure for any drug at any step**, which is why a read had to be run at all.
 noise, or undefined. **P. aeruginosa is the weakest unit in all four drugs**, at 0.78–0.83 against 0.95–0.99 for
 the well-populated Enterobacterales, while being only ~10 % of each drug's training set.
 
+> ⚠ **This table's PsA numbers are v1's and are NOT comparable to §3.8's MIC arms** (David asked, 2026-11-28;
+> amikacin reads 0.7900 here and 0.8865 there). Three separate things differ, and only the first is a model
+> gain:
+>
+> | step | amikacin | what changed |
+> |---|--:|---|
+> | v1 PsA-only, on the 464 genomes v1 and v2 both held out | 0.7900 | — |
+> | v2 PsA-only, **same 464 genomes** | 0.8588 | **+6.9 pp: the PsA cohort trebled, 3,662 → 9,017 genomes** |
+> | v2 arm 0, its own full 1,200-genome holdout | 0.8946 | +3.6 pp, but this is the **holdout** changing — the genomes v2 added to it are easier, exactly the trap the v1 → v2 block below names |
+> | arm 0′, the 940 MIC-bearing cells | 0.8865 | −0.8 pp, restricting to the MIC arms' cohort |
+>
+> On top of that, **the cross-species column here is the v1 arm read mid-training** (epoch 2.5–5.5; "none of
+> the four has peaked"), while every §3.8 arm early-stopped at epoch ~20–23. **And v1 was dropped on
+> 2026-11-25.** So nothing in this table bears on whether the *balanced v2* cross-species arm helps PsA — that
+> is still unmeasured, and its PsA probe has not reported.
+
 **The paired comparison against the single-species arm.** The two arms' PsA rows are byte-identical, so this is
 paired on the same genomes with the same labels; 2,000-resample paired bootstrap of the AUROC difference.
 
