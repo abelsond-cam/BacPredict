@@ -143,11 +143,26 @@ declare -A ARM_SPEC=(
     [censored_interval_sigma04]="censored all"  # arm B': the same estimator at the WITHIN-lab sigma
     [censored_interval_sigma06]="censored all"  # arm B'': the same estimator at a DELIBERATELY LOOSE sigma
     [censored_mic_cells]="censored mic_only"    # arm C : arm B's loss on arm A's cells -- the mechanism control
+    [censored_interval_sigma075]="censored all" # arm B''' : sigma well above any assay figure
+    [censored_interval_sigma10]="censored all"  # arm B'''': sigma at the old +-1-dilution rule of thumb
 )
 # arm name -> the fixed sigma to train at, in doubling dilutions. Empty means the default assay scale in
 # censored_mic_loss.ASSAY_SIGMA_DILUTIONS (0.5, the between-lab figure for this pooled cohort). The 0.4 arm
 # is the within-lab figure, run as its own arm so the choice is settled by measurement, not by argument.
-declare -A ARM_SIGMA=([censored_interval_sigma04]=0.4 [censored_interval_sigma06]=0.6 [censored_mic_cells]=0.5)
+declare -A ARM_SIGMA=([censored_interval_sigma04]=0.4 [censored_interval_sigma06]=0.6 [censored_mic_cells]=0.5
+                      [censored_interval_sigma075]=0.75 [censored_interval_sigma10]=1.0)
+# THE SIGMA SWEEP, and what it is actually asking (David, 2026-11-28). 0.4 and 0.5 are both defensible
+# *measurement* scales -- within-lab and between-lab reproducibility of the MIC assay. 0.5 already beats 0.4
+# on 4 of 5 drugs, i.e. looser is better so far, and the model's own residual spread re-fitted on validate is
+# 1.8-2.4 dilutions, four times the assay scale. So the open question is which of two things the loss wants:
+#   * the BIOLOGY of the measurement -- the optimum sits at 0.5-0.6 and tracks assay reproducibility; or
+#   * the PREDICTION VARIABILITY -- it keeps improving towards the residual, saying the weighting should
+#     reflect how well the genome can predict the MIC at all, not how well the lab can measure it.
+# 0.6 / 0.75 / 1.0 map the curve between those two readings. 1.0 is also the old "+-1 dilution" rule of thumb
+# (ASSAY_REPRODUCIBILITY_DILUTIONS), so it doubles as a check on the convention this experiment replaced.
+# ⚠ A loose sigma flattens the likelihood until the open-ended bare-call cells outvote the exact ones: the
+# exact-vs-bare gradient ratio is 1.8e4 at sigma=0.5, 25 at 1.0 and 2.6 at 2.0. If the curve keeps rising past
+# 1.0 that is the mechanism to suspect FIRST -- it would be the bare calls taking over, not a better scale.
 ARM_ORDER=(bce_mic_cells mse_imputed_point censored_interval)
 if [[ -n ${ARMS:-} ]]; then IFS=, read -r -a ARM_ORDER <<<"$ARMS"; fi
 # The SLURM job name for a `submit`, and the name `no_live` guards on. One name for every arm is unreadable
