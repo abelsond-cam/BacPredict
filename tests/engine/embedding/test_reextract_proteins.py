@@ -65,3 +65,25 @@ def test_a_residue_outside_the_alphabet_fails_the_run(tmp_path):
     # without the X setting, Biopython's B for RAY is written, and reported
     assert main(["--input-csv", str(cohort), "--output-dir", str(out), "--workers", "1", "--report", str(report)]) == 1
     assert pd.read_csv(report)["nonstandard"].tolist() == ["B"]
+
+
+def test_include_pseudogenes_reaches_the_extractor(tmp_path):
+    """--include-pseudogenes rewrites a parquet built without them; without the switch the pseudogene stays out."""
+    gff, fna = tmp_path / "P.gff3", tmp_path / "P.fna"
+    gff.write_text("##gff-version 3\nc1\tprodigal\tCDS\t1\t9\t.\t+\t0\tID=a\n"
+                   "c1\tprodigal\tCDS\t10\t15\t.\t+\t0\tID=b;pseudo=True\n")
+    fna.write_text(">c1\nATGAAATAAATGTAA\n")
+    out = tmp_path / "prot"
+    out.mkdir()
+    write_atomically(genome_record("P", str(fna), str(gff), ambiguous_codons_as_x=True), parquet_path(out, "P"))
+    cohort = tmp_path / "cohort.csv"
+    pd.DataFrame([{"Sample": "P", "sr_assembly_file": str(fna), "sr_gff_file": str(gff)}]).to_csv(cohort, index=False)
+    report = tmp_path / "report.csv"
+    args = ["--input-csv", str(cohort), "--output-dir", str(out), "--ambiguous-codons-as-x", "--workers", "1"]
+    assert main([*args, "--report", str(report)]) == 0
+    assert pd.read_csv(report)["status"].tolist() == ["unchanged"]
+    assert main([*args, "--include-pseudogenes", "--report", str(report)]) == 0
+    r = pd.read_csv(report).iloc[0]
+    assert (r["status"], r["n_before"], r["n_after"]) == ("rewritten", 1, 2)
+    seq = pd.read_parquet(parquet_path(out, "P"))["protein_sequence"].iloc[0]
+    assert [list(c) for c in seq] == [["MK", "M"]]

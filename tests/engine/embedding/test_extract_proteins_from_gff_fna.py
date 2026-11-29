@@ -286,3 +286,38 @@ def test_extract_proteins_ambiguous_codons(tmp_path: Path) -> None:
     assert default["protein_sequence"] == [["MTBK"], ["MKK"]]  # c2 dropped
     as_x = extract_proteins_from_gff_fna(gff, fna, ambiguous_codons_as_x=True)
     assert as_x["protein_sequence"] == [["MXXK"], ["MXK"], ["MXK"]]
+
+
+# --- include_pseudogenes (PROJECT_STATE §6, 2026-11-29) -------------------------------------------------------------
+
+
+def test_include_pseudogenes_keeps_them_in_gff_order(gff_fna_pair: tuple[Path, Path], caplog) -> None:
+    """With the switch on, the pseudo=true CDS is translated in place between its neighbours, and counted."""
+    gff, fna = gff_fna_pair
+    with caplog.at_level("INFO"):
+        out = extract_proteins_from_gff_fna(gff, fna, include_pseudogenes=True)
+    assert out["protein_sequence"] == [["MK", "M"], ["MR"]]
+    assert out["gene_name"] == [["lacZ", "GENE_2"], ["GENE_3"]]
+    assert out["start"] == [[1, 10], [1]]
+    assert "kept=1 of 1" in caplog.text
+
+
+def test_include_pseudogenes_off_is_the_default_and_unchanged(gff_fna_pair: tuple[Path, Path]) -> None:
+    """The default still skips them, so every existing store keeps its protein order."""
+    gff, fna = gff_fna_pair
+    assert extract_proteins_from_gff_fna(gff, fna) == extract_proteins_from_gff_fna(gff, fna, include_pseudogenes=False)
+    assert extract_proteins_from_gff_fna(gff, fna)["protein_sequence"] == [["MK"], ["MR"]]
+
+
+def test_a_kept_pseudogene_still_meets_the_internal_stop_filter(tmp_path: Path, caplog) -> None:
+    """A pseudogene is filtered exactly like an intact CDS: one with an internal stop is dropped, and the count says so."""
+    gff, fna = tmp_path / "s.gff", tmp_path / "s.fna"
+    # ATG TAA AAA TAA: M * K * -> internal stop after dropping the terminal one
+    fna.write_text(">c1\nATGTAAAAATAA\n")
+    gff.write_text("##gff-version 3\nc1\tProdigal\tCDS\t1\t12\t.\t+\t0\tID=p;locus_tag=P1;pseudo=True\n")
+    with caplog.at_level("INFO"):
+        out = extract_proteins_from_gff_fna(gff, fna, include_pseudogenes=True)
+    assert out["protein_sequence"] == []
+    assert "kept=0 of 1" in caplog.text
+    kept = extract_proteins_from_gff_fna(gff, fna, include_pseudogenes=True, keep_internal_stop=True)
+    assert kept["protein_sequence"] == [["M*K"]]

@@ -512,3 +512,24 @@ def test_ingest_leaves_a_running_run_alone(tmp_path, bakrep, monkeypatch):
         bakta.ingest_bakrep("S1", contigs, ann)
     assert bakta._md5(ann / "S1.bakta.gff3.gz") == gff_md5 and not bakta.ingest_record(ann, "S1").exists()
     assert not list(ann.glob(".*part"))
+
+
+def test_with_pseudogenes_the_whole_faa_must_be_extracted(gate_dir):
+    """--include-pseudogenes: the pseudogene is extracted, equals Bakta's .faa, and every gated check passes."""
+    d, row = gate_dir
+    _genome(d, "bakrep", _gff())
+    out, diffs = compare_one(row, d, include_pseudogenes=True)
+    assert out["prot_ours_n"] == 3 and out["prot_ours_vs_faa_diff"] == 0 and out["prot_ours_not_in_faa"] == 0
+    assert out["faa_ours_not_extracted"] == 0 and not diffs
+    assert all(n_bad == 0 for _, n_bad, _ in gate(pd.DataFrame([out])))
+
+
+def test_with_pseudogenes_a_pseudogene_unlike_the_faa_fails_g5(gate_dir):
+    d, row = gate_dir
+    _genome(d, "bakrep", _gff())
+    _write(d / "ours" / "S1.bakta.faa.gz", ">L_00005 p1\nMKPGF\n>L_00010 p2\nMEW\n>L_00015 p3\nMW\n")
+    out, diffs = compare_one(row, d, include_pseudogenes=True)
+    assert out["prot_ours_vs_faa_diff"] == 1
+    assert {x["kind"] for x in diffs} == {"protein_vs_faa_ours"}
+    failing = {name for name, n_bad, _ in gate(pd.DataFrame([out])) if n_bad}
+    assert failing == {"G5 extractor = Bakta .faa (ours)"}

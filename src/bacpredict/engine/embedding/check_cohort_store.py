@@ -11,8 +11,9 @@ of those five columns is required (outside ``--presence-only``): a table without
 genome, rather than silently skipping the check that column feeds. A listed genome fails on:
 
 - no parquet, an unreadable one, or one older than its GFF3 (built before the genome was re-annotated);
-- a protein count other than CDS minus pseudogenes. A contig-name mismatch between GFF3 and contigs drops
-  proteins silently, and every other check passes it;
+- a protein count other than CDS minus pseudogenes — or, with ``--include-pseudogenes`` (a store extracted with
+  the extractor's switch of that name, PROJECT_STATE §6 2026-11-29), other than every CDS. A contig-name mismatch
+  between GFF3 and contigs drops proteins silently, and every other check passes it;
 - contigs changed (or gone) since annotation (``contigs_md5``);
 - with ``--esm-dir``: no ``.pt``, a broken symlink, an unreadable one (not a zip archive), or one older than its
   parquet; and, on a seeded sample of ``--n-sampled`` genomes, a ``protein_embeddings`` tensor whose protein axis is
@@ -77,6 +78,7 @@ GFF_MISSING = "GFF3 missing"
 PARQUET_OLDER = "parquet older than its GFF"
 UNREADABLE_PARQUET = "unreadable parquet (delete it and rerun proteins)"
 COUNT_MISMATCH = "protein count != CDS - pseudogenes"
+COUNT_MISMATCH_ALL_CDS = "protein count != CDS (pseudogenes included)"
 CONTIGS_UNREADABLE = "contigs unreadable"
 CONTIGS_CHANGED = "contigs changed since annotation"
 NO_EMBEDDING = "no embedding"
@@ -87,6 +89,7 @@ SAMPLED_MISMATCH = "sampled embedding mismatch"
 # the columns the per-genome checks need; outside --presence-only a missing one is a named failure, never a skip
 REQUIRED_COLUMNS = ("sr_gff_file", "sr_assembly_file", "n_cds", "n_pseudo", "contigs_md5")
 _ORDER = (DUPLICATE, NOT_IN_COHORT, NO_PARQUET, GFF_MISSING, PARQUET_OLDER, UNREADABLE_PARQUET, COUNT_MISMATCH,
+          COUNT_MISMATCH_ALL_CDS,
           CONTIGS_UNREADABLE, CONTIGS_CHANGED, NO_EMBEDDING, BROKEN_LINK, UNREADABLE_EMBEDDING, EMBEDDING_OLDER,
           SAMPLED_MISMATCH)
 
@@ -242,7 +245,8 @@ def _finish(result: StoreCheck, found: dict[str, list[str]]) -> StoreCheck:
 def check_cohort_store(cohort: pd.DataFrame, protein_dir: Path, samples: list[str], *, esm_dir: Path | None = None,
                        qc_samples: set[str] | None = None, qc_name: str = "the QC table", max_proteins: int = 9000,
                        save_dtype: str = "bfloat16", workers: int = 1, n_sampled: int = 10, seed: int = 0,
-                       presence_only: bool = False, batch_size: int = 64) -> StoreCheck:
+                       presence_only: bool = False, batch_size: int = 64,
+                       include_pseudogenes: bool = False) -> StoreCheck:
     """Check ``samples`` of a cohort table against the protein store and, optionally, the ESM-C store.
 
     Parameters
@@ -270,6 +274,9 @@ def check_cohort_store(cohort: pd.DataFrame, protein_dir: Path, samples: list[st
         Only check that every genome has its files, from one listing per directory.
     batch_size : int
         Genomes per pool task.
+    include_pseudogenes : bool
+        The store was extracted with pseudogenes kept, so each parquet must hold ``n_cds`` proteins, not
+        ``n_cds - n_pseudo``; a mismatch is then :data:`COUNT_MISMATCH_ALL_CDS`.
 
     Returns
     -------
@@ -305,7 +312,8 @@ def check_cohort_store(cohort: pd.DataFrame, protein_dir: Path, samples: list[st
         return [None if pd.isna(v) else v for v in sub[name]]
 
     if {"n_cds", "n_pseudo"} <= set(sub.columns):
-        expect = [None if pd.isna(v) else int(v) for v in sub["n_cds"] - sub["n_pseudo"]]
+        n_expected = sub["n_cds"] if include_pseudogenes else sub["n_cds"] - sub["n_pseudo"]
+        expect = [None if pd.isna(v) else int(v) for v in n_expected]
     else:
         expect = [None] * len(samples)
     md5s = column("contigs_md5")
@@ -327,6 +335,8 @@ def check_cohort_store(cohort: pd.DataFrame, protein_dir: Path, samples: list[st
             result.n_proteins[s] = n
         result.with_embedding += has_pt
         result.with_link += has_pt and is_link
+    if include_pseudogenes and COUNT_MISMATCH in found:  # name the rule the count was held to
+        found[COUNT_MISMATCH_ALL_CDS] = found.pop(COUNT_MISMATCH)
     result.with_parquet = len(samples) - len(found.get(NO_PARQUET, []))
     result.count_checked = sum(1 for s, n in zip(samples, expect, strict=True)
                                if n is not None and s in result.n_proteins)
@@ -370,6 +380,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--n-sampled", type=int, default=10, help=".pt files to load and check (default 10)")
     ap.add_argument("--presence-only", action="store_true",
                     help="only check every genome has its files, from one listing per directory")
+    ap.add_argument("--include-pseudogenes", action="store_true",
+                    help="the store keeps pseudo=True CDS: require n_cds proteins per parquet, not n_cds - n_pseudo")
     ap.add_argument("--report", type=Path, default=None,
                     help="CSV of every (Sample, problem), written even if empty; on PASS also <report>.pass, the "
                     "md5 of the cohort table checked")
@@ -400,13 +412,16 @@ def main(argv: list[str] | None = None) -> int:
     r = check_cohort_store(cohort, a.protein_dir, samples, esm_dir=a.esm_dir, qc_samples=qc,
                            qc_name=a.qc_cohort.name if a.qc_cohort else "the QC table",
                            max_proteins=a.max_proteins, save_dtype=a.save_dtype, workers=a.workers,
-                           n_sampled=a.n_sampled, presence_only=a.presence_only)
+                           n_sampled=a.n_sampled, presence_only=a.presence_only,
+                           include_pseudogenes=a.include_pseudogenes)
 
     print(f"cohort: {len(r.samples)} genomes ({scope}); with a protein parquet: {r.with_parquet}")
     if not a.presence_only:
-        n_bad = len(r.problems.get(COUNT_MISMATCH, []))
+        rule, key = (("CDS", COUNT_MISMATCH_ALL_CDS) if a.include_pseudogenes
+                     else ("CDS - pseudogenes", COUNT_MISMATCH))
+        n_bad = len(r.problems.get(key, []))
         n_changed = len(r.problems.get(CONTIGS_CHANGED, [])) + len(r.problems.get(CONTIGS_UNREADABLE, []))
-        print(f"protein count = CDS - pseudogenes: {r.count_checked - n_bad}/{r.count_checked}; "
+        print(f"protein count = {rule}: {r.count_checked - n_bad}/{r.count_checked}; "
               f"contigs unchanged since annotation: {r.md5_checked - n_changed}/{r.md5_checked}")
     if a.esm_dir is not None:
         links = f" ({r.with_link} of them symlinks)" if r.with_link else ""

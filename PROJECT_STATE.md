@@ -4383,6 +4383,68 @@ likelihood and the MIC read-outs) · `engine/finetune/mic_trainer` (the objectiv
 
 ---
 
+### 3.9 *P. aeruginosa* — the ARDaP catalogue against fine-tuned Bacformer, and attribution checked against it
+
+**Status.** Started 2026-11-29 on David's request and an approved plan
+(`~/.claude/plans/good-plan-a-couple-hashed-dragonfly.md`). Madden et al. 2024 (*Genome Med* 16:78) published a
+PsA-specific AMR catalogue — mostly chromosomal SNPs, indels and gene loss — run through their tool ARDaP. Two uses:
+**(a)** a catalogue model on rung 2's holdout beside the fine-tunes (§3.8, v2 PsA-only), and **(b)** whether the
+fine-tunes' integrated-gradients attributions land on the catalogue's causal genes, and more strongly than on lineage
+markers, with gene identity from a Nuna v0.41 build on PsA. Drugs: the eight ARDaP shares with us (AMK, TOB, CIP,
+MEM, IPM, TZP, CAZ, FEP). **No number of record yet.**
+
+- **ARDaP is a rule catalogue, not a fitted model** (read from the paper and `bin/AbR_reports.sh`): a drug is called R
+  if any hit carries its `r` tag, else I if any carries `i`, else S; the summed weights ("Level") rank genomes. Two
+  arms: **A1** that rule as published; **A2** the catalogue hits one-hot into the house ceiling (L2 logistic, C = 1,
+  fit on FT train, scored on FT holdout via `load_splits`). No lasso arm.
+- **Pseudogenes are now included** (§6, 2026-11-29). A second, pseudogene-inclusive protein + ESM-C store of the v2
+  cohort is being built beside the shared one; Nuna and the attributions run on it. Rung 2 is **not** retrained: its
+  checkpoints are first scored on the new store to measure how far the change of input moves them.
+
+**In flight.**
+- **P1 (code, landed):** `--include-pseudogenes` on the extractor, the protein CLI, `reextract_proteins`,
+  `check_cohort_store` (count = `n_cds`) and the Bakta gate (`compare_bakta_to_bakrep`, G5 held to the whole `.faa`);
+  second-store overrides on `engine/embedding/scripts/build_embeddings_reusing_built.sh`; the wrapper
+  `apps/pa/scripts/build_pa_embeddings_with_pseudogenes.sh`. Default off: no existing store changes. An independent
+  review (two reviewers + an adversarial verifier) confirmed six defects, all fixed before landing: the driver now
+  refuses any partial second-store override (all three paths absolute and resolving away from the first store's,
+  `LINK_GENUS` empty), the wrapper fixes its cohort and `JOB`, and the protein CLI's INFO lines (the pseudogene
+  kept/seen count among them) now reach its log — before, an import in `bacformer.pp` silenced them all. **One cohort
+  per store:** with no reused-genome list nothing keeps two cohorts' arrays disjoint, so PAO1 (needed by Nuna to tie
+  a family to an ARDaP locus tag) and the 3 validation isolates outside v2 need a cross-cohort guard before they join.
+- **A0 (install script written, not yet run):** `apps/pa/scripts/install_ardap.sh` — ARDaP master `5790e0f`, the
+  paper-era database (`8f113a9`, 595 SNP/indel + 138 coverage rows; schema identical to master's), the 1.25 GB image
+  from Git LFS checked by sha256, Nextflow ≥ 25.10 from pixi (ARDaP's manifest demands it; CSD3's module is 23.10).
+  Apptainer 1.5.5 is on the CSD3 login node; compute nodes are checked at the smoke.
+
+**Next.** Run the Bakta gate with `--include-pseudogenes`; build the new store (proteins → check-proteins → GPU
+array → check; ~9,044 genomes at ~18 s each ≈ 45 A100-h, store sizing first); install ARDaP and write its run driver
+(batches of ~100 genomes, Nextflow `--executor local`, work in node-local `TMPDIR`); ARDaP smoke (PAO1 control reads +
+10 genomes; read-vs-assembly concordance on ~20); then the full calls and **their report to David before anything
+reads them**.
+
+**Caveats.**
+- **⚠ ARDaP's 102 "external" validation isolates are not external to us** (checked 2026-11-29 on CSD3). CABBAGE v2
+  ingested them under the ARDaP paper's own PMID (38849863, disk diffusion). **99 of the 102 are in the v2 QC-pass
+  cohort** (all BakRep assemblies), and per drug **~70 % are in rung 2's train split** — e.g. ciprofloxacin
+  62 train / 13 validate / 11 holdout of 86 labelled. Our labels agree with the paper's Table S2 on **every**
+  isolate both label R or S (AMK 97/97 … MEM 92/92; isolates the paper calls I are absent from our tables). The other
+  three: SAMN21352622 is in CABBAGE but not the QC-pass cohort; AUS205 (SAMN07423915, `GCA_003839985`) and AUS134
+  (SAMN07423967, `GCA_003839205`) are IPCD GenBank assemblies with no reads, outside our cohort. **What Track B should
+  become is David's to decide**; nothing has been built for it. Roster with phenotypes, ENA runs and the two
+  assemblies: built from ENA `PRJNA761496` + Table S2 (session scratch; to move to
+  `$AMR/raw/paeruginosa/ardap_validation_madden2024/` once the use is decided).
+- **The catalogue was tuned on 13 public studies**, at least 952 of whose genomes are in cabbage_v2 (a lower bound,
+  by PMID), plus the validation isolates above: every comparison is also reported on the holdout minus those
+  studies. ARDaP used CLSI 2022; our labels are EUCAST v15.
+- Intergenic/promoter variants and whole-gene loss have no protein row, so they are invisible to protein-level
+  attribution by construction; frameshift fragments become visible only through the pseudogene store.
+
+**Owns.** `apps/pa/scripts/{install_ardap.sh,build_pa_embeddings_with_pseudogenes.sh}`;
+`$AMR/tools/ardap/`; `$AMR/processed/{protein_sequences,esm}_with_pseudogenes/` (PsA rows).
+
+---
+
 ## 4. Artifact dependency table
 
 Every shared artifact, once. **This is the table whose absence caused the drift this file exists to
@@ -4422,6 +4484,8 @@ correct.**
 | `$AMR/processed/bakta_vs_bakrep_validation/` | `engine/genomes/scripts/validate_bakta_against_bakrep.sh` | the decision to annotate BakRep-less genomes with our own run | — (evidence only) |
 | `$AMR/processed/paeruginosa/ani/{psa_heldout_max_ani_to_train,psa_nn_lookup_baseline}.csv` (+ `psa_heldout_split_ids.txt`) | `skani dist` (job `41644484`) → `engine/splits/holdout_lookup_baseline` | the ANI-thinning threshold decision; how much of §3.6's random-holdout AUROC is clonal lookup | — (evidence only). ⚠ Tied to the ST155 split tables: rebuild the splits and these describe a holdout that no longer exists. The 599 MB pairwise TSV behind them is **not** kept (`hpc-work` scratch, swept) — it regenerates in ~10 min on 32 cores |
 | `$AMR/processed/paeruginosa/mic_bands/<drug>_mic_bands.csv` + `mic_band_summary.csv` | `apps/pa/mic_distance_bands` over `ast_tests_called.parquet` + `eucast_v15_breakpoints.csv` | `apps/pa/holdout_error_by_mic_distance`; the exclude-vs-multi-class-head decision | — (evidence only). Rebuilt if the breakpoint table or the labels change |
+| `$AMR/processed/{protein_sequences,esm}_with_pseudogenes/<Sample>_*` | `apps/pa/scripts/build_pa_embeddings_with_pseudogenes.sh` (extractor `--include-pseudogenes`) | Nuna PsA build; PsA integrated gradients; the rung-2 re-score on it (§3.9) | Every Nuna family assignment and attribution made on it (row order = `flat_index`) |
+| `$AMR/tools/ardap/<code sha7>/` (+ `PROVENANCE.txt`) | `apps/pa/scripts/install_ardap.sh` | the ARDaP run driver (§3.9) | Every ARDaP call made with it — the database pinned there is the catalogue |
 | `$AMR/processed/psaonly_mic/intervals/<drug>_mic_intervals.csv` (+ `mic_interval_summary.csv`, `mic_interval_conflicts.csv`) | `engine/ast_labels/mic_intervals` over `paeruginosa_cabbage_v2/ast_tests_called.parquet` + `cross_species_psaonly_v2/splits` | `finetune_amr --mic-table` (arms 0′, A, B) and `apps/pa/collect_mic_arms` | Every MIC arm. ⚠ Its cohort is the split tables': rebuild those and this is stale. Pinned per run by the md5 printed in each task's log |
 | `$AMR/processed/psaonly_mic/arm0_validate/<drug>_validate_scores.npz` | `engine/finetune/score_split` via `train_pa_mic_models.sh arm0-validate` (inference only over the incumbent's surviving `checkpoint-<step>`) | `apps/pa/collect_mic_arms --validate-scores`, to fit arm 0's logit temperature | — (calibration only). Without it arm 0's tempered calibration is NaN, never its raw number |
 | `$AMR/processed/psaonly_mic/models/<arm>/<drug>/{results.json,eval_scores*.npz,mic_sigma.json}` | `apps/pa/scripts/train_pa_mic_models.sh submit` → `finetune_amr --mic-objective` | `apps/pa/collect_mic_arms` → `models/mic_arm_metrics.csv` | — (results). The npz carries `mu`, `lo`, `hi` and `sigma` beside the usual `y_true`/`y_prob`, so existing readers work unchanged |
@@ -4527,6 +4591,7 @@ directory was consolidated. Several of these existed nowhere else.
 
 | Date | Decision |
 |---|---|
+| 2026-11-29 | **Pseudogenes are included in every future protein build** (David: "It was never my intention in any of our models"). Bakta's `pseudo=True` CDS are fragment ORFs of a frameshifted or truncated gene; the extractor had skipped them since it was written, so such a gene had no embedding row. The switch is `--include-pseudogenes` (extractor, protein CLI, `reextract_proteins`, `check_cohort_store`, the Bakta gate); **its default stays off** so that no store being extended changes protein order under an agent mid-build. **Stores built without pseudogenes** (all of them, to date): PsA v1 and v2, Enterobacterales, Kp (and Nuna's kp-71k, which reads it), TB. The first store built with them is PsA v2's `*_with_pseudogenes` (§3.9). Flipping the default and rebuilding the others is David's to schedule. |
 | 2026-07-16 | **Embed regulatory regions both ways** — fragments at bakta-call granularity **and** whole_igr. It is a comparison, not a choice. **Pooling stays mean**, not max or concat. |
 | 2026-07-16 | **Name a regulatory region by the gene it sits 5′ of** (`upstream:<gene>`), not by the flanking pair — keeps regions next to hypotheticals and names them as the catalogues do. |
 | 2026-07-09 | **Re-embed all non-coding rather than salvaging the current IGR build.** RNA regions embedded **separately**; all other regions as blocks. Un-truncate long regions via overlapping windows and pool; emit a named-RNA index so `rrs`/`rrl` are locatable by name; keep `protein_embeddings`; do **not** re-run ESM or Bacformer. |

@@ -18,7 +18,11 @@ tags) and AMRFinderPlus calls — annotation text, which no embedding reads. Gen
 Writes ``<gate>/bakta_gate_summary.csv`` (one row per genome) and ``<gate>/bakta_gate_diffs.csv`` (up to 20
 examples per genome and kind), prints the gate, and exits 1 if any gated check fails.
 
-    python -m bacpredict.engine.genomes.compare_bakta_to_bakrep --gate-dir G
+``--include-pseudogenes`` runs the extractor with pseudogenes kept (PROJECT_STATE §6, 2026-11-29) and holds G5 to
+the whole ``.faa``: every Bakta protein, pseudogenes included, extracted residue for residue. It writes
+``bakta_gate_{summary,diffs}_with_pseudogenes.csv``, leaving the original gate's files as they were.
+
+    python -m bacpredict.engine.genomes.compare_bakta_to_bakrep --gate-dir G [--include-pseudogenes]
 """
 
 from __future__ import annotations
@@ -77,9 +81,9 @@ def read_faa(path: Path) -> dict[str, str]:
     return {h.split()[0]: s for h, s in read_fasta(path)}
 
 
-def extracted(gff: Path, contigs: Path) -> dict:
+def extracted(gff: Path, contigs: Path, include_pseudogenes: bool = False) -> dict:
     """The protein extractor's output: per-contig lists, exactly what the protein parquet stores."""
-    return extract_proteins_from_gff_fna(gff, contigs)
+    return extract_proteins_from_gff_fna(gff, contigs, include_pseudogenes=include_pseudogenes)
 
 
 def flat(ext: dict) -> list[tuple[str, str]]:
@@ -102,19 +106,23 @@ def pseudo_tags(gff: pd.DataFrame) -> set[str]:
     return {attrs(a).get("locus_tag") for a in cds["attributes"]}
 
 
-def faa_check(ext: dict, faa: dict[str, str], pseudo: set[str], tag: str, sample: str, diffs: list) -> dict:
+def faa_check(ext: dict, faa: dict[str, str], pseudo: set[str], tag: str, sample: str, diffs: list,
+              *, pseudo_expected: bool = False) -> dict:
     """Compare extracted proteins with a Bakta ``.faa`` by locus tag.
 
-    Bakta 1.9.4 writes pseudogenes to its ``.faa`` (``io/fasta.py::write_faa`` filters on feature type only) while
-    the extractor drops them by design, so a pseudogene absent from the extraction is expected and counted on its
-    own; any other ``.faa`` protein the extractor did not produce is a failure, and so is a pseudogene it did.
+    Bakta 1.9.4 writes pseudogenes to its ``.faa`` (``io/fasta.py::write_faa`` filters on feature type only). By
+    default the extractor drops them, so a pseudogene absent from the extraction is expected and counted on its own;
+    any other ``.faa`` protein the extractor did not produce is a failure, and so is a pseudogene it did. With
+    ``pseudo_expected`` (an extraction with pseudogenes kept) the pseudogenes are held to the ``.faa`` like every
+    other protein: each must be extracted, and identically.
     """
     f = dict(flat(ext))
-    shared = (f.keys() & faa.keys()) - pseudo
+    excused = set() if pseudo_expected else pseudo
+    shared = (f.keys() & faa.keys()) - excused
     bad = sorted(k for k in shared if f[k] != faa[k])
     only_ext = sorted(f.keys() - faa.keys())
-    only_faa = sorted(faa.keys() - f.keys() - pseudo)
-    pseudo_extracted = sorted(pseudo & f.keys())
+    only_faa = sorted(faa.keys() - f.keys() - excused)
+    pseudo_extracted = [] if pseudo_expected else sorted(pseudo & f.keys())
     for k in pseudo_extracted[:MAX_EXAMPLES]:
         diffs.append({"sample": sample, "kind": f"pseudogene_extracted_{tag}", "detail": k})
     for k in bad[:MAX_EXAMPLES]:
@@ -131,8 +139,8 @@ def faa_check(ext: dict, faa: dict[str, str], pseudo: set[str], tag: str, sample
             f"faa_{tag}_not_extracted": len(only_faa)}
 
 
-def compare_one(row: pd.Series, gate: Path) -> tuple[dict, list[dict]]:
-    """Every check for one roster genome."""
+def compare_one(row: pd.Series, gate: Path, include_pseudogenes: bool = False) -> tuple[dict, list[dict]]:
+    """Every check for one roster genome (``include_pseudogenes``: extract them, and hold them to the .faa)."""
     s, contigs = row["Sample"], Path(row["contigs_path"])
     ours = {ext: gate / "ours" / f"{s}.bakta.{ext}.gz" for ext in ("gff3", "faa", "json")}
     rep = {ext: gate / "bakrep" / f"{s}.bakta.{ext}.gz" for ext in ("gff3", "faa", "json")}
@@ -149,8 +157,9 @@ def compare_one(row: pd.Series, gate: Path) -> tuple[dict, list[dict]]:
     out["release_ours"] = " / ".join(map(str, gff3_release(ours["gff3"])))
     g_ours, fa_ours = read_gff3(ours["gff3"])
     out["ours_fasta_equal_contigs"] = fa_ours == our_contigs
-    ext_ours = extracted(ours["gff3"], contigs)
-    out.update(faa_check(ext_ours, read_faa(ours["faa"]), pseudo_tags(g_ours), "ours", s, diffs))
+    ext_ours = extracted(ours["gff3"], contigs, include_pseudogenes)
+    out.update(faa_check(ext_ours, read_faa(ours["faa"]), pseudo_tags(g_ours), "ours", s, diffs,
+                         pseudo_expected=include_pseudogenes))
     cds_o = g_ours[g_ours["type"] == "CDS"]
     out["cds_ours"] = len(cds_o)
     out["pseudo_ours"] = int(cds_o["attributes"].str.contains("pseudo=True", regex=False).sum())
@@ -198,8 +207,9 @@ def compare_one(row: pd.Series, gate: Path) -> tuple[dict, list[dict]]:
     out["locus_tag_diff"] = int((lt_o != lt_r).sum())
 
     # G4, G5
-    ext_rep = extracted(rep["gff3"], contigs)
-    out.update(faa_check(ext_rep, read_faa(rep["faa"]), pseudo_tags(g_rep), "bakrep", s, diffs))
+    ext_rep = extracted(rep["gff3"], contigs, include_pseudogenes)
+    out.update(faa_check(ext_rep, read_faa(rep["faa"]), pseudo_tags(g_rep), "bakrep", s, diffs,
+                         pseudo_expected=include_pseudogenes))
     out["embedding_input_equal"] = ext_ours["protein_sequence"] == ext_rep["protein_sequence"]
     if not out["embedding_input_equal"]:
         a, b = [p for _, p in flat(ext_ours)], [p for _, p in flat(ext_rep)]
@@ -244,16 +254,20 @@ def main() -> None:
     """Compare every roster genome, write the summary and diffs, print the gate."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--gate-dir", type=Path, required=True, help="holds roster.csv, ours/, bakrep/")
+    ap.add_argument("--include-pseudogenes", action="store_true",
+                    help="extract pseudogenes too and hold G5 to the whole .faa (writes *_with_pseudogenes.csv)")
     a = ap.parse_args()
+    suffix = "_with_pseudogenes" if a.include_pseudogenes else ""
     roster = pd.read_csv(a.gate_dir / "roster.csv", dtype=str)
     rows, diffs = [], []
     for _, r in roster.iterrows():
-        o, d = compare_one(r, a.gate_dir)
+        o, d = compare_one(r, a.gate_dir, a.include_pseudogenes)
         rows.append(o)
         diffs += d
     summary = pd.DataFrame(rows)
-    summary.to_csv(a.gate_dir / "bakta_gate_summary.csv", index=False)
-    pd.DataFrame(diffs, columns=["sample", "kind", "detail"]).to_csv(a.gate_dir / "bakta_gate_diffs.csv", index=False)
+    summary.to_csv(a.gate_dir / f"bakta_gate_summary{suffix}.csv", index=False)
+    pd.DataFrame(diffs, columns=["sample", "kind", "detail"]).to_csv(
+        a.gate_dir / f"bakta_gate_diffs{suffix}.csv", index=False)
     with pd.option_context("display.width", 250, "display.max_columns", 60, "display.max_colwidth", 60):
         print(summary.to_string(index=False))
     print()

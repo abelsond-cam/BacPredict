@@ -33,6 +33,16 @@
 #   ROOT, T       the AMR root; the cohort's folder (genomes/ under it; cohort.csv with species, for LINK_GENUS)
 #   JOB           job-name and log prefix: $JOB-protein-sequences, $JOB-esm-{check-proteins,link-kp,embeddings,check}
 #   LINK_GENUS    the genus whose genomes link-kp looks up in the Kp ESM-C store (empty: no link-kp stage)
+# A second store of the same cohort (the pseudogene-inclusive one, PROJECT_STATE §6 2026-11-29) sets all four of:
+#   PROTEIN_STORE, ESM_STORE   its parquet and .pt directories (default the shared processed/{protein_sequences,esm})
+#   SAMPLES_FILE               its array list (default genomes/esm_samples_to_embed.txt, the first store's)
+#   REUSED_GENOMES             default genomes/reused_genomes.csv; `none` when every genome is this store's own
+# and INCLUDE_PSEUDOGENES=1 extracts (proteins, reextract) and counts (check-proteins, check) with pseudogenes kept.
+# Setting any one of these five makes the run a second store's, and the driver then refuses unless all three paths
+# are absolute and none resolves to the first store's, and LINK_GENUS is empty: a partial override would write
+# pseudogene parquets into the shared store (out of step with its .pt rows) or .pt into the shared ESM-C store.
+# JOB must differ from the first store's too: the live-job guards and the check-proteins pass marker are by JOB (the
+# wrapper hard-sets it). With REUSED_GENOMES=none nothing keeps two cohorts' lists disjoint, so one cohort per store.
 # Overrides: ANNOTATION, QC_COHORT (the table the cohort must equal — by default the one its annotation was collated
 # for; `none` for no such check), KP_ESM_DIR, ESM_PER_TASK, ESM_CONCURRENT, SKIP_LINK_KP=1, and the CPU jobs' shapes
 # (PROT_*, CHECK_*, LINK_* — PARTITION, CPUS, MEM, TIME).
@@ -54,10 +64,32 @@ case $ann in
 esac
 QC_COHORT=${QC_COHORT:-$QC_DEFAULT}
 [[ -z $QC_COHORT || $QC_COHORT == none || $QC_COHORT == /* ]] || QC_COHORT=$GEN/$QC_COHORT
-REUSED=$GEN/reused_genomes.csv
-SAMPLES=$GEN/esm_samples_to_embed.txt
-PROT=$ROOT/processed/protein_sequences
-ESM=$ROOT/processed/esm
+REUSED=${REUSED_GENOMES:-$GEN/reused_genomes.csv}
+SAMPLES=${SAMPLES_FILE:-$GEN/esm_samples_to_embed.txt}
+PROT=${PROTEIN_STORE:-$ROOT/processed/protein_sequences}
+ESM=${ESM_STORE:-$ROOT/processed/esm}
+# A second store (any of the five set) moves all three paths off the first store's, or not at all. Compared resolved
+# ($HOME/rds/… and /rds/project/… are one directory), and absolute: the jobs run elsewhere (--chdir) and the array
+# refuses a relative SAMPLES. Sharing the first store's array list would also break it: submit rewrites the list,
+# and a pending task pinned to its md5 would then refuse to run
+second=
+for v in PROTEIN_STORE ESM_STORE SAMPLES_FILE REUSED_GENOMES INCLUDE_PSEUDOGENES; do
+    [[ -z ${!v:-} ]] || second+=" $v"
+done
+if [[ -n $second ]]; then
+    for pair in "$PROT|$ROOT/processed/protein_sequences" "$ESM|$ROOT/processed/esm" \
+                "$SAMPLES|$GEN/esm_samples_to_embed.txt"; do
+        mine=${pair%%|*}; first=${pair#*|}
+        [[ $mine == /* ]] || { echo "second store ($second ): '$mine' must be an absolute path" >&2; exit 1; }
+        [[ $(readlink -m "$mine") != "$(readlink -m "$first")" ]] || {
+            echo "second store ($second ): '$mine' is the first store's; set PROTEIN_STORE, ESM_STORE and" \
+                 "SAMPLES_FILE all to the second store's" >&2; exit 1; }
+    done
+    [[ -z $LINK_GENUS ]] || { echo "second store ($second ): LINK_GENUS must be empty (its link list and" \
+                                   "reports are the first store's)" >&2; exit 1; }
+fi
+PSEUDO_FLAG=
+if [[ ${INCLUDE_PSEUDOGENES:-0} == 1 ]]; then PSEUDO_FLAG=--include-pseudogenes; fi
 # link-kp: the Klebsiella ESM-C store (fp32, 960-dim, keyed by BioSample; PROJECT_STATE §3.6 Caveats)
 KP_ESM=${KP_ESM_DIR:-/rds/project/rds-4k08a2yyQLw/david/bacformer_processed/esm/klebsiella}
 LINK_SAMPLES=$GEN/esm_samples_kp_link.txt
@@ -189,7 +221,7 @@ import pandas as pd
 s = pd.read_csv(sys.argv[1], dtype={"Sample": str})["Sample"]
 if s.isna().any() or not s.is_unique or s.str.strip().ne(s).any() or s.eq("").any():
     sys.exit(f"{sys.argv[1]}: Sample must be unique, non-empty and unpadded")
-reused = set(pd.read_csv(sys.argv[3], dtype=str, usecols=["Sample"])["Sample"])
+reused = set() if sys.argv[3] == "none" else set(pd.read_csv(sys.argv[3], dtype=str, usecols=["Sample"])["Sample"])
 own = s[~s.isin(reused)]
 '
 # the cohort genomes built here with no .pt in the ESM store (argv 4), from one directory read: a .pt counts whether
@@ -238,7 +270,7 @@ check_job() {
         --output="$run_dir/%x_%j.out" --error="$run_dir/%x_%j.out" \
         --wrap="$(pin_guard "$ar") PYTHONUNBUFFERED=1 uv run --project $ar --no-sync \
 python -m bacpredict.engine.embedding.check_cohort_store --cohort $COHORT ${qc[*]} --protein-dir $PROT \
---max-proteins $MAX_PROTEINS --save-dtype $SAVE_DTYPE --workers 32 --report $run_dir/problems.csv $*"
+--max-proteins $MAX_PROTEINS --save-dtype $SAVE_DTYPE --workers 32 --report $run_dir/problems.csv $PSEUDO_FLAG $*"
     echo "cohort: $COHORT${qc:+ (= ${qc[1]})}; logs: $run_dir (the .out ends PASS or FAIL; every problem is in problems.csv)"
 }
 
@@ -258,7 +290,7 @@ proteins)
         --output="$run_dir/%x_%j.out" --error="$run_dir/%x_%j.err" \
         --wrap="$(pin_guard "$ar") PYTHONUNBUFFERED=1 uv run --project $ar --no-sync \
 python -m bacpredict.engine.embedding.preprocess_assemblies_to_protein_sequences --input-csv $COHORT \
---output-dir $PROT --workers $cpus --skip-existing --ambiguous-codons-as-x"
+--output-dir $PROT --workers $cpus --skip-existing --ambiguous-codons-as-x $PSEUDO_FLAG"
     echo "cohort: $COHORT, $(($(wc -l < "$COHORT") - 1)) genomes; logs: $run_dir"
     ;;
 reextract)
@@ -268,15 +300,16 @@ reextract)
     n=$(live "^$JOB-(protein-sequences|protein-reextract|esm-embeddings|esm-link-kp)\$")
     (( n == 0 )) || { echo "a $JOB protein, array or link-kp job is queued or running"; exit 1; }
     run_dir=$LOGS/${JOB}_protein_reextract_$(date +%Y%m%d_%H%M%S); mkdir -p "$run_dir"
+    exclude=; [[ $REUSED == none ]] || exclude="--exclude $REUSED"
     # as proteins (every genome is extracted again, then compared): ~26 min per 68k genomes at 32 cores
     cpus=${PROT_CPUS:-32}
     submit --account=$ACCOUNT --partition=${PROT_PARTITION:-icelake} --cpus-per-task=$cpus \
         --mem=${PROT_MEM:-96G} --time=${PROT_TIME:-01:00:00} --job-name="$JOB-protein-reextract" --chdir="$run_dir" \
         --output="$run_dir/%x_%j.out" --error="$run_dir/%x_%j.out" \
         --wrap="$(pin_guard "$ar") PYTHONUNBUFFERED=1 uv run --project $ar --no-sync \
-python -m bacpredict.engine.embedding.reextract_proteins --input-csv $COHORT --exclude $REUSED --output-dir $PROT \
---ambiguous-codons-as-x --workers $cpus --report $run_dir/reextract.csv"
-    echo "cohort: $COHORT (reused genomes excluded); report: $run_dir/reextract.csv; then check-proteins"
+python -m bacpredict.engine.embedding.reextract_proteins --input-csv $COHORT $exclude --output-dir $PROT \
+--ambiguous-codons-as-x $PSEUDO_FLAG --workers $cpus --report $run_dir/reextract.csv"
+    echo "cohort: $COHORT (reused genomes: ${REUSED}); report: $run_dir/reextract.csv; then check-proteins"
     ;;
 check-proteins)
     check_job check-proteins

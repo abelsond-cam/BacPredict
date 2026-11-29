@@ -298,3 +298,22 @@ def test_cli_reports_the_links(store, tmp_path, capsys):
     out = capsys.readouterr().out
     assert f"with an embedding in {store.esm}: 4 (1 of them symlinks)" in out
     assert "sampled dtypes: file {'bfloat16': 3}; link {'float32': 1}" in out
+
+
+# --- --include-pseudogenes: a store whose parquets keep pseudo=True CDS (PROJECT_STATE §6, 2026-11-29) ---------------
+
+
+def test_include_pseudogenes_holds_each_parquet_to_every_cds(store):
+    """A store extracted without pseudogenes fails the all-CDS count, under that rule's own name."""
+    r = store.check(include_pseudogenes=True)
+    assert r.problems == {ccs.COUNT_MISMATCH_ALL_CDS: ["SAMN1", "SAMN2", "SAMN3", "SAMN4"]}
+
+
+def test_a_pseudogene_inclusive_store_passes_only_with_the_switch(tmp_path):
+    st = Store(tmp_path)
+    for s in ("SAMN1", "SAMN2"):
+        st.add(s, n_pseudo=0)  # three proteins in each parquet ...
+    for row in st.rows:
+        row["n_pseudo"] = 1    # ... of which the GFF3 marks one pseudo: n_cds stays 3
+    assert st.check(include_pseudogenes=True).ok
+    assert st.check().problems == {ccs.COUNT_MISMATCH: ["SAMN1", "SAMN2"]}

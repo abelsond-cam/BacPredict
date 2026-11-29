@@ -7,6 +7,16 @@ translate them with the bacterial codon table.
 
 Output shape matches the keys the downstream parquet writer expects.
 
+Pseudogenes (``include_pseudogenes``)
+-------------------------------------
+Bakta marks a CDS ``pseudo=True`` when the ORF covers only part of its reference protein — a frameshift or
+premature stop splits one gene into fragment ORFs, each flagged (e.g. a ``tetR`` read as two ORFs nine bases apart).
+The fragments are ordinary Prodigal ORFs and translate without an internal stop, and Bakta's own ``.faa`` contains
+them. Every store built before 2026-11-29 skipped them, which left a frameshifted gene (``oprD``, say) with no
+embedding row at all. David reversed that on 2026-11-29 (PROJECT_STATE §6): pseudogenes belong in every future build.
+The default stays off for now, so a store being extended keeps its protein order; ``include_pseudogenes=True`` keeps
+them, in GFF order beside the intact CDS.
+
 Optional AMR annotation (``annotate_amr=True``)
 ----------------------------------------------
 Bakta under-annotates acquired AMR genes for several classes, so the GFF
@@ -468,6 +478,7 @@ def extract_proteins_from_gff_fna(
     keep_internal_stop: bool = False,
     recode_transl_except: bool = True,
     ambiguous_codons_as_x: bool = False,
+    include_pseudogenes: bool = False,
     annotate_amr: bool = False,
     amr_ref_dir: str | Path | None = None,
     minimap2_bin: str = "minimap2",
@@ -496,6 +507,11 @@ def extract_proteins_from_gff_fna(
         Bakta's own ``.faa`` does (:func:`_ambiguous_codons_to_x`), before the internal-stop filter. Off by default,
         which keeps every existing store's proteins; on for CABBAGE v2, whose NCBI GenBank assemblies carry such
         codes (PROJECT_STATE §6, 2026-11-22). Only genomes with a non-ACGT base inside a CDS differ.
+    include_pseudogenes : bool, default False
+        Keep CDS the GFF marks ``pseudo=True`` (see the module docstring) instead of skipping them. They then pass
+        through every other filter exactly as an intact CDS does, so a pseudogene whose translation has an internal
+        stop is still dropped (and counted) unless ``keep_internal_stop`` is set. Off by default, which keeps every
+        existing store's protein order; on for the pseudogene-inclusive stores (PROJECT_STATE §6, 2026-11-29).
     annotate_amr : bool, default False
         Also ``minimap2``-align the vendored Kleborate AMR references against
         ``fna_path`` and attach allele-level labels to overlapping CDS (see the
@@ -534,6 +550,8 @@ def extract_proteins_from_gff_fna(
     per_contig: dict[str, dict[str, list]] = {}
 
     n_skipped_pseudo = 0
+    n_pseudo_seen = 0
+    n_pseudo_kept = 0
     n_skipped_internal_stop = 0
     n_recoded_exceptions = 0
     n_declared_exceptions_not_applied = 0
@@ -565,9 +583,12 @@ def extract_proteins_from_gff_fna(
                 phase = 0
             attrs = _parse_gff_attributes(parts[8])
 
-            if attrs.get("pseudo", "").lower() in {"true", "1"}:
-                n_skipped_pseudo += 1
-                continue
+            is_pseudo = attrs.get("pseudo", "").lower() in {"true", "1"}
+            if is_pseudo:
+                n_pseudo_seen += 1
+                if not include_pseudogenes:
+                    n_skipped_pseudo += 1
+                    continue
 
             contig_seq = contigs.get(seqid)
             if contig_seq is None:
@@ -641,7 +662,12 @@ def extract_proteins_from_gff_fna(
             bucket["end"].append(end)
             bucket["protein_id"].append(attrs.get("protein_id"))
             bucket["protein_sequence"].append(protein)
+            n_pseudo_kept += is_pseudo
 
+    if include_pseudogenes:
+        # Reported even when zero, like transl_except below: "kept 0 of 0" and "never asked" must look different.
+        # kept < seen means a pseudogene fell to another filter (internal stop, missing contig, < 1 codon).
+        logger.info("Pseudogenes (pseudo=True CDS): kept=%d of %d", n_pseudo_kept, n_pseudo_seen)
     if n_skipped_pseudo or n_skipped_internal_stop or n_skipped_missing_contig:
         logger.info(
             "Skipped CDS records: pseudo=%d, internal_stop=%d, missing_contig=%d",

@@ -32,15 +32,25 @@ from bacpredict.engine.embedding.extract_proteins_from_gff_fna import (
     is_gff_path,
 )
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(levelname)s - %(message)s",
-    handlers=[
-        logging.StreamHandler(sys.stdout),
-        logging.FileHandler("protein_sequences_processing.log"),
-    ],
-)
 logger = logging.getLogger(__name__)
+
+
+def _configure_logging() -> None:
+    """INFO to stdout and protein_sequences_processing.log, in the main process and in every Pool worker.
+
+    ``force``: importing bacformer.pp without faESM calls a bare ``logging.warning``, which configures the root logger
+    at WARNING first, so an unforced basicConfig did nothing and every INFO line here and in the extractor was lost.
+    Run again as the Pool initializer, because a spawned or forkserver worker re-imports bacformer.pp.
+    """
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s - %(levelname)s - %(message)s",
+        handlers=[
+            logging.StreamHandler(sys.stdout),
+            logging.FileHandler("protein_sequences_processing.log"),
+        ],
+        force=True,
+    )
 
 
 def load_input_csv(input_csv: Path, limit: int | None = None) -> pd.DataFrame:
@@ -78,7 +88,8 @@ def save_to_parquet(data_dict: dict, output_path: Path) -> None:
 
 
 def _extract_genome_info(sample_id: str, sr_assembly_file: str, sr_gff_file: str,
-                         *, keep_internal_stop: bool = False, ambiguous_codons_as_x: bool = False) -> dict:
+                         *, keep_internal_stop: bool = False, ambiguous_codons_as_x: bool = False,
+                         include_pseudogenes: bool = False) -> dict:
     """Dispatch to the correct extractor based on the `sr_gff_file` extension."""
     if sr_gff_file and is_gff_path(sr_gff_file):
         if not sr_assembly_file:
@@ -88,8 +99,12 @@ def _extract_genome_info(sample_id: str, sr_assembly_file: str, sr_gff_file: str
             )
         return extract_proteins_from_gff_fna(
             sr_gff_file, sr_assembly_file, keep_internal_stop=keep_internal_stop,
-            ambiguous_codons_as_x=ambiguous_codons_as_x,
+            ambiguous_codons_as_x=ambiguous_codons_as_x, include_pseudogenes=include_pseudogenes,
         )
+    if include_pseudogenes:
+        # the GBFF route is Bacformer's preprocess_genome_assembly, which has no such switch: refuse rather than
+        # write a parquet that silently lacks what was asked for
+        raise ValueError(f"{sample_id}: --include-pseudogenes is implemented for GFF3+FASTA inputs only")
     if sr_gff_file and is_gbff_path(sr_gff_file):
         return preprocess_genome_assembly(filepath=str(sr_gff_file))
     if sr_assembly_file and is_gbff_path(sr_assembly_file):
@@ -110,6 +125,7 @@ def process_single_genome(args_tuple: tuple) -> tuple[str, bool, str, float]:
     """
     sample_id, sr_assembly_file, sr_gff_file, output_dir, skip_existing, keep_internal_stop, *rest = args_tuple
     ambiguous_codons_as_x = bool(rest and rest[0])
+    include_pseudogenes = bool(len(rest) > 1 and rest[1])
     start_time = time.time()
 
     try:
@@ -118,7 +134,7 @@ def process_single_genome(args_tuple: tuple) -> tuple[str, bool, str, float]:
 
         genome_info = _extract_genome_info(
             sample_id, sr_assembly_file, sr_gff_file, keep_internal_stop=keep_internal_stop,
-            ambiguous_codons_as_x=ambiguous_codons_as_x,
+            ambiguous_codons_as_x=ambiguous_codons_as_x, include_pseudogenes=include_pseudogenes,
         )
 
         # Strip metadata-only keys that the downstream embedding step does not consume.
@@ -178,8 +194,16 @@ def main():
         help="Translate every codon holding a non-ACGT base (IUPAC code or N) as X, as Bakta's .faa does, instead "
         "of Biopython's resolution (which can read one as a stop and drop the CDS). Off keeps existing stores.",
     )
+    parser.add_argument(
+        "--include-pseudogenes",
+        action="store_true",
+        help="Keep CDS the GFF3 marks pseudo=True (Bakta's fragment ORFs of a frameshifted or truncated gene) "
+        "instead of skipping them. Off keeps existing stores' protein order (PROJECT_STATE §6, 2026-11-29).",
+    )
 
     args = parser.parse_args()
+
+    _configure_logging()
 
     input_csv = args.input_csv or KP.data_root() / "missing_embeddings_kpsc.csv"
     output_dir = args.output_dir or KP.data_root() / "protein_sequences"
@@ -238,6 +262,7 @@ def main():
             args.skip_existing,
             args.keep_internal_stop,
             args.ambiguous_codons_as_x,
+            args.include_pseudogenes,
         )
         for _, row in df.iterrows()
     ]
@@ -248,7 +273,7 @@ def main():
     error_log = []
     genome_times = []
 
-    with Pool(processes=num_workers) as pool:
+    with Pool(processes=num_workers, initializer=_configure_logging) as pool:
         pbar = tqdm(
             total=len(df),
             desc="Processing genomes",
