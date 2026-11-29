@@ -230,11 +230,18 @@ no_live() {  # a failed squeue is not "none live"
     (( live == 0 )) || { echo "a $1 job is queued or running: wait for it (or scancel it) first"; exit 1; }
 }
 
-need_tables() {  # the split tables AND the interval tables, before anything is submitted
+need_split_tables() {  # the split tables alone: what a check of the split design itself needs
     local d
     [[ -s $SPLITS/split_manifest.json ]] || { echo "no $SPLITS/split_manifest.json"; exit 1; }
     for d in "$@"; do
         [[ -s $SPLITS/${d}_split.csv ]] || { echo "no $SPLITS/${d}_split.csv"; exit 1; }
+    done
+}
+
+need_tables() {  # the split tables AND the interval tables, before anything is submitted
+    local d
+    need_split_tables "$@"
+    for d in "$@"; do
         [[ -s $INTERVALS/${d}_mic_intervals.csv ]] || { echo "no $INTERVALS/${d}_mic_intervals.csv: run intervals"; exit 1; }
     done
 }
@@ -285,7 +292,8 @@ st-disjoint-splits)
 check-st-disjoint)
     # The guarantee the whole re-run rests on, read back off the tables that were written rather than trusted
     # from the builder: no ST in two splits, and how far each split's resistant share sits from the cohort's.
-    need_tables "${PA_DRUGS[@]}"
+    # The split tables are all it reads — it must run before the interval tables exist, not after.
+    need_split_tables "${PA_DRUGS[@]}"
     uv run --no-sync python -I - "$SPLITS" "${PA_DRUGS[@]}" <<'EOF'
 import sys
 from pathlib import Path
