@@ -36,7 +36,7 @@ def _run(monkeypatch, tmp_path: Path, *argv: str) -> list[str]:
         done.append(sid)
         return sid, True, ""
 
-    monkeypatch.setattr(ge, "load_esmc_pinned", lambda device: (None, None))
+    monkeypatch.setattr(ge, "load_esmc_pinned", lambda device, dtype=None: (None, None))
     monkeypatch.setattr(ge, "process_genome_from_protein_sequences", process)
     monkeypatch.setattr(sys, "argv", ["generate_embeddings", "--esm-dir", str(tmp_path / "esm"), *argv])
     ge.main()
