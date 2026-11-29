@@ -4536,6 +4536,35 @@ MEM, IPM, TZP, CAZ, FEP). **No number of record yet.**
   (24–27 genomes), then ST111 / ST621.
   - **Open (David):** 300 draws over 160–173 phenotype × ST strata means most strata contribute one or two genomes.
     Pooling rare STs into one stratum would change which genomes are drawn, not the size; nothing pools them now.
+- **D runner (code, app-only):** `apps/pa/scripts/run_pa_attribution.sh` (`baseline | smoke | submit | check |
+  check-smoke`) with its job body `pa_attribution_task.sh`. It runs §3.1's method (IG, cohort-mean baseline,
+  n_steps 200, fp32) from a pinned worktree and reads the committed cohorts. A review (one verifier) found ten defects;
+  all are fixed:
+  - `check` counts a genome only if its parquet's metadata records this run's store, baseline sha256, checkpoint,
+    steps and precision, and it exits 1 if anything is missing, stale or failed.
+  - The job clears the login node's `LD_LIBRARY_PATH` (the ampere illegal-instruction crash) and runs under
+    `-X faulthandler`.
+  - It refuses to run if `bacpredict` imports from anywhere but the worktree, or the worktree has modified tracked
+    files.
+  - Each output directory is claimed by one code SHA (`CODE_SHA`), because the resume rule does not compare code.
+  - There is a guard against double submission.
+- **A5 report (code):** `apps/pa/ardap_calls_report.py` writes the CP-A tables and a `summary.md`. The tables:
+  - coverage;
+  - call rates;
+  - call × phenotype;
+  - phenotype-R genomes called S;
+  - the mechanism behind each R call;
+  - every r/i hit with its R/S carriers;
+  - ResFinder genes, one per gene;
+  - natural-variation carriage;
+  - the above by assembly source and by PubMed ID, with ARDaP's Global studies flagged;
+  - where ARDaP's own table differs;
+  - worked genomes.
+
+  It was run end to end on the smoke's calls, and its output was then deleted. Assembly sources over the 9,044: atb
+  5,315, ncbi_gca 1,606, portal_gff 1,212, shovill 911 (genome manifest, else `reused_genomes.csv`).
+  ⚠ The 12 Global-study PubMed IDs in it were taken from the paper during planning. They must be re-checked before
+  step E's "minus the Global studies" set becomes a number of record.
 
 **Next.** The ESM-C array for the new store (31 tasks, queued) → `check` → P4 (rung-2 checkpoints scored on it);
 the full ARDaP calls (A3: `plan`, one canary batch, `submit`, `check`, then `python -m bacpredict.apps.pa.ardap_calls`);
@@ -4560,7 +4589,8 @@ D2 (the baseline over the 1,225, from `esm_with_pseudogenes/`) waits for that st
   attribution by construction; frameshift fragments become visible only through the pseudogene store.
 
 **Owns.** `apps/pa/scripts/{install_ardap.sh,build_pa_embeddings_with_pseudogenes.sh,run_ardap_catalogue_calls.sh,
-ardap_batch_task.sh}`; `apps/pa/ardap_calls.py`; `apps/pa/stage_ena_reads.py`; `apps/pa/attribution_cohorts/`;
+ardap_batch_task.sh}`; `apps/pa/ardap_calls.py`; `apps/pa/ardap_calls_report.py`; `apps/pa/stage_ena_reads.py`;
+`apps/pa/attribution_cohorts/`; `apps/pa/scripts/{run_pa_attribution.sh,pa_attribution_task.sh}`;
 `engine/embedding/compare_protein_stores.py`; `$AMR/tools/ardap/`;
 `$AMR/processed/{protein_sequences,esm}_with_pseudogenes/` (PsA rows); `$AMR/processed/paeruginosa_cabbage_v2/{ardap,attribution}/`.
 

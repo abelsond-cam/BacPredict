@@ -1,0 +1,195 @@
+#!/usr/bin/env bash
+# Integrated-gradients attribution of the rung-2 P. aeruginosa fine-tunes on the pseudogene-inclusive store,
+# PROJECT_STATE §3.9 Track D. From a CSD3 login node, run from a detached worktree at the SHA to run (ARRAY_REPO, the
+# shared .venv linked):
+#
+#   ARRAY_REPO=<worktree> bash src/bacpredict/apps/pa/scripts/run_pa_attribution.sh <stage> [drug ...]
+#
+#   baseline  CPU job (D2): ONE cohort-mean protein over the union of the 8 committed cohorts
+#             (apps/pa/attribution_cohorts/*.csv), each genome once, from esm_with_pseudogenes/. Run it only after
+#             that store has passed its check: a missing genome fails the build.
+#   smoke     GPU job (D3): the first PA_SMOKE_N (4) genomes of the ciprofloxacin cohort, into OUT/smoke/. Measures
+#             s/genome on the full-size store and gives four baseline logits to compare.
+#   submit    one GPU array per drug (the 8, or those named), PA_ATTR_SHARDS (10) shards each. PA_ATTR_TIME must be set
+#             — from the smoke's measured s/genome × genomes per shard, padded ×3 (a long job). Per the plan this runs
+#             only once P4 has been read. A resubmit resumes: finished genomes with the same inputs are skipped.
+#   check     per drug: cohort genomes with an output, failures from the shard manifests, s/genome, completeness and the
+#             spread of f(baseline) across genomes. A genome counts only if its parquet records this run's inputs
+#             (store, baseline sha256, checkpoint, steps, precision); exits 1 if any is missing, stale or failed.
+#             Writes OUT/<drug>_ig_fp32/missing.csv.
+#   check-smoke   the same, on the smoke's output (it reports 4 of the 300 done)
+#
+# The method is §3.1's of record: integrated_gradients, cohort-mean baseline, n_steps 200, fp32, the logit target.
+# Each task (pa_attribution_task.sh) runs the checkout's code and reads the checkout's committed cohorts.
+#
+# Output (OUT, default $AMR/processed/paeruginosa_cabbage_v2/attribution):
+#   baseline/cohort_mean_protein_union8.{pt,json}   <drug>_ig_fp32/<Sample>_attribution.parquet + shard manifests
+#   smoke/ciprofloxacin_ig_fp32/
+# Overrides: PA_ESM_DIR, PA_PARQUET_DIR, PA_MODELS, PA_ATTR_OUT, PA_ATTR_LOGS, PA_ATTR_SHARDS, PA_ATTR_TIME, PA_SMOKE_N.
+set -euo pipefail
+
+ROOT=${BACPREDICT_AMR_ROOT:-$HOME/rds/rds-floto-bacterial-4k08a2yyQLw/david/amr_prediction}
+ESM=${PA_ESM_DIR:-$ROOT/processed/esm_with_pseudogenes}
+PARQ=${PA_PARQUET_DIR:-$ROOT/processed/protein_sequences_with_pseudogenes}
+MODELS=${PA_MODELS:-$ROOT/processed/cross_species_psaonly_v2/models}
+OUT=${PA_ATTR_OUT:-$ROOT/processed/paeruginosa_cabbage_v2/attribution}
+BASELINE=$OUT/baseline/cohort_mean_protein_union8.pt
+LOGS=${PA_ATTR_LOGS:-/rds/user/dca36/hpc-work/logs}
+SHARDS=${PA_ATTR_SHARDS:-10}
+DRUGS=(amikacin tobramycin ciprofloxacin meropenem imipenem piperacillin-tazobactam ceftazidime cefepime)
+TASK=src/bacpredict/apps/pa/scripts/pa_attribution_task.sh
+REPO=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+cd "$REPO"
+
+pinned() {  # the checkout a task runs from: ARRAY_REPO, clean, with this driver's task script
+    local ar=${ARRAY_REPO:?set ARRAY_REPO to a detached worktree at the SHA to run}
+    git -C "$ar" rev-parse HEAD >/dev/null 2>&1 || { echo "ARRAY_REPO=$ar is not a git checkout" >&2; return 1; }
+    [[ -z $(git -C "$ar" status --porcelain --untracked-files=no) ]] || {
+        echo "ARRAY_REPO=$ar has modified tracked files: what would run is at no SHA" >&2; return 1; }
+    cmp -s "$REPO/$TASK" "$ar/$TASK" || { echo "ARRAY_REPO's $TASK is not this driver's: run from ARRAY_REPO" >&2
+                                          return 1; }
+    echo "$ar"
+}
+submit() {  # sbatch, then the resource line the global rules require (read back from SLURM)
+    local kind=$1 id job; shift; mkdir -p "$LOGS"; id=$(sbatch --parsable "$@"); id=${id%%;*}
+    job=$(scontrol show job "$id")
+    echo "JOB $id $(grep -m1 -oE 'JobName=[^ ]+' <<<"$job") | $kind | $(grep -m1 -oE 'ReqTRES=[^ ]+' <<<"$job")" \
+         "| $(grep -m1 -oE 'TimeLimit=[^ ]+' <<<"$job") | $(grep -m1 -oE 'Partition=[^ ]+' <<<"$job")" \
+         "| $(grep -m1 -oE 'Account=[^ ]+' <<<"$job")"
+}
+live() {  # how many of my queued or running jobs are named exactly $1 (a failed squeue exits)
+    local jobs; jobs=$(squeue -u "$USER" -h -o '%j') || { echo "squeue failed" >&2; exit 1; }
+    grep -cxF "$1" <<<"$jobs" || true
+}
+drugs() {  # the drugs named on the command line (each must be one of the 8), else all 8
+    local d
+    (( $# )) || { printf '%s\n' "${DRUGS[@]}"; return; }
+    for d in "$@"; do
+        [[ " ${DRUGS[*]} " == *" $d "* ]] || { echo "unknown drug $d (expected one of: ${DRUGS[*]})" >&2; exit 2; }
+        echo "$d"
+    done
+}
+common() {  # the exports every task gets: the checkout, its SHA, the store, the baseline; LIMIT and N_SHARDS blank
+            # unless the stage sets them, so nothing exported in the login shell leaks into a run
+    echo "ALL,REPO=$1,EXPECT_SHA=$(git -C "$1" rev-parse HEAD),ESM=$ESM,PARQ=$PARQ,BASELINE=$BASELINE,LIMIT=,N_SHARDS="
+}
+need_baseline() {
+    [[ -s $BASELINE && -s ${BASELINE%.*}.json ]] || { echo "no baseline at $BASELINE: run the baseline stage" >&2
+                                                     exit 1; }
+}
+claim() {  # claim <out dir> <sha>: one output directory holds one code version. The resume rule in gene_attribution
+           # compares store, baseline, checkpoint and IG steps, not code, so a new SHA must start a new directory.
+    local f=$1/CODE_SHA
+    if [[ -s $f && $(<"$f") != "$2" ]]; then
+        echo "$1 holds outputs of code $(<"$f"), not $2: move them aside, or give PA_ATTR_OUT a new directory" >&2
+        exit 1
+    fi
+    mkdir -p "$1"; echo "$2" >"$f"
+}
+
+stage=${1:-}; shift || true
+case $stage in
+baseline)
+    ar=$(pinned)
+    [[ ! -e $BASELINE ]] || { echo "$BASELINE exists: move it aside to rebuild (every IG output records its sha256)"
+                              exit 1; }
+    (( $(live pa-attr-baseline) == 0 )) || { echo "a pa-attr-baseline job is already queued or running" >&2; exit 1; }
+    mkdir -p "$OUT/baseline"
+    # mem: one genome's tensor at a time (~8,000 × 960 fp32 ≈ 30 MB) plus the running sum; 2 himem cores = 13.5 GB.
+    # time: ~1,225 .pt reads from RDS, minutes; a short job, so ~1.5× a 20-minute guess.
+    submit CPU --account=FLOTO-PROJECT-K-SL2-CPU --partition=icelake-himem --cpus-per-task=2 --mem=12G \
+        --time=00:30:00 --job-name=pa-attr-baseline --chdir="$OUT/baseline" \
+        --output="$LOGS/%x-%j.out" --error="$LOGS/%x-%j.out" \
+        --export="$(common "$ar"),MODE=baseline" "$ar/$TASK"
+    ;;
+smoke)
+    ar=$(pinned); need_baseline
+    (( $(live pa-attr-smoke) == 0 )) || { echo "a pa-attr-smoke job is already queued or running" >&2; exit 1; }
+    out=$OUT/smoke/ciprofloxacin_ig_fp32; claim "$out" "$(git -C "$ar" rev-parse HEAD)"
+    # time: TB measured 162 s/genome at ~4,000 proteins; PsA genomes run to ~6,400, so ~4-7 min each, four of them,
+    # plus the model load: ~35 min, ×1.5. mem: as run_gene_attribution.sh (the model sits on the GPU).
+    submit "GPU x1" --account=FLOTO-SL2-GPU --partition=ampere --gres=gpu:1 --cpus-per-task=8 --mem=32G \
+        --time=00:50:00 --job-name=pa-attr-smoke --chdir="$out" \
+        --output="$LOGS/%x-%j.out" --error="$LOGS/%x-%j.out" \
+        --export="$(common "$ar"),MODE=ig,DRUG=ciprofloxacin,CHECKPOINT=$MODELS/ciprofloxacin,OUT_DIR=$out,LIMIT=${PA_SMOKE_N:-4}" \
+        "$ar/$TASK"
+    ;;
+submit)
+    ar=$(pinned); need_baseline
+    : "${PA_ATTR_TIME:?set PA_ATTR_TIME from the smoke: measured s/genome × $((300 / SHARDS)) genomes per shard, ×3}"
+    sel=$(drugs "$@")  # an assignment, so an unknown drug stops the stage here
+    for d in $sel; do  # every drug checked before any is submitted
+        [[ -d $MODELS/$d ]] || { echo "no rung-2 model at $MODELS/$d" >&2; exit 1; }
+        (( $(live "pa-attr-$d") == 0 )) || { echo "pa-attr-$d is already queued or running" >&2; exit 1; }
+    done
+    for d in $sel; do
+        out=$OUT/${d}_ig_fp32; claim "$out" "$(git -C "$ar" rev-parse HEAD)"
+        submit "GPU x1" --account=FLOTO-SL2-GPU --partition=ampere --gres=gpu:1 --cpus-per-task=8 --mem=32G \
+            --time="$PA_ATTR_TIME" --array=0-$((SHARDS - 1)) --job-name="pa-attr-$d" --chdir="$out" \
+            --output="$LOGS/%x-%A_%a.out" --error="$LOGS/%x-%A_%a.out" \
+            --export="$(common "$ar"),MODE=ig,DRUG=$d,CHECKPOINT=$MODELS/$d,OUT_DIR=$out,N_SHARDS=$SHARDS" \
+            "$ar/$TASK"
+    done
+    ;;
+check | check-smoke)
+    need_baseline
+    if [[ $stage == check-smoke ]]; then sel=ciprofloxacin; else sel=$(drugs "$@"); fi
+    rc=0
+    for d in $sel; do
+        out=$OUT/${d}_ig_fp32 expect_all=1
+        [[ $stage == check ]] || { out=$OUT/smoke/ciprofloxacin_ig_fp32; expect_all=0; }
+        [[ -d $out ]] || { echo "$d: no output directory $out"; rc=1; continue; }
+        "$REPO/.venv/bin/python" -I - "$REPO/src/bacpredict/apps/pa/attribution_cohorts/$d.csv" "$out" "$expect_all" \
+            "$BASELINE" "$MODELS/$d" "$ESM" "$PARQ" <<'EOF' || rc=1
+# A genome is done only if its parquet was attributed from the inputs this run would use: the same store, baseline
+# (sha256), checkpoint, IG steps, precision and method, the keys gene_attribution writes into every parquet's metadata.
+# Failures come from the shard manifests, newest file last, for genomes that are not done.
+import hashlib, json, sys
+from pathlib import Path
+import pandas as pd
+import pyarrow.parquet as pq
+cohort, out, expect_all = pd.read_csv(sys.argv[1], dtype={"Sample": str}), Path(sys.argv[2]), sys.argv[3] == "1"
+want = {b"bacpredict_baseline_sha256": hashlib.sha256(Path(sys.argv[4]).read_bytes()).hexdigest(),
+        b"bacpredict_checkpoint": str(Path(sys.argv[5]).resolve()), b"bacpredict_esm_dir": str(Path(sys.argv[6]).resolve()),
+        b"bacpredict_parquet_dir": str(Path(sys.argv[7]).resolve()), b"bacpredict_n_steps": "200",
+        b"bacpredict_dtype": "fp32", b"bacpredict_method": "integrated_gradients"}
+done, stale = [], []
+for s in cohort.Sample:
+    p = out / f"{s}_attribution.parquet"
+    if p.exists():
+        meta = pq.read_schema(p).metadata or {}
+        (done if all(meta.get(k, b"").decode() == v for k, v in want.items()) else stale).append(s)
+missing = cohort.loc[~cohort.Sample.isin(done), "Sample"]
+missing.to_frame().to_csv(out / "missing.csv", index=False)
+mans = sorted(out.glob("attribution_manifest_*.json"), key=lambda m: m.stat().st_mtime)
+man = pd.DataFrame([r for m in mans for r in json.loads(m.read_text())])
+last = man.drop_duplicates("Sample", keep="last").set_index("Sample") if len(man) else pd.DataFrame()
+bad = last[(last.status != "ok") & ~last.index.isin(done)] if len(last) else last
+print(f"{out.name}: {len(done)}/{len(cohort)} genomes done, {len(stale)} with outputs from other inputs, "
+      f"{len(missing)} not done; {len(bad)} of those failed in the newest manifest that lists them")
+if len(bad):
+    print(bad[["status"] + [c for c in ("error",) if c in bad]].head(10).to_string())
+ok = last[(last.status == "ok") & last.index.isin(done)] if len(last) else last
+if len(ok) and "seconds" in ok:
+    print(f"  s/genome median {ok.seconds.median():.0f} (max {ok.seconds.max():.0f}); "
+          f"ms/protein median {(1000 * ok.seconds / ok.n_proteins).median():.1f}; "
+          f"proteins median {ok.n_proteins.median():.0f}")
+rows = []
+for s in done:
+    t = pq.read_table(out / f"{s}_attribution.parquet", columns=["attribution_logit", "base_logit", "baseline_logit"])
+    a, f, f0 = (t.column(c).to_numpy() for c in ("attribution_logit", "base_logit", "baseline_logit"))
+    rows.append((s, len(a), f[0], f0[0], a.sum() - (f[0] - f0[0])))
+r = pd.DataFrame(rows, columns=["Sample", "n_proteins", "f_x", "f_baseline", "completeness_abs_err"])
+if len(r):
+    print(f"  f(baseline) across genomes: min {r.f_baseline.min():+.4f} max {r.f_baseline.max():+.4f} "
+          f"sd {r.f_baseline.std():.4f}; |completeness error| max {r.completeness_abs_err.abs().max():.4f}")
+    if len(r) <= 10:
+        print(r.to_string(index=False))
+sys.exit(1 if stale or len(bad) or (expect_all and len(missing)) else 0)
+EOF
+    done
+    exit $rc
+    ;;
+*)
+    sed -n '2,28p' "$0"; exit 2 ;;
+esac
