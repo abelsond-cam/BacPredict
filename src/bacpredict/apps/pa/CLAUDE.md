@@ -330,6 +330,35 @@ Bakta 1.9.4 + full DB v5.1 is the annotation of record (PROJECT_STATE §6). The 
 - **Memory:** size `--mem` from sacct (measured peaks: PROJECT_STATE §3.6), not from a run record's
   `max_child_rss_gb`, which sees only the largest single child process.
 
+## CARD catalogue (RGI) and the CARD ceiling
+
+PsA has no Kleborate, and Bakta's gene names are not a determinant table, so the catalogue is **CARD's own tool, RGI**,
+run on each genome's contigs (it calls genes itself), not on Bakta's genes.
+[`scripts/card_rgi_pa.sh`](scripts/card_rgi_pa.sh) runs it on the CABBAGE v2 cohort (`paeruginosa_cabbage_v2/genomes/bakta_annotation.csv`):
+
+| Stage | What it does |
+|---|---|
+| `setup` | The `engine/ref_catalogues` pixi env (RGI 6.0.8); CARD's latest release, `rgi load --local` once into `raw/card/v<release>/` (`localDB/`, `card_version.txt`, `README.txt` with md5s) |
+| `smoke` | One CPU task over the first `SMOKE_N` roster genomes |
+| `submit` | The CPU array `engine/ref_catalogues/scripts/run_card_rgi_array.sh`, `CHUNK` genomes per task. Per genome: `processed/card_rgi/v<release>/<Sample>.rgi.txt.gz` (RGI's full report) and `<Sample>.rgi.run.json` |
+| `collate` | `paeruginosa_cabbage_v2/card_rgi/{rgi_calls.parquet,rgi_genomes.csv,manifest.json}`, only if every cohort genome has a current run (else `problems.csv`, exit 1) |
+| `ceiling` | `engine.ref_catalogues.card_rgi_ceiling` on `cross_species_psaonly_v2/splits`: `paeruginosa_cabbage_v2/card_ceiling_psaonly_v2/<drug>/card_determinant_lr_<drug>_<grain>.csv`, `card_ceiling_summary.csv`, `manifest.json` |
+
+- **RGI flags:** contig input, BLAST, Perfect + Strict only (no loose, no nudge). A run is current when its
+  `run.json` records the cohort's contigs md5, the CARD release, the RGI version and those flags.
+- **What CARD can see in PsA** (CARD 4.0.2): acquired and intrinsic genes (protein homolog models, e.g. VIM, PDC
+  alleles, OXA-50 family), **and** curated chromosomal mutations — variant models for *gyrA*, *parE*, *oprD*, *ampR*,
+  *phoPQ*, *basR*; overexpression models for *mexR*, *nalC*, *nalD*, *mexZ*, *mexS*, *mexT*, *nfxB*. It has no *ampD*
+  model, and its knockout models (*pvrR*, *mvaT* for PsA) are not run by RGI 6.0.8. So loss of function outside a
+  curated SNP (an *oprD* or *ampD* truncation) is not in this catalogue.
+- **Determinants and the drug filter** are the module docstring of `engine/ref_catalogues/card_rgi_ceiling.py`: one
+  feature per homolog gene (family or allele) and per curated SNP of a variant/overexpression model; a determinant
+  belongs to a drug if CARD lists one of the drug's classes or the drug itself. The class map is a review point.
+- **Rows per drug:** `__ALL_CARD__` (the ceiling), `__CARD_HOMOLOG_ONLY__` (gene presence/absence alone),
+  `__CARD_VARIANT_ONLY__` (curated mutations alone), `__ALL_CARD_ANY_CLASS__` (every call, any drug: a sensitivity
+  row, not a ceiling), then one bar per determinant with ≥ 10 carriers. Each scored on `holdout` (`mut_*`) and on
+  `holdout_st` (`st_*`), fit on `train`.
+
 ## Embeddings
 
 [`scripts/build_pa_embeddings.sh`](scripts/build_pa_embeddings.sh) runs these stages in order:
