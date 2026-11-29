@@ -4376,6 +4376,86 @@ underpowered) are **not being pursued now**.
   (0.1 elsewhere) and the real Stage B check becomes the train = holdout AUROC ≥ 0.99 arm.
 - **This is PsA-only by design** (David): decide here before touching the cross-species arms.
 
+**THE ST-DISJOINT RE-SPLIT — every held-out genome in a lineage the model never saw** (David, 2026-11-29).
+
+**Status.** Split tables **built and verified**; MIC interval tables rebuilt against them; arms **0** and **B**
+are the only arms (David, 2026-11-29: *"Don't bother doing 0' and A. Definitely not."*). A **Pseudomonadales**
+arm — the same holdout with *Acinetobacter* added to train — is **blocked on the Acinetobacter genome build**
+(§3.8 *In flight*), not on this design.
+
+**Why the random split could not answer the question.** Read off
+`$AMR/processed/cross_species_psaonly_v2/splits/meropenem_split.csv`: **91.8 % of holdout genomes and 92.1 % of
+validate genomes share an ST with train.** Holdout AUROC was therefore a *within-seen-lineage* number, and
+because validate overlapped too, **early stopping itself selected for a model that uses lineage**. And
+`holdout_st`, the one zero-shot read-out, is **a single ST — ST155 — on every drug** (n = 106–207), unusually
+susceptible (amikacin 9.4 % R against 21.5 % cohort; levofloxacin 29.1 % against 55.1 %). Resistance tracks
+clone size monotonically (meropenem, same tables): singleton STs 26.5 % R → 2–5: 28.1 % → 6–20: 35.7 % →
+21–100: 35.1 % → 101–400: 50.3 % → **ST235 alone (n = 671, 8.7 % of the cohort): 73.6 %**. "Big clone ⇒
+resistant" was a winning strategy under that design and nothing penalised it.
+
+**The design — decisions of record (David, 2026-11-29).**
+
+1. **Validate is ST-disjoint from train too**, not only holdout — otherwise checkpoint selection keeps rewarding
+   a lineage-user and the re-run tests nothing.
+2. **Stratified randomised selection by clone size, never by the label.** Prevalence tracks clone size, so size
+   bands control that confound indirectly; matching prevalence directly would select the evaluation set on an
+   aggregate of the outcome.
+3. **Big clones stay in train** — holdout and validate are a mix of small and medium clones, and **no single
+   clone may be more than a third** of either. Implemented as a size rule (`--max-st-share`), not a named ST.
+4. **One ST partition across all ten drugs**, so the drugs stay comparable.
+5. **Arms 0 and B only, in full** — the two that train on identical cells and differ only in the loss.
+6. **Seed 1, this project's default, fixed in advance.** Never shop for a seed on the prevalence gap: see the
+   warning below.
+
+**Numbers of record — the split tables** (`$AMR/processed/psa_st_disjoint/splits/split_manifest.json`, written
+by `engine/splits/build_amr_holdout_splits --st-disjoint` at `6d38684`, seed 1, `max_st_share` 1/3, over the
+9,017 eligible PsA v2 genomes the random-split arm drew from; 27 excluded, 394 untyped forced to train):
+
+| split | genomes | lineage units | STs | largest unit | share of the split |
+|---|---|---|---|---|---|
+| **holdout** | **1,887** (20.9 %) | 238 | 238 | 336 | 17.8 % |
+| **validate** | **1,453** (16.1 %) | 194 | 194 | 245 | 16.9 % |
+| train | 5,677 (63.0 %) | 1,031 | 638 | 722 (ST235) | 12.7 % |
+
+By clone size (holdout / validate / train genomes): 1: 118/95/698 · 2–5: 241/192/620 · 6–20: 264/212/669 ·
+21–100: 456/378/1,189 · 101–400: 808/576/1,779 · **401+: 0/0/722** — one unit, ST235, barred by the cap.
+There is **no `holdout_st`**: the whole holdout is held-out STs, so the split is empty by construction and an
+arm's `holdout_st` block is recorded with `n_samples` 0.
+
+**Verified independently off the written tables**, not trusted from the builder
+(`train_pa_mic_models.sh check-st-disjoint`, 2026-11-29): **no ST appears in two splits on any of the ten
+drugs**, and no `holdout_st` rows. Per drug (train / validate / holdout, then % R in the whole drug table and
+in the holdout): amikacin 4,003/954/1,357, 21.5 → 25.3 · aztreonam 3,549/886/1,135, 44.6 → 36.7 · cefepime
+3,481/778/1,106, 48.7 → 47.2 · ceftazidime 4,718/1,183/1,591, 47.5 → 47.0 · ciprofloxacin 4,482/1,181/1,520,
+62.2 → 60.3 · imipenem 3,781/816/1,200, 63.7 → 66.5 · levofloxacin 2,732/577/866, 55.1 → 55.2 · meropenem
+4,920/1,186/1,633, 43.2 → 41.3 · pip-tazo 3,872/982/1,313, 53.0 → 53.5 · tobramycin 3,600/787/1,264,
+35.0 → 34.0.
+
+**⚠ The caveat that must travel with every number from this design — an ST-disjoint holdout is far smaller than
+it looks.** Resistance is clonal, so moving whole clones makes the holdout's resistant share a function of a
+couple of hundred clone-level draws, seventeen of which (the 101–400 band, 40 % of the cohort) carry most of
+the mass. Measured over eight seeds at the chosen cap
+(`$AMR/processed/psa_st_disjoint/splits/draw_variability.csv`, `apps/pa/st_disjoint_draw_variability`): the
+holdout's resistant share sits a mean **4.7 points** from the cohort's and as much as **16.0**; validate a mean
+**6.5** and as much as **18.9**. Computed the same way from the random tables
+(`cross_species_psaonly_v2/splits/<drug>_split.csv`, all ten drugs) those are **0.8** and **1.3**. The practical
+consequences:
+
+- **The arm 0 vs arm B contrast is still clean** — both arms train on the same tables and are scored on the same
+  holdout, so the pairing absorbs the draw. That contrast is what this re-run exists to measure.
+- **Absolute AUROC from this design is not comparable to the random-split numbers**, and a single seed's
+  absolute value carries clone-level noise that no confidence interval computed on *n* = 1,887 will show.
+- **Checkpoint selection is on `eval_auroc`**, which is prevalence-independent in expectation, so the validate
+  shift is second-order there — but it does reach the **validate-fitted σ and the BCE arms' logit temperature**,
+  so calibration transfer validate → holdout is the number to distrust first.
+- If the contrast comes out marginal, the answer is **independent replicates (further seeds)**, not a wider
+  interval on one draw.
+
+**A harder cap makes it worse, not better** — measured, not assumed. Lowering `max_st_share` bars the mid-size
+clones as well, leaving a holdout built from small clones, which are systematically more susceptible: the mean
+|gap| rises from **4.7** at 1/3 to **6.1** at 0.10 and **10.5** at 0.03 (same CSV). The cap trades clone-draw
+variance for a composition bias, and 1/3 is the best of the five tested.
+
 **Owns.** `engine/ast_labels/mic_intervals` (the interval table) · `engine/finetune/censored_mic_loss` (the
 likelihood and the MIC read-outs) · `engine/finetune/mic_trainer` (the objectives and σ) ·
 `finetune_amr --mic-objective/--mic-table/--mic-cells` · `apps/pa/scripts/train_pa_mic_models.sh` ·

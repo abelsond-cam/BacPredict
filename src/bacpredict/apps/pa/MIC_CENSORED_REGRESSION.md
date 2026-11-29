@@ -321,8 +321,24 @@ train and validate. Then holdout AUROC *is* the generalisation-to-a-new-clone nu
 rather than 150-odd genomes, and the offset hypothesis of §8.1 becomes directly testable — if arm B's
 advantage survives an ST-disjoint holdout, it is not riding clone baselines.
 
-This is a **re-split and a full retrain of every arm**, and regenerating `<drug>_split.csv` invalidates
-everything downstream of it. Design questions that must be settled first are in `PROJECT_STATE.md` §3.8.
+This is a **re-split and a full retrain**, and regenerating `<drug>_split.csv` invalidates everything
+downstream of it, so it is built in a separate experiment directory rather than over the tables above.
+
+**Settled and built, 2026-11-29.** Validate is ST-disjoint from train as well as holdout — otherwise early
+stopping keeps rewarding a lineage-user and the re-run tests nothing. The draw is **stratified by clone size
+and never by the label**: prevalence tracks clone size, so bands control that confound indirectly, while
+matching prevalence directly would select the evaluation set on an aggregate of the outcome. No clone may be
+more than a third of holdout or validate, which is what keeps ST235 in train. One ST partition serves all ten
+drugs. **Arms 0 and B only**, the two that train on identical cells and differ only in the loss. The seed is
+this project's default, fixed in advance. Tables at `psa_st_disjoint/splits/`: holdout 1,887 genomes over 238
+STs, validate 1,453 over 194, train 5,677, no ST in two splits on any drug and no `holdout_st`.
+
+⚠ **An ST-disjoint holdout is statistically far smaller than its genome count.** Resistance is clonal, so the
+holdout's resistant share is settled by a couple of hundred clone-level draws; over eight seeds it sits a mean
+4.7 points from the cohort's and as much as 16.0, against 0.8 on the random tables. The **0-vs-B contrast is
+unaffected** — both arms see the same tables and the same holdout — but a single seed's *absolute* AUROC is
+not comparable to the random-split numbers, and if the contrast comes out marginal the answer is independent
+replicates, not a wider interval on one draw. Full numbers in `PROJECT_STATE.md` §3.8.
 
 ### 9.2 Attribution against a determinant reference
 
@@ -346,6 +362,7 @@ mutations. Whether the determinant definition includes a loss-of-function channe
 |---|---|
 | interval tables | `psaonly_mic/intervals/<drug>_mic_intervals.csv` |
 | split tables (carry `st_key`) | `cross_species_psaonly_v2/splits/<drug>_split.csv` |
+| ST-disjoint split tables (§9.1) | `psa_st_disjoint/splits/<drug>_split.csv` + `draw_variability.csv` |
 | arm outputs | `psaonly_mic/models/<arm>/<drug>/{results.json,eval_scores*.npz,mic_sigma.json}` |
 | σ sweep | `psaonly_mic/models/mic_arm_metrics_sigma_sweep.csv` |
 | the five newer drugs | `psaonly_mic/models/mic_arm_metrics_newdrugs.csv` |
