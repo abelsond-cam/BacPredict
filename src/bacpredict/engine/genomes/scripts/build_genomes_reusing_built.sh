@@ -313,13 +313,23 @@ collate)
     while IFS=$'\t' read -r sp path; do refs+=(--species-ref "$sp=$path"); done < "$QCD/skani/skani_dist.refs.tsv"
     mode=(--species-mode "$SPECIES_MODE")
     [[ $SPECIES_MODE == target ]] && mode+=(--target-species "${TARGET_SPECIES:?}")
+    # binary_ast.csv is OPTIONAL here: collate_genomes uses it for st_counts_by_drug.csv and nothing else. A cohort
+    # can legitimately exist before its labels do -- the Acinetobacter cohort has no EUCAST breakpoint at any rank, so
+    # resolve_r_gt returns NaN and no label frame can be built yet, while genomes/contigs/annotation/embeddings do not
+    # depend on a label. Passing a path that is not there crashed collate at pd.read_csv, after CheckM2 and skani.
+    labels=()
+    if [[ -s $T/binary_ast.csv ]]; then
+        labels=(--labels "$T/binary_ast.csv")
+    else
+        echo "no $T/binary_ast.csv: collating without st_counts_by_drug.csv"
+    fi
     # into a staging folder: nothing is published unless the MLST check below passes
     stage=$GEN/collate_staging
     rm -rf "$stage"
     uv run --no-sync python -m bacpredict.engine.genomes.collate_genomes \
         --manifest "$CI/genome_manifest.csv" --shard-dir "$CI/shards" --checkm2 "$CI/checkm2_quality_report.tsv" \
-        --skani "$CI/skani_dist.tsv" "${refs[@]}" "${mode[@]}" --cohort "$T/cohort.csv" --labels "$T/binary_ast.csv" \
-        --out-dir "$stage"
+        --skani "$CI/skani_dist.tsv" "${refs[@]}" "${mode[@]}" --cohort "$T/cohort.csv" \
+        ${labels[@]+"${labels[@]}"} --out-dir "$stage"
     # built here: on their pin. Reused: exactly the owner's scheme and ST — the owner's re-typed STs win in its shard
     # directory only by file mtime (collate_genomes.read_shards), so a copy or restore that lost them would show here
     reuse check-schemes --genome-qc "$stage/genome_qc.csv" --reused "$GEN/reused_genomes.csv" \
