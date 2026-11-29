@@ -4518,6 +4518,8 @@ MEM, IPM, TZP, CAZ, FEP). **No number of record yet.**
   the same in both eras (R if any `r` tag, else I if any `i`, else S; read from both `AbR_reports.sh`). Image
   (1.25 GB, Git LFS) checked by sha256 and `apptainer test`; Nextflow 26.10.7 from pixi (ARDaP demands ≥ 25.10;
   CSD3's module is 23.10). Apptainer 1.5.5 is on the login node; compute nodes are checked at the smoke.
+  The earlier install with master's own catalogue (`$AMR/tools/ardap/5790e0f/`, 425 files, 1.97 GB) was deleted on
+  David's approval, 2026-11-29.
 - **A1 (run driver):** `apps/pa/scripts/run_ardap_catalogue_calls.sh` (`smoke | plan | submit | check |
   concordance`) with `ardap_batch_task.sh`: one CPU task per batch of genomes, ARDaP's Nextflow on the local executor
   inside the allocation, all work on node-local `/local`, one `raw/batch_<NNNN>.tar.gz` back to
@@ -4543,7 +4545,8 @@ MEM, IPM, TZP, CAZ, FEP). **No number of record yet.**
     calls MEM R but IPM S — and Level loses the rest too. The 2024 code matched tags as substrings. **The calls of
     record re-derive ARDaP's published rule on stripped tags** (`apps/pa/ardap_calls.py`); ARDaP's own table is kept
     beside them with `agrees_with_ardap`. In the smoke **5 of 120 genome × drug cells differ, all R by the rule and S in
-    ARDaP's table**; levels differ in 14. *David to confirm the re-derived call is the one to use.*
+    ARDaP's table**; levels differ in 14. **David confirmed the re-derived call as the call of record** (2026-11-29,
+    "a) is fine for now"; §6).
   - **The two PAO1 controls are not called clean.** Expected: no R call. The PAO1 reference as an assembly is called
     **colistin R** (`wzy` PA3154 "loss"); ARDaP's own control reads are called colistin R by the same loss **and
     CAZ/FEP/PIP/TZP R** (`ampC` "upregulation" — CAZ R even in ARDaP's own table).
@@ -4573,6 +4576,26 @@ MEM, IPM, TZP, CAZ, FEP). **No number of record yet.**
   - 25 others: a run accession;
   - **2,793 with none**: 1,603 ncbi_gca and 1,190 portal_gff. These include 224 `other_strategy`, 20 long-read-only and
     2 single-end.
+  - **Decision (David, 2026-11-29): run on reads wherever a genome has them** (§6). Assembly mode is kept only for
+    genomes with no usable reads, reported as their own stratum. The assembly-mode run of all 9,044 (A3) goes on, so
+    every read-mode genome also has an assembly-mode call to set against it.
+  - **What a read-mode run costs** (2026-11-29, for David; nothing submitted). ENA file reports for every
+    run-accession genome are in `$AMR/processed/paeruginosa_cabbage_v2/ardap/reads_mode/reads_for_run_accession_genomes.csv`.
+    The shovill genomes' fastq URLs and sizes come from the genome manifests.
+    - **Reads to fetch: 6,215 genomes, 4.08 TB.** 5,304 are run-accession genomes, all Illumina: 1.95 TB, median
+      0.26 GB a genome, p99 1.8 GB. 911 are shovill genomes, mostly DNBSEQ: 2.13 TB, median 0.86 GB, p90 5.72 GB.
+    - Of the 5,340 genomes recorded with only a run accession, 22 have no usable run (20 long-read only, 2 single-end)
+      and 14 got no run back from ENA. With the 2,793 that have no reads, **~2,829 genomes stay assembly-mode**.
+    - **Compute is flat per genome.** ARDaP subsamples each file to 1,000,000 read pairs (`--size`, default 1000000;
+      `seqtk sample -s 11` in `modules/reads.nf`). That is ~8 CPU-min a genome, ~830 CPU-h for 6,215, and ~1,000
+      core-h billed at the canary's CPU efficiency.
+    - **Downloading dominates, if it holds the cores.** A2b staged reads one genome at a time inside a 32-core task:
+      10 Illumina genomes took 18 min 43 s and 10 DNBSEQ genomes took 58 min (`sacct`; tars at
+      `…/ardap/db_8f113a9_read_concordance/raw/batch_000{0,1}.tar.gz`). That is ~2 core-h a genome, almost all of it
+      idle cores. Single-stream ENA rates there were ~9.4 MB/s (Illumina) and ~17 MB/s (DNBSEQ).
+    - So 4.08 TB is ~110 stream-hours. That costs ~110 core-h if a 1-core job stages the reads, but ~3,500 core-h if
+      the 32-core ARDaP tasks stage them as A2b did. For comparison, the assembly-mode run of all 9,044 costs ~1,470
+      core-h (16.2 core-h a batch over the first 40 batches to finish, × 91).
 - **A2b read-vs-assembly concordance (code ready):** the driver's `concordance` stage runs ARDaP on the ENA reads
   behind 20 of the 578 genomes we assembled ourselves with shovill. The 578 are 177 Illumina and 401 DNBSEQ, so the 20
   are 10 of each, at random (seed 1). The reads are fetched onto the node and checked by md5
@@ -4663,12 +4686,58 @@ MEM, IPM, TZP, CAZ, FEP). **No number of record yet.**
   refs 9, 21, 28, 31, 50, 52, 93–99, labelled "(Global Dataset)" by BioProject in Data availability): all 12 match.
   The 13th study, the CDC & FDA AR Isolate Bank (PRJNA317143), has no paper. Matching by PMID finds no BioSamples for
   six of the twelve, so it is a lower bound. Step E's "minus the Global studies" set should key on the 13 BioProjects
-  (`ARDAP_GLOBAL_BIOPROJECTS` in the module), which needs a BioSample → BioProject map that we don't have yet.
+  (`ARDAP_GLOBAL_BIOPROJECTS` in the module). The map from BioSample to BioProject now exists:
+  `apps/pa/ena_biosample_studies.py` (691f1a2, from the ST-disjoint holdout's agent, §3.8).
+- **ARDaP-seen STs: which of our STs ARDaP's data contains** (2026-11-29). This matters because the comparison is
+  made in STs ARDaP's data never contained (§6). ARDaP's data here means two things. First, every *P. aeruginosa*
+  BioSample that ENA holds under the 13 Global BioProjects or the Validation BioProject PRJNA761496 (read runs and
+  assemblies, kept by scientific name). Second, every CABBAGE BioSample that carries a Global study's PMID; this added
+  none beyond ENA.
+  - Built by a session script, not in the repo. Output: `$AMR/processed/paeruginosa_cabbage_v2/ardap/ardap_seen/`:
+    `ena_by_bioproject.tsv` holds the raw ENA answers, and `ardap_seen_samples.csv` has one row per BioSample.
+  - **An independent `verifier` recomputed the numbers below** with fresh code from the raw artifacts, and all of
+    them match. It also re-queried ENA live for two BioProjects and got exact set equality. Two sets of numbers were
+    not recomputed: how the 722 split by source (ATB, assembly, reads), and the clone-size bands. The bands do sum
+    to the verified 1,643.
+  - **2,038 ARDaP-seen BioSamples**: 1,931 Global and 107 Validation. **1,316 are in our cohort**, and 1,265 of
+    those are typed, across **356 STs**.
+  - **722 are not in our cohort, so they have no ST**: 714 Global and 8 Validation. 632 are in ATB, 5 have an
+    assembly only and 85 have reads only. 659 are not in CABBAGE at all. Until they are typed, the 356 is a lower
+    bound and every "ARDaP-clear" count below is an upper bound.
+  - A query by BioProject misses the child projects of the CDC & FDA umbrella PRJNA317143.
+    `ena_biosample_studies` closes that gap for cohort genomes.
+  - **Against the ST-disjoint split tables** (`$AMR/processed/psa_st_disjoint/splits/`, seed 1). A genome is
+    "clear" if its ST is typed and no ARDaP-seen BioSample has it.
+    - **holdout:** 1,887 genomes / 238 STs. 68 of those STs are ARDaP-seen, covering 1,509 genomes. 330 of the
+      holdout genomes are ARDaP's own. **Clear: 378 genomes / 170 STs.**
+    - **validate:** clear 263 / 132.
+    - **whole typed cohort:** clear 1,643 genomes / 713 STs.
+    - **No ST above 100 genomes is clear.** Clear genomes by clone-size band, with the holdout's current count in
+      brackets: 1: 423 (118) · 2–5: 644 (241) · 6–20: 398 (264) · 21–100: 178 in 6 STs (456) · 101+: 0 (808).
+  - **Clear holdout genomes are less resistant**, so few R remain on some drugs (labelled holdout, % R all → clear,
+    clear n):
+    - amikacin 25.3 → 11.6 (35 R of 302);
+    - tobramycin 34.0 → 13.1 (35 of 268);
+    - meropenem 41.3 → 27.5 (78 of 284);
+    - imipenem 66.5 → 47.1;
+    - ciprofloxacin 60.3 → 45.3;
+    - ceftazidime 47.0 → 33.3;
+    - cefepime 47.2 → 35.0;
+    - pip-tazo 53.5 → 37.3.
+  - **The holdout's agent has taken this up** (§3.8). `apps/pa/ardap_st_strata.py` (73263c7) classifies STs from
+    cohort genomes on two keys, BioProject and PMID/author, into ardap_global, ardap_validation, clean and
+    unattributed. Its `clean` list feeds the splitter's new `--prefer-holdout-sts` (0084f23), which fills each size
+    band's holdout with clean STs first; ARDaP validation STs are barred from holdout.
+    - Its gap is the 722 above. An ST whose cohort genomes are all attributable to other studies, but which one of
+      the 722 carries, would be called clean.
+    - Both agents told each other, 2026-11-29. Typing the 722 is proposed to David, not agreed.
 
 **Next.** The ESM-C array for the new store (31 tasks, queued) → `check` → P4 (rung-2 checkpoints scored on it);
 the full ARDaP calls (A3: `plan`, one canary batch, `submit`, `check`, then `python -m bacpredict.apps.pa.ardap_calls`);
 the read-vs-assembly concordance (A2b); then **the calls' report to David (CP-A) before anything reads them**.
 D2 (the baseline over the 1,225, from `esm_with_pseudogenes/`) waits for that store's `check`; D3 (GPU smoke) after it.
+**For David:** how to stage the read-mode run (cost above); whether to MLST-type the 722 ARDaP-seen genomes outside our
+cohort; and whether the D1 attribution cohorts move from rung 2's random holdout to the ST-disjoint one.
 
 **Caveats.**
 - **⚠ ARDaP's 102 "external" validation isolates are not external to us** (checked 2026-11-29 on CSD3). CABBAGE v2
@@ -4677,13 +4746,11 @@ D2 (the baseline over the 1,225, from `esm_with_pseudogenes/`) waits for that st
   62 train / 13 validate / 11 holdout of 86 labelled. Our labels agree with the paper's Table S2 on **every**
   isolate both label R or S (AMK 97/97 … MEM 92/92; isolates the paper calls I are absent from our tables). The other
   three: SAMN21352622 is in CABBAGE but not the QC-pass cohort; AUS205 (SAMN07423915, `GCA_003839985`) and AUS134
-  (SAMN07423967, `GCA_003839205`) are IPCD GenBank assemblies with no reads, outside our cohort. **What Track B should
-  become is David's to decide**; nothing has been built for it. Roster with phenotypes, ENA runs and the two
-  assemblies: built from ENA `PRJNA761496` + Table S2 (session scratch; to move to
-  `$AMR/raw/paeruginosa/ardap_validation_madden2024/` once the use is decided).
-- **The catalogue was tuned on 13 public studies**, at least 952 of whose genomes are in cabbage_v2 (a lower bound,
-  by PMID), plus the validation isolates above: every comparison is also reported on the holdout minus those
-  studies. ARDaP used CLSI 2022; our labels are EUCAST v15.
+  (SAMN07423967, `GCA_003839205`) are IPCD GenBank assemblies with no reads, outside our cohort. **Track B is dropped**
+  (David, 2026-11-29; §6): nothing was built for it, and the comparison is made on our own holdouts in STs ARDaP's
+  data never contained (*ARDaP-seen STs*, under *In flight* above).
+- **The catalogue was tuned on 13 public studies** (its Global Dataset) and checked on the validation isolates above.
+  ARDaP used CLSI 2022; our labels are EUCAST v15.
 - Intergenic/promoter variants and whole-gene loss have no protein row, so they are invisible to protein-level
   attribution by construction; frameshift fragments become visible only through the pseudogene store.
 - **An ARDaP "loss" hit is usually a functional loss, not missing coverage.** This was checked by reading the
@@ -4909,6 +4976,9 @@ directory was consolidated. Several of these existed nowhere else.
 | 2026-11-23 | **ESM-C precision check: ten PsA fine-tunes retrained on fp32-computed ESM-C, one run per drug** (David: "Lets just do ten fp32 … If answer is almost exactly same, we have answer, if wildly different, we also have an answer. Only reason to rerun is if answer are moderately different"). Every store so far is bf16-computed ESM-C, including the older Kp store's fp32 files; a fresh bf16 replicate for run-to-run noise was offered and declined for now. |
 | 2026-11-24 | **fp32-computed ESM-C makes no difference; the bf16 stores stand** (David, on the 14 retrained fine-tunes: "That confirms that fp 32 did not help. No significant difference overall. We can just use bf16 saved embeddings" and "We don't need to run more"). Mean ΔAUROC +0.0004 over ten PsA drugs and +0.003 over four Kp drugs, five up and five down on PsA, every Kp interval covering zero (§3.7 *Numbers of record*). This unblocked v2's last ESM-C round, which is bf16. |
 | 2026-11-24 | **The cross-species arm starts on four drugs, on both experiments' data** (David: "we are probably ready to kick off the whole enterobacteriaceae run … Suggest we choose 4 drugs to start with. Ones that aren't training very well. Maybe amikacin, cipro, meropenem, ceftazidime? … Lets see if it helps the model learn in PsA case", then "ideally have both fine-tuning on v1 and v2 running overnight for the 4 drugs"). Early stopping to be set so a run is not cut short — "Probably needs 15 epochs … before stopping" — and continuation from a checkpoint expected, 36 h being too short. §3.8. |
+| 2026-11-29 | **ARDaP's calls of record re-derive its published rule on stripped tags** (David: "a) is fine for now"). R if any hit carries the drug's `r` tag, else I if any carries `i`, else S, with each tag matched after stripping the leading space the catalogue writes after a comma, as the 2024 code's substring match did. ARDaP master's own table, which drops every tag after the first, is kept beside it with `agrees_with_ardap`. §3.9. |
+| 2026-11-29 | **ARDaP runs on reads wherever a genome has them** (David: "we should do with reads where possible"). ARDaP is a read pipeline and its README recommends raw Illumina reads, especially for gene loss and upregulation; assembly mode synthesises reads with ART. Assembly mode is used only for genomes with no usable reads, and those are reported as their own stratum. §3.9. |
+| 2026-11-29 | **ARDaP's 102 validation isolates are not built as an external set; the comparison uses our own holdouts, in STs entirely absent from ARDaP's data** (David: "I doubt the paper actually 'never saw those' anyway. We need to use our own real holdouts … It will be important to know that it is FULLY held out ST's from ARDaP too."). ARDaP's data = its Global Dataset (13 BioProjects) plus its validation set (PRJNA761496). How the ST-disjoint holdout (2026-11-29, §3.8) meets this is open: §3.9. |
 
 ### Invasion / lab collection
 
