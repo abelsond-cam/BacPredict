@@ -4088,6 +4088,82 @@ vs 0.7681 — from a slightly different exact-cell mask). Both reproduce each ar
   model's own residual (1.8–2.4) than the assay's, and the σ argument reopens.
 - ⚠ **One seed per cell.** These are differences of 0.6–2.9 pp on 900–1,300 genomes with no replicate, so
   the *consistency* of the sign across drugs and comparators is the evidence here, not any single gap.
+
+**Numbers of record — the σ sweep** (2026-11-29, read from
+`$AMR/processed/psaonly_mic/models/mic_arm_metrics_sigma_sweep.csv`, 157 rows, written by
+`apps/pa/collect_mic_arms` over arms `censored_interval_sigma04` / `censored_interval` / `_sigma06` /
+`_sigma075` / `_sigma10`; arrays `42104908`, `42104907`, `42143180`, `42144130`, `42144131`). AUROC on the
+paired holdout — the subset every arm scored.
+
+| drug | σ=0.4 | **σ=0.5** | σ=0.6 | σ=0.75 | σ=1.0 | argmax |
+|---|--:|--:|--:|--:|--:|---|
+| amikacin | 0.8932 | 0.8928 | 0.8934 | 0.8857 | **0.8953** | 1.0 |
+| cefepime | 0.7957 | **0.8136** | 0.8031 | 0.8047 | 0.7981 | 0.5 |
+| ceftazidime | 0.8318 | **0.8341** | 0.8222 | — | 0.8143 | 0.5 |
+| ciprofloxacin | 0.8407 | 0.8474 | 0.8400 | **0.8478** | 0.8395 | 0.75 |
+| meropenem | 0.8690 | **0.8894** | 0.8797 | 0.8841 | 0.8836 | 0.5 |
+| **mean, the 4 drugs with all five σ** | 0.8497 | **0.8608** | 0.8540 | 0.8556 | 0.8541 | |
+
+Mean over all five drugs (σ=0.75 excluded — ceftazidime was still training at 13:29 of an 18 h wall):
+
+| | AUROC | MIC slope | ECE (validate refit) | essential agreement |
+|---|--:|--:|--:|--:|
+| σ=0.4 | 0.8461 | 0.5597 | 0.0770 | 0.6359 |
+| **σ=0.5** | **0.8555** | **0.5895** | 0.0650 | **0.6536** |
+| σ=0.6 | 0.8477 | 0.5605 | 0.0557 | 0.6353 |
+| σ=1.0 | 0.8462 | 0.5822 | **0.0432** | 0.6348 |
+
+- **The σ argument does NOT reopen.** The 2026-11-28 decision set the test: if a looser scale wins, the loss
+  wants the model's residual (1.77–2.35) rather than the assay's. It does not. **AUROC peaks at σ = 0.5 and
+  is flat from 0.6 upward** — σ = 1.0 is mid-pack, not a step toward the residual, and σ = 0.5 beats it by a
+  mean **+0.93 pp** (4 of 5 drugs; amikacin −0.25). σ = 0.5 is per-drug best on 3 of 5. **σ = 0.5 stands as
+  the scale to report.**
+- **MIC slope and essential agreement agree with AUROC**; σ = 0.5 takes all three.
+- ⚠ **ECE runs the other way, monotonically** — σ = 1.0 is best-calibrated on all five drugs, before and
+  after the validate refit. **Not yet adjudicated.** The mechanical reading is that σ *is* the temperature
+  for a MIC arm (`P(R) = Φ(μᵢ/σ)`), and the BCE arms get a fitted temperature while the MIC arms do not, so
+  a larger σ buys softer probabilities regardless of fit. The refit should neutralise that and only partly
+  does; unexplained.
+- ⚠ **The σ axis is small.** Within a drug the full 0.4→1.0 range moves AUROC only **0.83–2.04 pp**, less
+  than the arm-B-vs-0′ gap it sits inside, and σ = 0.6 / 0.75 / 1.0 are within 0.2 pp of each other at one
+  seed — noise-indistinguishable from one another, though not from σ = 0.5.
+- **In flight:** ceftazidime at σ = 0.75 (`42144130_2`). **Not run:** any σ arm on the five newer drugs,
+  which is the only way to test whether heavy one-sided censoring wants a looser scale.
+
+**Numbers of record — σ = 0.5 on the five newer drugs** (2026-11-29, read from
+`$AMR/processed/psaonly_mic/models/mic_arm_metrics_newdrugs.csv`, array `42143179`). Arm B now has all ten
+drugs; three are scored here, piperacillin-tazobactam and aztreonam landed after this table was cut.
+
+| drug | n | arm 0 BCE | **arm B σ=0.5** | B − 0 |
+|---|--:|--:|--:|--:|
+| tobramycin | 1,092 | 0.9406 | 0.9321 | −0.85 pp |
+| imipenem | 1,122 | 0.9152 | 0.9131 | −0.21 pp |
+| levofloxacin | 789 | 0.8860 | 0.8503 | −3.57 pp |
+
+> **⛔ NOT a matched comparison — do not quote these as an estimator result.** Arms 0′ and A have never been
+> run on these three drugs, so the only comparator that exists is arm **0**, and arm 0 was trained on a
+> different schedule: `early_stopping_patience` **30** against arm B's **15**, with a per-drug `max_steps`
+> cap (12,920–18,400) rather than 100,000, and per-drug `eval_steps` rather than 250. Arms 0′, A and B are
+> matched to each other; arm 0 is matched to none of them. **The recorded five-drug headline — arm B beating
+> 0′ and A 10 of 10 — is untouched by this.** Against arm 0 the original five were already 4 of 5 (+1.04 pp
+> mean), not 5 of 5.
+>
+> The splits *are* identical: same `<drug>_split.csv` md5, same train/validate/evaluate counts, and arm B's
+> `n_before == n_after` on every split, so no cell was dropped on either side.
+
+- **The pattern across all eight scored drugs** (arm B − arm 0, same unmatched caveat): the margin tracks
+  how much exact MIC data the drug has. `r(n_exact, B−0) = +0.84`, `r(exact %, B−0) = +0.70`,
+  `r(n_train, B−0) = +0.77`; arm 0's own AUROC is weaker at `r = −0.49`. The three newer drugs are both the
+  most censored (tobramycin 57.7 % one-sided, levofloxacin 55.2 %) and the smallest, so the candidate
+  predictors are collinear and **eight points at one seed cannot separate them**.
+- **Hypotheses, not conclusions** (David to direct): (i) *gradient starvation* — at σ = 0.5 an exact
+  width-1 cell outweighs a one-sided cell 1.8×10⁴:1, so arm B effectively trains on ~1,500 of tobramycin's
+  3,562 genomes while arm 0 uses all of them; (ii) *ceiling* — the newer drugs are the easy ones
+  (0.886–0.941). ⚠ (i) predicts a looser σ should help, and **the σ sweep on the original five shows the
+  opposite**, so the two findings are in tension. No σ arm has run on tobramycin or levofloxacin, which is
+  what would discriminate.
+- **Would settle it, not yet run:** arms 0′ and A on tobramycin / imipenem / levofloxacin (~50–60 GPU-h),
+  which is the only way these three drugs get a comparator matched to arm B at all.
 - ⚠ **The arms do not separate the estimator from the data it unlocks.** Arm B trains on 18.1 % more cells
   *because* its loss can use them (amikacin 4,030 vs 3,200). The gain is the censored likelihood **plus** the
   cells it admits, jointly — which is the deployable comparison, but it is not evidence for mechanism 4
