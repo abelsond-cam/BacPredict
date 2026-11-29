@@ -2,6 +2,8 @@
 # Does training on the MIC beat training on the R/S call? The PsA-only MIC arms, one stage at a time, from a
 # CSD3 login node:
 #
+#   …/train_pa_mic_models.sh st-disjoint-splits   # a NEW split design: no ST in two splits (needs SPLITS_DIR)
+#   …/train_pa_mic_models.sh check-st-disjoint    # read the guarantee back off the tables that were written
 #   bash src/bacpredict/apps/pa/scripts/train_pa_mic_models.sh intervals       # censored-MIC tables -> psaonly_mic/intervals
 #   bash src/bacpredict/apps/pa/scripts/train_pa_mic_models.sh check-intervals # what each arm will read, per drug
 #   ARRAY_REPO=<worktree> bash …/train_pa_mic_models.sh smoke                  # Stage A: one drug, 10 genomes, one GPU
@@ -119,7 +121,13 @@ export PYTHONPATH="$HERE/src${PYTHONPATH:+:$PYTHONPATH}"
 
 # The split tables and the incumbent arm 0 are the v2 PsA-only run's; nothing here rebuilds either.
 BASE=$ROOT/processed/cross_species_psaonly_v2
-SPLITS=$BASE/splits
+# EXP_DIR / SPLITS_DIR move the whole experiment onto another split design without forking this driver. The
+# ST-DISJOINT re-run (David, 2026-11-29) is exactly that: the same arms, the same intervals, the same trainer,
+# over tables where no ST is in two splits. Run it with
+#   EXP_DIR=$ROOT/processed/psa_st_disjoint SPLITS_DIR=$ROOT/processed/psa_st_disjoint/splits
+# and the `st-disjoint-splits` stage below builds those tables first. Unset, both resolve to the random-split
+# experiment that is already on disk, so nothing that ran before changes.
+SPLITS=${SPLITS_DIR:-$BASE/splits}
 ARM0=$BASE/models
 # The MIC intervals come from the CABBAGE v2 test table, which covers 100 % of those split tables (the older
 # processed/paeruginosa one covers 35 %, so it is the wrong cohort and would silently drop two thirds of them).
@@ -129,14 +137,21 @@ TESTS=$ROOT/processed/paeruginosa_cabbage_v2/ast_tests_called.parquet
 # writing empty interval tables that would read downstream as drugs with no data.
 SPECIES=${SPECIES:-"Pseudomonas aeruginosa"}
 ESM=$ROOT/processed/esm
-T=$ROOT/processed/psaonly_mic
+T=${EXP_DIR:-$ROOT/processed/psaonly_mic}
 INTERVALS=$T/intervals
 MODELS=$T/models
+# the ST-disjoint build's inputs: the PsA v2 cohort, and the eligible list the cross-species v2 arm drew from,
+# so this re-split covers exactly the genomes the random-split experiment did
+PA_LABELS=$ROOT/processed/paeruginosa_cabbage_v2/binary_ast.csv
+PA_ELIGIBLE=$ROOT/processed/cross_species_cabbage_v2/splits/eligible_paeruginosa.csv
+PA_QC=$ROOT/processed/paeruginosa_cabbage_v2/genomes/genome_qc.csv
 
 PA_DRUGS=(amikacin cefepime ceftazidime ciprofloxacin meropenem)
 if [[ -n ${ONLY:-} ]]; then IFS=, read -r -a PA_DRUGS <<<"$ONLY"; fi
 # arm name -> "MIC_OBJECTIVE MIC_CELLS": the three arms this driver trains (arm 0 already exists)
 declare -A ARM_SPEC=(
+    [bce_all_cells]="bce all"               # arm 0 : THE INCUMBENT LOSS ON EVERY CELL -- re-run only where arm 0
+                                            #         does not already exist, i.e. on a new split design
     [bce_mic_cells]="bce mic_only"          # arm 0': the incumbent loss, the MIC arms' cohort
     [mse_imputed_point]="mse mic_only"      # arm A : least squares on David's hand-imputed point
     [censored_interval]="censored all"      # arm B : the proposed estimator, every cell
@@ -235,6 +250,67 @@ latest_smoke() {
 }
 
 case "${1:-}" in
+st-disjoint-splits)
+    # THE ST-DISJOINT RE-SPLIT (David, 2026-11-29). The random tables put 91.8 % of holdout and 92.1 % of
+    # validate genomes in an ST that is also in train, so holdout AUROC was a within-seen-lineage number and
+    # early stopping itself rewarded a model for using lineage. Here no ST is in two splits, validate included.
+    #
+    # Settled before it was built: validate is ST-disjoint from train too, not just holdout; the draw is
+    # stratified by CLONE SIZE and never by the label (resistance rises monotonically with clone size, so a
+    # size-blind draw moves prevalence and matching prevalence directly would select the evaluation set on an
+    # aggregate of the outcome); no single clone may be more than a third of holdout or validate, which is what
+    # keeps ST235 in train; and one partition serves all ten drugs so they stay comparable.
+    #
+    # ⚠ The seed is 1, this project's default, FIXED IN ADVANCE. Do not shop for a seed: resistance is clonal,
+    # so an ST-disjoint holdout's resistant share swings several points with the draw (measured over eight
+    # seeds: mean |gap to the cohort| 4.7 points on holdout, worst 16.0). Choosing the seed on that gap would
+    # be choosing the evaluation set on the label.
+    [[ $SPLITS != "$BASE/splits" ]] || {
+        echo "SPLITS_DIR is still the random-split experiment's $SPLITS."
+        echo "set EXP_DIR and SPLITS_DIR (see the top of this script) before building a new split design"; exit 1; }
+    [[ ! -e $SPLITS/split_manifest.json ]] || {
+        echo "$SPLITS/split_manifest.json exists: every model trained on it is invalidated by a rebuild."
+        echo "move it aside first if that is really what you mean"; exit 1; }
+    for f in "$PA_LABELS" "$PA_ELIGIBLE" "$PA_QC"; do [[ -s $f ]] || { echo "no $f"; exit 1; }; done
+    mkdir -p "$SPLITS"
+    # light: pandas over ~9k genomes and a label sheet. Login-node work.
+    uv run --no-sync python -m bacpredict.engine.splits.build_amr_holdout_splits \
+        --species "paeruginosa=$PA_LABELS,$PA_ELIGIBLE,$PA_QC" \
+        --st-disjoint paeruginosa \
+        --exclude "$HERE/src/bacpredict/apps/pa/excluded_genomes.tsv" \
+        --exclude "$HERE/src/bacpredict/apps/pa/excluded_genomes_cabbage_v2.tsv" \
+        --groups "$HERE/src/bacpredict/apps/pa/duplicate_isolate_groups.csv" \
+        --drugs "${PA_DRUGS[@]}" --seed "${SPLIT_SEED:-1}" --out-dir "$SPLITS"
+    ;;
+check-st-disjoint)
+    # The guarantee the whole re-run rests on, read back off the tables that were written rather than trusted
+    # from the builder: no ST in two splits, and how far each split's resistant share sits from the cohort's.
+    need_tables "${PA_DRUGS[@]}"
+    uv run --no-sync python -I - "$SPLITS" "${PA_DRUGS[@]}" <<'EOF'
+import sys
+from pathlib import Path
+import pandas as pd
+splits, *drugs = sys.argv[1:]
+print(f"{'drug':<24}{'train':>7}{'valid':>7}{'hold':>7}{'%R all':>8}{'%R tr':>7}{'%R va':>7}{'%R ho':>7}"
+      f"{'STs ho':>8}  shared STs")
+bad = 0
+for d in drugs:
+    t = pd.read_csv(Path(splits) / f"{d}_split.csv")
+    t = t[t.ast_label.isin([0, 1])]
+    sts = {s: set(t.loc[t.split == s, "st_key"]) for s in ("train", "validate", "holdout")}
+    shared = sorted((sts["holdout"] & sts["train"]) | (sts["validate"] & sts["train"])
+                    | (sts["holdout"] & sts["validate"]))
+    shared = [k for k in shared if not k.endswith(":-")]
+    bad += bool(shared) + bool((t.split == "holdout_st").any())
+    r = {s: 100 * t.loc[t.split == s, "ast_label"].mean() for s in sts}
+    print(f"{d:<24}{(t.split == 'train').sum():>7}{(t.split == 'validate').sum():>7}"
+          f"{(t.split == 'holdout').sum():>7}{100 * t.ast_label.mean():>8.1f}{r['train']:>7.1f}"
+          f"{r['validate']:>7.1f}{r['holdout']:>7.1f}{len(sts['holdout']):>8}  "
+          f"{'none' if not shared else shared[:5]}")
+print("ST-disjoint: PASS" if not bad else "ST-disjoint: FAIL")
+sys.exit(1 if bad else 0)
+EOF
+    ;;
 intervals)
     [[ -s $TESTS ]] || { echo "no $TESTS"; exit 1; }
     mkdir -p "$INTERVALS"
@@ -490,10 +566,14 @@ sys.exit(1 if bad else 0)
 EOF
     ;;
 collect)
+    # The incumbent arm 0 is a pre-existing run of ANOTHER driver, trained on the random split tables, so it is
+    # named here by path. It belongs in the comparison only when this experiment reads those same tables: on a
+    # different split design it is a different model on a different holdout, and bce_all_cells is arm 0 instead.
+    incumbent=(--arm "0_bce_all_cells=$ARM0" --validate-scores "0_bce_all_cells=$ARM0_VALIDATE")
+    [[ $SPLITS == "$BASE/splits" ]] || incumbent=()
     uv run --no-sync python -m bacpredict.apps.pa.collect_mic_arms \
-        --arm "0_bce_all_cells=$ARM0" \
+        ${incumbent[@]+"${incumbent[@]}"} \
         $(for a in "${ARM_ORDER[@]}"; do echo --arm "$a=$MODELS/$a"; done) \
-        --validate-scores "0_bce_all_cells=$ARM0_VALIDATE" \
         --drugs "${PA_DRUGS[@]}" --intervals-dir "$INTERVALS" --out "$MODELS/mic_arm_metrics.csv"
     ;;
 *)
