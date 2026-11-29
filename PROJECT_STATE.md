@@ -4419,6 +4419,12 @@ MEM, IPM, TZP, CAZ, FEP). **No number of record yet.**
   the same in both eras (R if any `r` tag, else I if any `i`, else S; read from both `AbR_reports.sh`). Image
   (1.25 GB, Git LFS) checked by sha256 and `apptainer test`; Nextflow 26.10.7 from pixi (ARDaP demands ≥ 25.10;
   CSD3's module is 23.10). Apptainer 1.5.5 is on the login node; compute nodes are checked at the smoke.
+- **A1 (run driver):** `apps/pa/scripts/run_ardap_catalogue_calls.sh` (`smoke | plan | submit | check`) with
+  `ardap_batch_task.sh`: one CPU task per batch of genomes, ARDaP's Nextflow on the local executor inside the
+  allocation, all work on node-local `/local`, one `raw/batch_<NNNN>.tar.gz` back to
+  `$AMR/processed/paeruginosa_cabbage_v2/ardap/db_8f113a9/` (per genome: the hits, ResFinder's table, ARDaP's own
+  per-drug call table, the gene-loss evidence; plus Nextflow's trace). Every genome in assembly mode. `submit` has no
+  wall-time default: it takes one from the smoke's measurement.
 
 **Next.** Run the Bakta gate with `--include-pseudogenes`; build the new store (proteins → check-proteins → GPU
 array → check; ~9,044 genomes at ~18 s each ≈ 45 A100-h, store sizing first); install ARDaP and write its run driver
