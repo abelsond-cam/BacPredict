@@ -36,6 +36,7 @@ import hashlib
 import io
 import json
 import logging
+import os
 import shutil
 import subprocess
 import sys
@@ -135,7 +136,9 @@ def run_one(sample: str, contigs: Path, *, out_dir: Path, rgi_bin: Path, db: Pat
     t0 = time.monotonic()
     cmd = [str(Path(rgi_bin) / "rgi"), "main", "--input_sequence", str(fna), "--output_file", str(tmp_dir / sample),
            *RGI_FLAGS, "-n", str(threads), "--local"]
-    proc = subprocess.run(cmd, cwd=tmp_dir, capture_output=True, text=True)
+    # RGI finds makeblastdb, blastp, diamond and prodigal on PATH, so its env's bin/ goes first
+    env = {**os.environ, "PATH": f"{rgi_bin}{os.pathsep}{os.environ.get('PATH', '')}"}
+    proc = subprocess.run(cmd, cwd=tmp_dir, capture_output=True, text=True, env=env)
     seconds = time.monotonic() - t0
     txt = tmp_dir / f"{sample}.txt"
     if proc.returncode != 0 or not txt.is_file():
