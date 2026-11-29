@@ -4563,8 +4563,11 @@ MEM, IPM, TZP, CAZ, FEP). **No number of record yet.**
 
   It was run end to end on the smoke's calls, and its output was then deleted. Assembly sources over the 9,044: atb
   5,315, ncbi_gca 1,606, portal_gff 1,212, shovill 911 (genome manifest, else `reused_genomes.csv`).
-  ⚠ The 12 Global-study PubMed IDs in it were taken from the paper during planning. They must be re-checked before
-  step E's "minus the Global studies" set becomes a number of record.
+  The 12 Global-study PubMed IDs in it were checked on 2026-11-29 against the paper's reference list (PMC11157771,
+  refs 9, 21, 28, 31, 50, 52, 93–99, labelled "(Global Dataset)" by BioProject in Data availability): all 12 match.
+  The 13th study, the CDC & FDA AR Isolate Bank (PRJNA317143), has no paper. Matching by PMID finds no BioSamples for
+  six of the twelve, so it is a lower bound. Step E's "minus the Global studies" set should key on the 13 BioProjects
+  (`ARDAP_GLOBAL_BIOPROJECTS` in the module), which needs a BioSample → BioProject map that we don't have yet.
 
 **Next.** The ESM-C array for the new store (31 tasks, queued) → `check` → P4 (rung-2 checkpoints scored on it);
 the full ARDaP calls (A3: `plan`, one canary batch, `submit`, `check`, then `python -m bacpredict.apps.pa.ardap_calls`);
@@ -4587,6 +4590,18 @@ D2 (the baseline over the 1,225, from `esm_with_pseudogenes/`) waits for that st
   studies. ARDaP used CLSI 2022; our labels are EUCAST v15.
 - Intergenic/promoter variants and whole-gene loss have no protein row, so they are invisible to protein-level
   attribution by construction; frameshift fragments become visible only through the pseudogene store.
+- **An ARDaP "loss" hit is usually a functional loss, not missing coverage.** This was checked by reading the
+  code: `bin/SQL_queries_DelDup.sh` at the installed 5790e0f, third query. `Function_lost_list.txt` lists every gene
+  with a snpEff frameshift or stop, catalogued variant or not. That list is joined to the Coverage table on the gene
+  name alone. So any oprD frameshift yields both `oprD PA0958_a loss` and `PA0958_b loss`, each tagged `MEMr, IPMr`.
+  - **In the canary (batch 0):**
+    - 59 of 100 genomes are called PA0958_a loss and 60 are called PA0958_b loss.
+    - For 54 of the PA0958_a calls and 46 of the PA0958_b calls, no deletion interval overlaps the region.
+    - Batch 0 is 100 SAMD genomes, a carbapenem-resistant-rich set: meropenem R 69/100, imipenem R 95/100.
+    - Read from `…/ardap/db_8f113a9/raw/batch_0000.tar.gz`.
+  - **Under ARDaP master's own call table** (the tag defect), oprD loss gives MEM R but IPM S. In the canary: MEM R
+    70, IPM R 11.
+  - For CP-A.
 
 **Owns.** `apps/pa/scripts/{install_ardap.sh,build_pa_embeddings_with_pseudogenes.sh,run_ardap_catalogue_calls.sh,
 ardap_batch_task.sh}`; `apps/pa/ardap_calls.py`; `apps/pa/ardap_calls_report.py`; `apps/pa/stage_ena_reads.py`;

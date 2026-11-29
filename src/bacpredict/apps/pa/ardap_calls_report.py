@@ -45,15 +45,24 @@ import pandas as pd
 DRUGS = {"amikacin": "AMK", "tobramycin": "TOB", "ciprofloxacin": "CIP", "meropenem": "MEM", "imipenem": "IPM",
          "piperacillin-tazobactam": "TZP", "ceftazidime": "CAZ", "cefepime": "FEP"}
 
-# ARDaP's Global Dataset (Madden et al. 2024, Genome Med 16:78, Methods): the 12 studies with a PubMed ID, as read from
-# the paper in planning (2026-11-29); the 13th, the CDC-FDA AR Isolate Bank, has none. Six of the twelve match no
-# cabbage_v2 BioSample by PubMed ID. Re-check against the paper before step E's "holdout minus the Global studies" set
-# becomes a number of record.
+# ARDaP's Global Dataset (Madden et al. 2024, Genome Med 16:78; PMC11157771): the n = 1,877 collection cited in Methods
+# as refs [9, 21, 28, 31, 50, 52, 93-99] and labelled "(Global Dataset)" in Data availability, BioProject by BioProject.
+# Checked against the paper's reference list on 2026-11-29: all 12 PubMed IDs below are those references; the 13th study,
+# the CDC & FDA AR Isolate Bank (ref 95, PRJNA317143), has no paper. Six of the twelve match no cabbage_v2 BioSample by
+# PubMed ID, so a by-PMID match is a lower bound; ARDAP_GLOBAL_BIOPROJECTS is the complete key once BioSamples are
+# mapped to BioProjects.
 ARDAP_GLOBAL_PMIDS = {
     "32048461": "Khaledi 2020", "25367914": "Kos 2015", "31570397": "Wardell 2019", "28273168": "Sherrard 2017",
     "27736752": "Cabot 2016", "28874376": "Del Barrio-Tofino 2017", "26604259": "van Belkum 2015",
     "31440214": "Buhl 2019", "28797043": "Ramanathan 2017", "33416461": "Tsang 2021", "34015532": "Cortes-Lara 2021",
     "37079456": "Sun 2023",
+}
+ARDAP_GLOBAL_BIOPROJECTS = {
+    "PRJNA526797": "Khaledi 2020", "PRJNA264310": "Kos 2015", "PRJNA542028": "Wardell 2019",
+    "PRJEB14771": "Sherrard 2017", "PRJEB15036": "Cabot 2016", "PRJEB21341": "Del Barrio-Tofino 2017",
+    "PRJNA297679": "van Belkum 2015", "PRJEB29539": "Buhl 2019", "PRJNA317143": "CDC & FDA AR Isolate Bank",
+    "PRJNA388357": "Ramanathan 2017", "PRJNA532924": "Tsang 2021", "PRJEB40140": "Cortes-Lara 2021",
+    "PRJNA793523": "Sun 2023",
 }
 
 
