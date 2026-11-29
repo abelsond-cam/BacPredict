@@ -73,8 +73,10 @@ while IFS=$'\t' read -r sample kind p1 p2; do
         reads) if cp -- "$p1" "$W/reads/${sample}_1.fastq.gz" && cp -- "$p2" "$W/reads/${sample}_2.fastq.gz"; then
                    n_reads=$((n_reads + 1))
                else echo "batch $id: could not stage $sample ($p1, $p2)"; rm -f "$W/reads/${sample}"_[12].fastq.gz; fi ;;
-        ena) if PYTHONPATH=$REPO/src "$REPO/.venv/bin/python" -I -m bacpredict.apps.pa.stage_ena_reads \
-                    --manifest "$p1" --sample "$sample" --out "$W/reads"; then n_reads=$((n_reads + 1))
+        # (run from $REPO/src, so `-m` imports this checkout's package before the venv's editable one; not -I,
+        # which would drop that path)
+        ena) if (cd "$REPO/src" && "$REPO/.venv/bin/python" -m bacpredict.apps.pa.stage_ena_reads \
+                    --manifest "$p1" --sample "$sample" --out "$W/reads"); then n_reads=$((n_reads + 1))
              else echo "batch $id: could not fetch $sample's reads"
                   rm -rf "$W/reads/${sample}"_[12].fastq.gz "$W/reads/.download_$sample"; fi ;;
         *) echo "batch $id: unknown kind '$kind' for $sample"; exit 4 ;;
