@@ -46,11 +46,24 @@ One shard of an array job::
         --organism tb --cohort-csv attribution_cohort_rifampin.csv \\
         --checkpoint "$CKPT" --out-dir "$OUT" \\
         --shard-index "$SLURM_ARRAY_TASK_ID" --n-shards 40
+
+*P. aeruginosa*, integrated gradients on a rung-2 checkpoint, reading a second store. ``--esm-dir`` and
+``--parquet-dir`` must name the **same** store: the flat-index guard compares one genome's ``.pt`` rows with
+its parquet, so an ESM-C store with pseudogene rows checked against the parquets without them fails every
+genome that has a pseudogene::
+
+    python -m bacpredict.engine.explain.gene_attribution \\
+        --organism pa --cohort-csv attribution_cohorts/ciprofloxacin.csv \\
+        --checkpoint "$AMR/processed/cross_species_psaonly_v2/models/ciprofloxacin" \\
+        --esm-dir "$AMR/processed/esm_with_pseudogenes" \\
+        --parquet-dir "$AMR/processed/protein_sequences_with_pseudogenes" \\
+        --method integrated_gradients --dtype fp32 --n-steps 200 --baseline "$BASELINE" --out-dir "$OUT"
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import time
@@ -185,9 +198,9 @@ def verify_protein_count(sample: str, n_rows: int, parquet_dir: Path, suffix: st
     """Check the ``.pt`` row count against the sample's protein parquet; return the parquet count.
 
     The flat index only means anything if the embedding tensor and the annotation parquet agree on
-    how many proteins the genome has. Embedding-time truncation keeps the first 6,000 proteins, so a
-    long genome can disagree — and a disagreement silently shifts gene identity for everything after
-    the first missing protein.
+    how many proteins the genome has. Embedding-time truncation keeps the first 6,000 proteins (TB/Kp;
+    9,000 in the multi-species AMR stores), so a long genome can disagree — and a disagreement
+    silently shifts gene identity for everything after the first missing protein.
 
     Parameters
     ----------
@@ -218,7 +231,8 @@ def verify_protein_count(sample: str, n_rows: int, parquet_dir: Path, suffix: st
     if n_parquet != n_rows:
         raise ValueError(
             f"{sample}: embedding has {n_rows} proteins but the parquet has {n_parquet}. The flat "
-            "index is not trustworthy for this genome (embedding truncates at 6,000 proteins)."
+            "index is not trustworthy for this genome (embedding truncates at 6,000 proteins; 9,000 in the "
+            "multi-species AMR stores)."
         )
     return n_parquet
 
@@ -449,6 +463,65 @@ def delta_probability(base_logit, attribution_logit):
     return _sigmoid(base) - _sigmoid(base - attr)
 
 
+def check_baseline_store(baseline: Path, esm_dir: Path, strict: bool) -> None:
+    """Refuse a baseline averaged over a different ESM store than the one being attributed.
+
+    ``build_cohort_mean_protein`` writes ``<baseline>.json`` with the ``esm_dir`` it averaged. Integrated gradients
+    stays internally consistent (complete) against any baseline vector, so a baseline from the wrong store would pass
+    every check and still measure from an origin that is not the cohort mean of the genomes attributed.
+
+    Parameters
+    ----------
+    baseline : Path
+        The baseline tensor.
+    esm_dir : Path
+        The store this run reads.
+    strict : bool
+        Refuse (rather than warn about) a baseline from another store, one with no manifest, or one whose manifest
+        records a relative store. pa is strict; tb/kp only warn, so their existing runs behave as before.
+    """
+    manifest_path = Path(baseline).with_suffix(".json")
+    if not manifest_path.exists():
+        if strict:
+            raise SystemExit(f"{manifest_path} is missing: cannot check which store the baseline was averaged over")
+        logger.warning("%s is missing: the baseline's store cannot be checked", manifest_path)
+        return
+    try:
+        built_from = json.loads(manifest_path.read_text()).get("esm_dir")
+    except (json.JSONDecodeError, AttributeError) as exc:
+        raise SystemExit(f"{manifest_path} is not a baseline manifest: {exc}") from None
+    if built_from is not None and not Path(built_from).is_absolute():
+        # Written relative to wherever the baseline was built (manifests before esm_dir was resolved): it cannot be
+        # resolved from here, and resolving it against this run's directory could name another store.
+        if strict:
+            raise SystemExit(f"{manifest_path} records a relative esm_dir ({built_from}): rebuild the baseline")
+        logger.warning("%s records a relative esm_dir (%s): the baseline's store cannot be checked",
+                       manifest_path, built_from)
+        return
+    if built_from is None or Path(built_from).resolve() != Path(esm_dir).resolve():
+        message = f"baseline {baseline} was averaged over {built_from}, but this run reads {esm_dir}"
+        if strict:
+            raise SystemExit(message)
+        # tb/kp: warn only. Their baselines of record were averaged over attribution subsets of the same .pt files
+        # (TB rifampin: train_tb_ast/attribution/esm_subset), which a directory comparison cannot tell apart.
+        logger.warning("%s", message)
+
+
+def same_inputs(out_path: Path, provenance: dict[bytes, bytes], sample: str) -> bool:
+    """False if an existing attribution parquet records a different store or baseline than this run's.
+
+    A parquet written before these keys existed records none of them and is judged on precision and method alone.
+    """
+    try:
+        existing = pq.read_schema(out_path).metadata or {}
+    except Exception:  # noqa: BLE001 - unreadable files are handled (recomputed) by the caller's own check
+        return True
+    differs = [k.decode() for k, v in provenance.items() if k in existing and existing[k] != v]
+    if differs:
+        logger.warning("%s exists but was attributed with a different %s — recomputing", sample, ", ".join(differs))
+    return not differs
+
+
 def shard(frame: pd.DataFrame, shard_index: int | None, n_shards: int | None) -> pd.DataFrame:
     """Return this task's contiguous slice of the cohort, or the whole frame when unsharded."""
     if shard_index is None or n_shards is None:
@@ -459,14 +532,17 @@ def shard(frame: pd.DataFrame, shard_index: int | None, n_shards: int | None) ->
     return frame.iloc[bounds[shard_index]: bounds[shard_index + 1]]
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     """CLI entry point — attribute every genome in this shard of the cohort."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--organism", required=True, choices=("tb", "kp"), help="Organism key.")
+    parser.add_argument("--organism", required=True, choices=("tb", "kp", "pa"), help="Organism key.")
     parser.add_argument("--cohort-csv", type=Path, required=True, help="Cohort table from select_attribution_cohort.")
     parser.add_argument("--checkpoint", type=Path, required=True, help="Deployed fine-tune run or checkpoint dir.")
     parser.add_argument("--out-dir", type=Path, required=True, help="Where per-genome parquets are written.")
     parser.add_argument("--esm-dir", type=Path, default=None, help="Override the ESM store directory.")
+    parser.add_argument("--parquet-dir", type=Path, default=None,
+                        help="Override the protein-parquet directory the flat-index guard reads. Point it at "
+                             "the store --esm-dir belongs to.")
     parser.add_argument("--dtype", choices=tuple(DTYPES), default="bf16",
                         help="bf16 matches deployment; fp32 is the precision check.")
     parser.add_argument("--method", choices=METHODS, default="ablation",
@@ -501,7 +577,7 @@ def main() -> None:
     parser.add_argument("--skip-protein-count-check", action="store_true",
                         help="Skip the .pt-vs-parquet flat-index guard (not recommended).")
     parser.add_argument("--overwrite", action="store_true", help="Recompute genomes that already have output.")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     if device == "cpu":
@@ -516,14 +592,27 @@ def main() -> None:
     logger.info("This task will attribute %d genomes by %s (%s)", len(cohort), args.method, args.dtype)
 
     paths = store_paths(args.organism)
+    if args.organism == "pa" and (args.esm_dir is None or args.parquet_dir is None):
+        # P. aeruginosa has two stores (with and without pseudogene rows) and nothing in a genome's .pt says which
+        # one it came from: the run must name its store, both halves of it.
+        parser.error("--organism pa needs --esm-dir and --parquet-dir, naming the same store")
+    for flag, value in (("--esm-dir", args.esm_dir), ("--parquet-dir", args.parquet_dir)):
+        # A mistyped directory must not pass: a missing parquet switches the flat-index guard off for that genome.
+        if value is not None and not Path(value).is_dir():
+            parser.error(f"{flag} {value} is not a directory")
     esm_dir = args.esm_dir or paths.esm_dir
+    parquet_dir = Path(args.parquet_dir or paths.parquet_dir)
+    logger.info("stores: embeddings %s, parquets %s", esm_dir, parquet_dir)
 
     baseline_vector = None
+    baseline_sha256 = "none"
     if args.method in GRADIENT_METHODS:
         if args.baseline is not None:
             baseline_vector = torch.load(args.baseline, map_location="cpu", weights_only=False)
-            logger.info("baseline %s: shape %s, L2 %.4f",
-                        args.baseline.name, tuple(baseline_vector.shape), float(baseline_vector.norm()))
+            baseline_sha256 = hashlib.sha256(Path(args.baseline).read_bytes()).hexdigest()
+            logger.info("baseline %s: shape %s, L2 %.4f, sha256 %s", args.baseline.name,
+                        tuple(baseline_vector.shape), float(baseline_vector.norm()), baseline_sha256[:12])
+            check_baseline_store(args.baseline, Path(esm_dir), strict=args.organism == "pa")
         elif not args.allow_zero_baseline:
             parser.error(
                 f"--method {args.method} needs --baseline: a zero baseline is degenerate on this "
@@ -536,13 +625,23 @@ def main() -> None:
     model = load_classifier(args.checkpoint, device, dtype)
     wrapped = LogitForward(model)
 
+    # What else a genome's scores depend on, written into each parquet's metadata: a resume accepts an existing
+    # parquet only if it was attributed from the same store, baseline, checkpoint and number of IG steps.
+    provenance = {b"bacpredict_esm_dir": str(Path(esm_dir).resolve()).encode(),
+                  b"bacpredict_parquet_dir": str(parquet_dir.resolve()).encode(),
+                  b"bacpredict_baseline_sha256": baseline_sha256.encode(),
+                  b"bacpredict_checkpoint": str(Path(args.checkpoint).resolve()).encode(),
+                  b"bacpredict_n_steps": (str(args.n_steps) if args.method in GRADIENT_METHODS else "na").encode()}
     manifest: list[dict] = []
     failures = 0
     first = True
     for row in cohort.itertuples(index=False):
         sample = str(row.Sample)
         out_path = args.out_dir / f"{sample}_attribution.parquet"
-        if out_path.exists() and not args.overwrite:
+        stale = out_path.exists() and not args.overwrite and not same_inputs(out_path, provenance, sample)
+        if stale:
+            pass  # recomputed below: it was attributed from other inputs
+        elif out_path.exists() and not args.overwrite:
             # A resume must not mix precisions. bf16 and fp32 attributions are different numbers
             # (bf16 quantises most genes to exactly zero), so a finished bf16 genome must not be
             # accepted as satisfying an fp32 run. A parquet that cannot be read is treated as a
@@ -570,18 +669,32 @@ def main() -> None:
         esm_path = Path(esm_dir) / f"{sample}{paths.esm_suffix}"
         if not esm_path.exists():
             logger.error("No embedding for %s at %s; skipping", sample, esm_path)
-            manifest.append({"Sample": sample, "status": "missing_embedding", "path": str(esm_path)})
+            if stale:
+                # Its parquet from other inputs would stand beside this run's outputs as if it were one of them.
+                failures += 1
+                manifest.append({"Sample": sample, "status": "failed", "path": str(esm_path),
+                                 "error": f"no embedding in this store, and {out_path.name} was attributed from "
+                                          "other inputs: remove it or use a fresh --out-dir"})
+            else:
+                manifest.append({"Sample": sample, "status": "missing_embedding", "path": str(esm_path)})
             continue
 
         started = time.perf_counter()
+        # Reset before the try, so a genome that fails at load or at the flat-index guard reports these as not
+        # computed. Set inside the try they were unbound on the first genome (the handler then raised
+        # UnboundLocalError and killed the shard) and the previous genome's values on every later one.
+        baseline_logit = None
+        completeness_rel_err = None
+        completeness_abs_err = None
         try:
             inputs = load_genome(esm_path, device, dtype)
             n_proteins = int(inputs["protein_embeddings"].shape[1])
             if not args.skip_protein_count_check:
-                verify_protein_count(sample, n_proteins, Path(paths.parquet_dir), paths.parquet_suffix)
+                n_parquet = verify_protein_count(sample, n_proteins, parquet_dir, paths.parquet_suffix)
+                if n_parquet is None and args.organism == "pa":
+                    # tb/kp only warn; for pa the guard is what ties a .pt to its store's parquets (flat_index)
+                    raise ValueError(f"{sample}: no protein parquet in {parquet_dir}: the flat-index guard cannot run")
 
-            completeness_rel_err = None
-            completeness_abs_err = None
             if args.method == "ablation":
                 attributions, base_logit = attribute_genome(
                     wrapped, inputs,
@@ -632,7 +745,7 @@ def main() -> None:
             # dtype travels with the data, so a later reader never has to guess which precision
             # produced a score, and the resume check above can tell them apart.
             table = table.replace_schema_metadata({b"bacpredict_dtype": args.dtype.encode(),
-                                                   b"bacpredict_method": args.method.encode()})
+                                                   b"bacpredict_method": args.method.encode(), **provenance})
             # Write beside the target then rename: a killed job leaves no half-written parquet that
             # the next run would mistake for finished work.
             tmp_path = out_path.with_suffix(".parquet.partial")

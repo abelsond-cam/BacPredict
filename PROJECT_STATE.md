@@ -4481,6 +4481,39 @@ MEM, IPM, TZP, CAZ, FEP). **No number of record yet.**
   behind 20 of the 578 genomes we assembled ourselves with shovill. The 578 are 177 Illumina and 401 DNBSEQ, so the 20
   are 10 of each, at random (seed 1). The reads are fetched onto the node and checked by md5
   (`apps/pa/stage_ena_reads.py`). Their calls are then set against the same genomes' assembly-mode calls from A3.
+- **D0 (code): the attribution CLIs take `--organism pa`** (`engine/explain/{select_attribution_cohort,
+  build_cohort_mean_protein,gene_attribution}`; shared engine, additive). Two independent reviews (two lenses + an
+  adversarial verifier, then a second verifier on the fixes) shaped the guards; each is in, with a test:
+  - **The cohort** is rung 2's random holdout for the drug. It is read only through `load_splits`
+    (`species=paeruginosa`) from a split table that must be named and must be `<drug>_split.csv`. Strata are
+    phenotype × `st_key`, the split table's own column; untyped genomes form their own stratum. Beside the cohort CSV,
+    a JSON records the table's md5, the seed and n.
+  - **One baseline over the union** of the 8 cohorts, each genome averaged once. For pa it must name its store, and a
+    missing genome is an error.
+  - **gene_attribution for pa must name both halves of one store** (`--esm-dir`, `--parquet-dir`, each existing).
+    - A genome with no parquet there is a failure, not a skipped guard.
+    - It refuses a baseline averaged over another store, or one whose manifest can't say which store it used.
+      tb/kp only warn: TB's baseline of record was averaged over `train_tb_ast/attribution/esm_subset`.
+    - Each output parquet records its store, the baseline's sha256, the checkpoint and the IG steps, and a resume
+      accepts a finished genome only if all of them match. A genome whose old-inputs output can't be recomputed
+      (no embedding in the new store) fails the shard rather than standing beside the new outputs.
+  - A failure-path bug fixed for every organism: a genome failing at load or at the guard used to kill the shard
+    (`UnboundLocalError`), or report the previous genome's completeness.
+  - **What tb/kp see.** Success-path scores, cohorts and baselines are unchanged; a verifier checked this against
+    HEAD. What is new for them:
+    - five parquet metadata keys and the resume rule above;
+    - `n_genomes_missing` in the baseline manifest;
+    - the cohort's JSON sidecar;
+    - a refusal of a split table not named `<drug>_split.csv`;
+    - a usage error for an explicitly passed directory that doesn't exist.
+  - The IG method is unchanged. The defaults are still ablation/bf16, so the PsA runner passes
+    `--method integrated_gradients --dtype fp32 --n-steps 200 --baseline …`.
+  - The rung-2 checkpoints load like tb/kp: `BacformerLargeForGenomeClassification`, binary, one label. Their
+    bundled `modeling_bacformer.py` also applies LayerNorm first to the raw embeddings, so the cohort-mean baseline's
+    rationale holds; D3 measures it.
+  - No v2 genome exceeds the embedder's 9,000-protein cap: the largest has 7,970 CDS (`bakta_annotation.csv`).
+  - `engine/scripts/run_gene_attribution.sh` now refuses `ORGANISM=pa`, whose else-branch would have taken Kp's
+    defaults.
 
 **Next.** The ESM-C array for the new store (31 tasks, queued) → `check` → P4 (rung-2 checkpoints scored on it);
 the full ARDaP calls (A3: `plan`, one canary batch, `submit`, `check`, then `python -m bacpredict.apps.pa.ardap_calls`);

@@ -52,6 +52,14 @@ Build the TB baseline over the attribution cohort::
     python -m bacpredict.engine.explain.build_cohort_mean_protein \\
         --organism tb --cohort-csv attribution_cohort_rifampin_n100.csv \\
         --out "$B/train_tb_ast/attribution/cohort_mean_protein.pt"
+
+Build one *P. aeruginosa* baseline over the union of several drugs' cohorts, from the pseudogene-inclusive
+store (a genome in more than one cohort is averaged once)::
+
+    python -m bacpredict.engine.explain.build_cohort_mean_protein \\
+        --organism pa --cohort-csv attribution_cohorts/*.csv \\
+        --esm-dir "$AMR/processed/esm_with_pseudogenes" \\
+        --out "$AMR/processed/paeruginosa_cabbage_v2/attribution/cohort_mean_protein.pt"
 """
 
 from __future__ import annotations
@@ -137,31 +145,61 @@ def cohort_mean_protein(esm_paths: list[Path]) -> tuple[torch.Tensor, int]:
     return (total / n_proteins).float(), n_proteins
 
 
-def main() -> None:
+def cohort_samples(cohort_csvs: list[Path]) -> list[str]:
+    """The ``Sample`` column of one or more cohort tables: their union, first-seen order, each genome once.
+
+    With one table this is that table's ``Sample`` column unchanged (a cohort from
+    :mod:`~bacpredict.engine.explain.select_attribution_cohort` never repeats a genome). With several — one
+    baseline shared by every drug's cohort — a genome held out for more than one drug is averaged once, so no
+    genome is weighted by how many drugs it happens to be labelled for.
+    """
+    frames = [pd.read_csv(path)["Sample"].astype(str) for path in cohort_csvs]
+    if len(frames) == 1:
+        return frames[0].tolist()  # one table: exactly as before
+    return pd.concat(frames, ignore_index=True).drop_duplicates().tolist()
+
+
+def main(argv: list[str] | None = None) -> None:
     """CLI entry point — build one cohort-mean protein vector and write it beside a JSON manifest."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--organism", required=True, choices=("tb", "kp"), help="Organism key.")
-    parser.add_argument("--cohort-csv", type=Path, required=True,
-                        help="Cohort table from select_attribution_cohort; its Sample column picks the genomes.")
+    parser.add_argument("--organism", required=True, choices=("tb", "kp", "pa"), help="Organism key.")
+    parser.add_argument("--cohort-csv", type=Path, required=True, nargs="+",
+                        help="Cohort table(s) from select_attribution_cohort; their Sample columns pick the genomes "
+                             "(several: their union, each genome once).")
     parser.add_argument("--out", type=Path, required=True, help="Where to write the [width] baseline tensor.")
-    parser.add_argument("--esm-dir", type=Path, default=None, help="Override the ESM store directory.")
-    args = parser.parse_args()
+    parser.add_argument("--esm-dir", type=Path, default=None,
+                        help="Override the ESM store directory (default: the organism's store).")
+    args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", force=True)
 
     paths = store_paths(args.organism)
+    if args.organism == "pa" and args.esm_dir is None:
+        parser.error("--organism pa needs --esm-dir: it has two stores (with and without pseudogene rows)")
     esm_dir = Path(args.esm_dir or paths.esm_dir)
-    samples = pd.read_csv(args.cohort_csv)["Sample"].astype(str).tolist()
-    logger.info("averaging proteins over %d genomes from %s", len(samples), esm_dir)
+    if args.esm_dir is not None and not esm_dir.is_dir():
+        parser.error(f"--esm-dir {esm_dir} is not a directory")
+    samples = cohort_samples(args.cohort_csv)
+    esm_paths = [esm_dir / f"{sample}{paths.esm_suffix}" for sample in samples]
+    missing = [p for p in esm_paths if not p.exists()]
+    if missing and args.organism == "pa":
+        # tb/kp have averaged over whatever subset was restored from the archive tier; a PsA baseline is built once
+        # over a store that has to be complete first, so a gap is an error, not a smaller mean.
+        raise SystemExit(f"{len(missing)} of {len(samples)} cohort genomes have no store in {esm_dir}, "
+                         f"e.g. {missing[0].name}")
+    logger.info("averaging proteins over %d genomes from %s (%d missing)", len(samples), esm_dir, len(missing))
 
-    mean, n_proteins = cohort_mean_protein([esm_dir / f"{sample}{paths.esm_suffix}" for sample in samples])
+    mean, n_proteins = cohort_mean_protein(esm_paths)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     torch.save(mean, args.out)
 
     manifest = {
         "organism": args.organism,
-        "cohort_csv": str(args.cohort_csv),
-        "esm_dir": str(esm_dir),
+        # One table: the path as a string, as before. Several: the list, so the union is recorded.
+        "cohort_csv": str(args.cohort_csv[0]) if len(args.cohort_csv) == 1 else [str(c) for c in args.cohort_csv],
+        # resolved, so gene_attribution can compare it with its own store whatever directory either ran from
+        "esm_dir": str(esm_dir.resolve()),
         "n_genomes": len(samples),
+        "n_genomes_missing": len(missing),  # skipped (no store): n_genomes - this were averaged
         "n_proteins": n_proteins,
         "width": int(mean.shape[0]),
         "l2_norm": float(mean.norm()),

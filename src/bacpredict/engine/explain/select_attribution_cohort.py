@@ -24,11 +24,35 @@ Take every Kp ciprofloxacin holdout genome (no subsampling)::
 
     python -m bacpredict.engine.explain.select_attribution_cohort \\
         --organism kp --drug ciprofloxacin --out-csv attribution_cohort_ciprofloxacin.csv
+
+Pin 300 *P. aeruginosa* ciprofloxacin genomes from the PsA-only v2 arm's random holdout, stratified on
+phenotype x ST::
+
+    python -m bacpredict.engine.explain.select_attribution_cohort \\
+        --organism pa --drug ciprofloxacin --n-genomes 300 --seed 1 \\
+        --split-table "$AMR/processed/cross_species_psaonly_v2/splits/ciprofloxacin_split.csv" \\
+        --out-csv attribution_cohorts/ciprofloxacin.csv
+
+For an organism on the multi-species AMR root (``pa``) three things differ, and only the defaults move:
+
+- ``--split-table`` is **required**. Several arms share the species folder (§3.6's single-species tables,
+  the v2 PsA-only arm, the cross-species arms), so no conventional path is the holdout of record.
+- The reader is asked for that species' rows (``--species``, default the organism's species folder,
+  ``paeruginosa``), so a cross-species table yields its PsA rows and a PsA-only table is unchanged.
+- The lineage is the split table's own ``st_key`` (``<mlst scheme>:<st>``, written by
+  ``build_amr_holdout_splits``), unless ``--lineage-csv`` / ``--lineage-column`` say otherwise. Only that
+  per-genome attribute is read from the table directly; which genomes are held out, and their labels, come
+  from ``load_splits`` alone. An untyped genome (``paeruginosa:-``) is a stratum of its own.
+
+The random ``holdout`` is the pool; ``holdout_st`` (the zero-shot held-out ST) is never drawn from, because
+``load_splits`` does not return it.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import logging
 from pathlib import Path
 
@@ -49,7 +73,7 @@ def default_split_table(organism_key: str, drug: str) -> Path:
     Parameters
     ----------
     organism_key : str
-        ``"tb"`` or ``"kp"``.
+        ``"tb"`` or ``"kp"``. An organism on the multi-species AMR root (``"pa"``) has no default.
     drug : str
         Drug name as it appears in the split-table filename (e.g. ``"rifampin"``).
 
@@ -57,8 +81,62 @@ def default_split_table(organism_key: str, drug: str) -> Path:
     -------
     pathlib.Path
         Path to the drug's split table. Not checked for existence — the caller reports that.
+
+    Raises
+    ------
+    ValueError
+        For an organism on the multi-species AMR root. Its species folder's ``splits/`` is one arm among
+        several (for PsA, §3.6's single-species tables, not the v2 PsA-only arm), so defaulting to it would
+        silently attribute against the wrong holdout.
     """
-    return resolve_organism(organism_key).data_root() / "splits" / f"{drug}_split.csv"
+    config = resolve_organism(organism_key)
+    if config.amr:
+        raise ValueError(
+            f"--split-table is required for organism {organism_key!r}: several arms share "
+            f"processed/{config.processed_task}/, so no default path is the holdout of record (for the PsA "
+            "rung-2 models it is $AMR/processed/cross_species_psaonly_v2/splits/<drug>_split.csv)."
+        )
+    return config.data_root() / "splits" / f"{drug}_split.csv"
+
+
+def resolve_sources(
+    organism_key: str,
+    *,
+    lineage_csv: Path | None,
+    lineage_column: str | None,
+    species: str | None,
+    split_table: Path,
+) -> tuple[Path | None, str, str | None]:
+    """Fill the organism's defaults for the lineage source and the reader's species filter.
+
+    TB/Kp keep exactly their previous defaults: no lineage table unless one is given, the ``main_lineage``
+    column, and no species filter. An organism on the multi-species AMR root takes its lineage from the split
+    table's ``st_key`` and asks the reader for its own species' rows.
+
+    Parameters
+    ----------
+    organism_key : str
+        ``"tb"``, ``"kp"`` or ``"pa"``.
+    lineage_csv : pathlib.Path or None
+        ``--lineage-csv`` as given.
+    lineage_column : str or None
+        ``--lineage-column`` as given.
+    species : str or None
+        ``--species`` as given.
+    split_table : pathlib.Path
+        The drug's split table, already resolved.
+
+    Returns
+    -------
+    tuple
+        ``(lineage_csv, lineage_column, species)`` to pass to :func:`select_cohort`.
+    """
+    config = resolve_organism(organism_key)
+    if not config.amr:
+        return lineage_csv, lineage_column or "main_lineage", species
+    if lineage_csv is None:
+        lineage_csv = split_table
+    return lineage_csv, lineage_column or "st_key", species or config.processed_task
 
 
 def attach_lineage(frame: pd.DataFrame, lineage_csv: Path | None, lineage_column: str) -> pd.DataFrame:
@@ -165,6 +243,7 @@ def select_cohort(
     lineage_csv: Path | None = None,
     lineage_column: str = "main_lineage",
     seed: int = 0,
+    species: str | None = None,
 ) -> pd.DataFrame:
     """Resolve a drug's holdout and draw the stratified attribution cohort from it.
 
@@ -180,7 +259,11 @@ def select_cohort(
     lineage_column : str, default "main_lineage"
         Column of ``lineage_csv`` to stratify on.
     seed : int, default 0
-        Seed for the within-stratum draw. Recorded in the output so a cohort is reproducible.
+        Seed for the within-stratum draw. The CLI records it, with the split table's path and md5, in the JSON
+        it writes beside the cohort CSV, so a cohort is reproducible.
+    species : str, optional
+        Passed to :func:`~bacpredict.engine.splits.load_splits.load_splits`: keep only that species' rows of a
+        multi-species table. ``None`` reads the whole table, as TB/Kp always have.
 
     Returns
     -------
@@ -192,7 +275,7 @@ def select_cohort(
     ValueError
         If the split table yields no holdout genomes.
     """
-    ast_label_map, _train, _validate, holdout_ids = load_splits(split_table)
+    ast_label_map, _train, _validate, holdout_ids = load_splits(split_table, species=species)
     if not holdout_ids:
         raise ValueError(f"{split_table} yielded an empty holdout; nothing to attribute.")
 
@@ -228,38 +311,64 @@ def log_composition(frame: pd.DataFrame) -> None:
         logger.info("  %-18s R=%-6d S=%-6d", lineage, int(row.get(1, 0)), int(row.get(0, 0)))
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     """CLI entry point — resolve a drug's holdout, draw the cohort, write the pinned CSV."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--organism", required=True, choices=("tb", "kp"), help="Organism key.")
+    parser.add_argument("--organism", required=True, choices=("tb", "kp", "pa"), help="Organism key.")
     parser.add_argument("--drug", required=True, help="Drug name, as in <drug>_split.csv (e.g. rifampin).")
     parser.add_argument("--split-table", type=Path, default=None,
-                        help="Override the split table path (default: <data root>/.../splits/<drug>_split.csv).")
+                        help="Override the split table path (default: <data root>/.../splits/<drug>_split.csv). "
+                             "Required for pa.")
     parser.add_argument("--n-genomes", type=int, default=None,
                         help="Subsample size. Omit to take the whole holdout.")
     parser.add_argument("--lineage-csv", type=Path, default=None,
-                        help="CSV with Sample + a lineage column, for stratification.")
-    parser.add_argument("--lineage-column", default="main_lineage", help="Lineage column to stratify on.")
+                        help="CSV with Sample + a lineage column, for stratification (pa default: the split "
+                             "table itself).")
+    parser.add_argument("--lineage-column", default=None,
+                        help="Lineage column to stratify on (default main_lineage; pa: st_key).")
+    parser.add_argument("--species", default=None,
+                        help="Ask load_splits for this species' rows of a multi-species table (pa default: "
+                             "paeruginosa; tb/kp: none).")
     parser.add_argument("--seed", type=int, default=0, help="Seed for the within-stratum draw.")
     parser.add_argument("--out-csv", type=Path, required=True, help="Where to write the cohort table.")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
-    split_table = args.split_table or default_split_table(args.organism, args.drug)
+    try:
+        split_table = args.split_table or default_split_table(args.organism, args.drug)
+    except ValueError as exc:
+        parser.error(str(exc))
     if not Path(split_table).exists():
         raise FileNotFoundError(f"Split table not found: {split_table}")
+    if Path(split_table).name != f"{args.drug}_split.csv":
+        # Splits are per genome, so a mismatch leaks nothing into training, but it would draw another drug's
+        # labelled genomes and labels under this drug's name.
+        parser.error(f"--split-table {split_table} is not {args.drug}_split.csv")
+    lineage_csv, lineage_column, species = resolve_sources(
+        args.organism, lineage_csv=args.lineage_csv, lineage_column=args.lineage_column,
+        species=args.species, split_table=Path(split_table),
+    )
+    logger.info("split table %s (species=%s); lineage %s from %s", split_table, species, lineage_column,
+                lineage_csv)
 
     frame = select_cohort(
         Path(split_table),
         n_genomes=args.n_genomes,
-        lineage_csv=args.lineage_csv,
-        lineage_column=args.lineage_column,
+        lineage_csv=lineage_csv,
+        lineage_column=lineage_column,
         seed=args.seed,
+        species=species,
     )
     log_composition(frame)
 
     args.out_csv.parent.mkdir(parents=True, exist_ok=True)
     frame.to_csv(args.out_csv, index=False)
-    logger.info("Wrote %d rows to %s", len(frame), args.out_csv)
+    # What the cohort was drawn from, beside it (the CSV itself stays Sample, ast_label, lineage, stratum).
+    record = {"organism": args.organism, "drug": args.drug, "split_table": str(split_table),
+              "split_table_md5": hashlib.md5(Path(split_table).read_bytes()).hexdigest(), "species": species,
+              "lineage_csv": str(lineage_csv) if lineage_csv else None, "lineage_column": lineage_column,
+              "n_genomes_requested": args.n_genomes, "n_genomes": len(frame), "seed": args.seed}
+    args.out_csv.with_suffix(".json").write_text(json.dumps(record, indent=2))
+    logger.info("Wrote %d rows to %s (+ %s)", len(frame), args.out_csv, args.out_csv.with_suffix(".json").name)
 
 
 if __name__ == "__main__":

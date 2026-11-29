@@ -71,6 +71,13 @@ export PYTHONUNBUFFERED=1
 : "${N_STEPS:=200}"   # NOT 50: completeness error was 4-76% at 50, 0.0-0.6% at 200
 : "${INTERNAL_BATCH_SIZE:=4}"
 
+if [[ "$ORGANISM" != "tb" && "$ORGANISM" != "kp" ]]; then
+    # pa needs its own store pair (--esm-dir and --parquet-dir) and rung-2 checkpoints: the else branch below would
+    # hand it Kp's defaults
+    echo "ORGANISM=$ORGANISM: this wrapper is tb/kp only (P. aeruginosa: run gene_attribution with --esm-dir and" \
+         "--parquet-dir naming one store)" >&2
+    exit 2
+fi
 if [[ "$ORGANISM" == "tb" ]]; then
     TASK_DIR="$D/processed/train_tb_ast"
     : "${CHECKPOINT:=$TASK_DIR/checkpoints/mycobacterium_tuberculosis_${DRUG}_lr_0.00015_finetuned_fold00_seed1}"
