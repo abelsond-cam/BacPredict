@@ -1,0 +1,12 @@
+{
+  "organism": "pa",
+  "drug": "amikacin",
+  "split_table": "/home/dca36/rds/rds-floto-bacterial-4k08a2yyQLw/david/amr_prediction/processed/cross_species_psaonly_v2/splits/amikacin_split.csv",
+  "split_table_md5": "0320f92f8d6f9cc4bdb9d11dfb6f0c36",
+  "species": "paeruginosa",
+  "lineage_csv": "/home/dca36/rds/rds-floto-bacterial-4k08a2yyQLw/david/amr_prediction/processed/cross_species_psaonly_v2/splits/amikacin_split.csv",
+  "lineage_column": "st_key",
+  "n_genomes_requested": 300,
+  "n_genomes": 300,
+  "seed": 1
+}

@@ -1,0 +1,12 @@
+{
+  "organism": "pa",
+  "drug": "tobramycin",
+  "split_table": "/home/dca36/rds/rds-floto-bacterial-4k08a2yyQLw/david/amr_prediction/processed/cross_species_psaonly_v2/splits/tobramycin_split.csv",
+  "split_table_md5": "f25c467ef172937b22a53a56f972a4dd",
+  "species": "paeruginosa",
+  "lineage_csv": "/home/dca36/rds/rds-floto-bacterial-4k08a2yyQLw/david/amr_prediction/processed/cross_species_psaonly_v2/splits/tobramycin_split.csv",
+  "lineage_column": "st_key",
+  "n_genomes_requested": 300,
+  "n_genomes": 300,
+  "seed": 1
+}

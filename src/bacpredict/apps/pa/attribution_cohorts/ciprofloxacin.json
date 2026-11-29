@@ -1,0 +1,12 @@
+{
+  "organism": "pa",
+  "drug": "ciprofloxacin",
+  "split_table": "/home/dca36/rds/rds-floto-bacterial-4k08a2yyQLw/david/amr_prediction/processed/cross_species_psaonly_v2/splits/ciprofloxacin_split.csv",
+  "split_table_md5": "64db15c6f6d4d209f78e26b6fa255a4e",
+  "species": "paeruginosa",
+  "lineage_csv": "/home/dca36/rds/rds-floto-bacterial-4k08a2yyQLw/david/amr_prediction/processed/cross_species_psaonly_v2/splits/ciprofloxacin_split.csv",
+  "lineage_column": "st_key",
+  "n_genomes_requested": 300,
+  "n_genomes": 300,
+  "seed": 1
+}

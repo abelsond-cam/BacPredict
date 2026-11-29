@@ -1,0 +1,12 @@
+{
+  "organism": "pa",
+  "drug": "ceftazidime",
+  "split_table": "/home/dca36/rds/rds-floto-bacterial-4k08a2yyQLw/david/amr_prediction/processed/cross_species_psaonly_v2/splits/ceftazidime_split.csv",
+  "split_table_md5": "5a8383f9a840aa37e73bea4806ed05a1",
+  "species": "paeruginosa",
+  "lineage_csv": "/home/dca36/rds/rds-floto-bacterial-4k08a2yyQLw/david/amr_prediction/processed/cross_species_psaonly_v2/splits/ceftazidime_split.csv",
+  "lineage_column": "st_key",
+  "n_genomes_requested": 300,
+  "n_genomes": 300,
+  "seed": 1
+}

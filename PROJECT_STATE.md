@@ -4514,10 +4514,33 @@ MEM, IPM, TZP, CAZ, FEP). **No number of record yet.**
   - No v2 genome exceeds the embedder's 9,000-protein cap: the largest has 7,970 CDS (`bakta_annotation.csv`).
   - `engine/scripts/run_gene_attribution.sh` now refuses `ORGANISM=pa`, whose else-branch would have taken Kp's
     defaults.
+- **D1 cohorts (2026-11-29, from `main` @ `14147fa`).** 300 genomes per drug from rung 2's random `holdout`
+  (`select_attribution_cohort --organism pa --split-table …/cross_species_psaonly_v2/splits/<drug>_split.csv
+  --n-genomes 300 --seed 1`), stratified phenotype × `st_key`. Written to
+  `$AMR/processed/paeruginosa_cabbage_v2/attribution/cohorts/<drug>.{csv,json}` and committed byte-identical at
+  [`apps/pa/attribution_cohorts/`](src/bacpredict/apps/pa/attribution_cohorts/) (md5 checked on ciprofloxacin).
+  Each JSON records its split table's md5. Read from those CSVs and the split tables:
+
+  | drug | holdout (labelled) | holdout R | cohort R | STs in holdout | STs in cohort | untyped in cohort |
+  |---|---|---|---|---|---|---|
+  | amikacin | 1,200 | 0.215 | 0.223 | 356 | 145 | 11 |
+  | tobramycin | 1,092 | 0.350 | 0.350 | 327 | 136 | 11 |
+  | ciprofloxacin | 1,393 | 0.633 | 0.653 | 379 | 125 | 13 |
+  | meropenem | 1,507 | 0.428 | 0.423 | 373 | 130 | 9 |
+  | imipenem | 1,122 | 0.619 | 0.620 | 327 | 135 | 11 |
+  | piperacillin-tazobactam | 1,199 | 0.540 | 0.547 | 327 | 120 | 10 |
+  | ceftazidime | 1,472 | 0.463 | 0.460 | 365 | 125 | 10 |
+  | cefepime | 1,019 | 0.501 | 0.493 | 280 | 133 | 11 |
+
+  The union of the 8 cohorts is **1,225 genomes** (D2's baseline set). ST235 is the largest stratum in every cohort
+  (24–27 genomes), then ST111 / ST621.
+  - **Open (David):** 300 draws over 160–173 phenotype × ST strata means most strata contribute one or two genomes.
+    Pooling rare STs into one stratum would change which genomes are drawn, not the size; nothing pools them now.
 
 **Next.** The ESM-C array for the new store (31 tasks, queued) → `check` → P4 (rung-2 checkpoints scored on it);
 the full ARDaP calls (A3: `plan`, one canary batch, `submit`, `check`, then `python -m bacpredict.apps.pa.ardap_calls`);
 the read-vs-assembly concordance (A2b); then **the calls' report to David (CP-A) before anything reads them**.
+D2 (the baseline over the 1,225, from `esm_with_pseudogenes/`) waits for that store's `check`; D3 (GPU smoke) after it.
 
 **Caveats.**
 - **⚠ ARDaP's 102 "external" validation isolates are not external to us** (checked 2026-11-29 on CSD3). CABBAGE v2
@@ -4537,8 +4560,9 @@ the read-vs-assembly concordance (A2b); then **the calls' report to David (CP-A)
   attribution by construction; frameshift fragments become visible only through the pseudogene store.
 
 **Owns.** `apps/pa/scripts/{install_ardap.sh,build_pa_embeddings_with_pseudogenes.sh,run_ardap_catalogue_calls.sh,
-ardap_batch_task.sh}`; `apps/pa/ardap_calls.py`; `engine/embedding/compare_protein_stores.py`; `$AMR/tools/ardap/`;
-`$AMR/processed/{protein_sequences,esm}_with_pseudogenes/` (PsA rows); `$AMR/processed/paeruginosa_cabbage_v2/ardap/`.
+ardap_batch_task.sh}`; `apps/pa/ardap_calls.py`; `apps/pa/stage_ena_reads.py`; `apps/pa/attribution_cohorts/`;
+`engine/embedding/compare_protein_stores.py`; `$AMR/tools/ardap/`;
+`$AMR/processed/{protein_sequences,esm}_with_pseudogenes/` (PsA rows); `$AMR/processed/paeruginosa_cabbage_v2/{ardap,attribution}/`.
 
 ---
 
