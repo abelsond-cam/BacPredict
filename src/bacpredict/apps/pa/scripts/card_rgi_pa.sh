@@ -97,8 +97,10 @@ submit)
     chunk=${CHUNK:-20}
     n=$(( ($(wc -l < "$RUNS/roster.tsv") + chunk - 1) / chunk ))
     run_dir=$LOGS/card_rgi_pa_$(date +%Y%m%d_%H%M%S); mkdir -p "$run_dir"
-    # TIME: CHUNK genomes at the smoke's measured seconds per genome, padded (a short task is cheap to resubmit)
-    submit --array=0-$((n - 1))%${MAX_PARALLEL:-60} --time="${TIME:-01:30:00}" --job-name=card-rgi-pa \
+    # Smoke (job 42202010): ~245 s per genome, ~2 min cold start per task, ~1 core used, MaxRSS 1.2 GB. 20 genomes
+    # ≈ 85 min, so a 2 h 15 min wall (~1.6×). MAX_PARALLEL bounds how many tasks cold-read RGI's env from Lustre at once.
+    submit --array=0-$((n - 1))%${MAX_PARALLEL:-150} --time="${TIME:-02:15:00}" --cpus-per-task=2 --mem=6G \
+        --job-name=card-rgi-pa \
         --output="$run_dir/%x_%A_%a.out" --error="$run_dir/%x_%A_%a.out" \
         --export=ALL,REPO=$REPO,ROSTER=$RUNS/roster.tsv,OUT_DIR=$(per_sample_dir),RGI_BIN=$(rgi_bin),DB=$db,CHUNK=$chunk,EXPECT_SHA=$(git rev-parse HEAD) \
         "$REPO/src/bacpredict/engine/ref_catalogues/scripts/run_card_rgi_array.sh"

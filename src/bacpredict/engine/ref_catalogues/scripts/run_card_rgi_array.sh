@@ -12,13 +12,17 @@
 #
 # A genome whose run.json records the same contigs, CARD release, RGI version and flags is skipped, so a rerun of
 # the same indices only redoes what is missing or stale.
+#
+# Sizing, measured on the PsA smoke (job 42202010, icelake-himem, BLAST, -n 8): ~245 s per genome warm, plus ~2 min
+# cold start per task (RGI's env is read from Lustre); CPU efficiency 11 % of 8 cores (RGI runs ~1 core whatever -n
+# says) and MaxRSS 1.2 GB. Hence 2 cores and 6 GB per task.
 #SBATCH --job-name=card-rgi
 #SBATCH --account=FLOTO-PROJECT-K-SL2-CPU
 #SBATCH --partition=icelake-himem
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --cpus-per-task=8
-#SBATCH --mem=24G
+#SBATCH --cpus-per-task=2
+#SBATCH --mem=6G
 #SBATCH --time=01:00:00
 #SBATCH --output=/rds/user/dca36/hpc-work/logs/%x_%A_%a.out
 #SBATCH --error=/rds/user/dca36/hpc-work/logs/%x_%A_%a.out
@@ -28,7 +32,7 @@ set -euo pipefail
 [[ $ROSTER == /* && -r $ROSTER ]] || { echo "ROSTER must be a readable absolute path: $ROSTER"; exit 4; }
 REPO=${REPO:-$HOME/workspace/BacPredict}
 CHUNK=${CHUNK:-1}
-CPUS=${SLURM_CPUS_PER_TASK:-8}
+CPUS=${SLURM_CPUS_PER_TASK:-2}
 K=${SLURM_ARRAY_TASK_ID:-0}
 cd "$REPO"
 # $REPO's own code, even when $REPO is a worktree whose .venv is the shared env: PYTHONPATH precedes site-packages

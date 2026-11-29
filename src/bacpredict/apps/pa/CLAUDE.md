@@ -340,7 +340,7 @@ run on each genome's contigs (it calls genes itself), not on Bakta's genes.
 |---|---|
 | `setup` | The `engine/ref_catalogues` pixi env (RGI 6.0.8); CARD's latest release, `rgi load --local` once into `raw/card/v<release>/` (`localDB/`, `card_version.txt`, `README.txt` with md5s) |
 | `smoke` | One CPU task over the first `SMOKE_N` roster genomes |
-| `submit` | The CPU array `engine/ref_catalogues/scripts/run_card_rgi_array.sh`, `CHUNK` genomes per task. Per genome: `processed/card_rgi/v<release>/<Sample>.rgi.txt.gz` (RGI's full report) and `<Sample>.rgi.run.json` |
+| `submit` | The CPU array `engine/ref_catalogues/scripts/run_card_rgi_array.sh`, `CHUNK` (20) genomes per task, 2 cores, 6 GB (RGI uses ~1 core; ~245 s per genome). Per genome: `processed/card_rgi/v<release>/<Sample>.rgi.txt.gz` (RGI's full report) and `<Sample>.rgi.run.json` |
 | `collate` | `paeruginosa_cabbage_v2/card_rgi/{rgi_calls.parquet,rgi_genomes.csv,manifest.json}`, only if every cohort genome has a current run (else `problems.csv`, exit 1) |
 | `ceiling` | `engine.ref_catalogues.card_rgi_ceiling` on `cross_species_psaonly_v2/splits`: `paeruginosa_cabbage_v2/card_ceiling_psaonly_v2/<drug>/card_determinant_lr_<drug>_<grain>.csv`, `card_ceiling_summary.csv`, `manifest.json` |
 
