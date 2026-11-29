@@ -8,7 +8,8 @@
 #   bash src/bacpredict/apps/pa/scripts/card_rgi_pa.sh submit   # the CPU array over the whole cohort (CHUNK per task)
 #   bash src/bacpredict/apps/pa/scripts/card_rgi_pa.sh collate  # CPU job: card_rgi/rgi_calls.parquet (exit 1, and
 #                                                               #  problems.csv, if any genome lacks a current run)
-#   bash src/bacpredict/apps/pa/scripts/card_rgi_pa.sh ceiling  # CPU job: the CARD one-hot ceiling per drug
+#   bash src/bacpredict/apps/pa/scripts/card_rgi_pa.sh ceiling  # CPU job: the CARD one-hot ceiling per drug, then
+#                                                               #  ft_vs_card_ceiling.csv against the v2 PsA-only models
 #
 # The cohort is genomes/bakta_annotation.csv (9,044 QC-pass genomes, every one with contigs and contigs_md5). RGI
 # reads the contigs, not Bakta's genes, so the catalogue does not depend on the annotation. The ceiling is scored on
@@ -24,6 +25,7 @@ COHORT=$T/genomes/bakta_annotation.csv
 RUNS=$T/card_rgi                                  # roster, collated calls, manifest
 SPLITS=${SPLITS:-$ROOT/processed/cross_species_psaonly_v2/splits}
 CEILING=${CEILING:-$T/card_ceiling_psaonly_v2}
+MODELS=${MODELS:-$ROOT/processed/cross_species_psaonly_v2/models}   # the fine-tunes the ceiling is compared with (read-only)
 CARD_ROOT=$ROOT/raw/card
 LOGS=/rds/user/dca36/hpc-work/logs
 ENV_DIR=$REPO/src/bacpredict/engine/ref_catalogues
@@ -125,7 +127,9 @@ ceiling)
         --output="$run_dir/%x_%j.out" --error="$run_dir/%x_%j.out" \
         --wrap="cd $REPO && echo repo=$REPO@\$(git rev-parse --short HEAD) && PYTHONPATH=$REPO/src UV_NO_SYNC=1 \
 uv run --project $REPO python -m bacpredict.engine.ref_catalogues.card_rgi_ceiling --calls-dir $RUNS \
---splits-dir $SPLITS --out-dir $CEILING"
+--splits-dir $SPLITS --out-dir $CEILING && PYTHONPATH=$REPO/src UV_NO_SYNC=1 \
+uv run --project $REPO python -m bacpredict.apps.pa.compare_card_ceiling_to_ft --ceiling-dir $CEILING \
+--models-dir $MODELS --out $CEILING/ft_vs_card_ceiling.csv"
     echo "logs: $run_dir"
     ;;
 *)

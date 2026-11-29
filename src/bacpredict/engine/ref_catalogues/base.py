@@ -32,6 +32,7 @@ def score_onehot_frame(
     *,
     n_folds: int = 5,
     seed: int = 1,
+    return_probs: bool = False,
 ) -> dict | None:
     """Held-out AUROC/AUPRC for one binary determinant frame — fit on ``train``, scored on the deployment ``holdout``.
 
@@ -45,7 +46,8 @@ def score_onehot_frame(
     Returns ``None`` for a degenerate frame (no columns / all-zero), an empty holdout, or a single-class *train*
     split (``fit_one_segment`` cannot fit). The return is shaped like the retired k-fold aggregate —
     ``{"auroc": {"mean", "sd"}, "auprc": {...}, "n_eval", "n_train"}`` with ``sd = 0.0`` (a single holdout has no
-    spread) — so callers reading ``agg["auroc"]["mean"]`` are unchanged.
+    spread) — so callers reading ``agg["auroc"]["mean"]`` are unchanged. With ``return_probs`` it also carries
+    ``"eval_prob"``: ``{Sample: P(R)}`` over the scored holdout genomes, for a paired comparison on the same genomes.
     """
     if frame.shape[1] == 0 or int(frame.to_numpy().sum()) == 0:
         return None
@@ -65,9 +67,12 @@ def score_onehot_frame(
     yv = np.array([label_map[s] for s in ev_ids], dtype=int)
     auprc = (float(average_precision_score(yv, probs))
              if not np.isnan(probs).any() and 0 < int(yv.sum()) < len(yv) else float("nan"))
-    return {
+    out = {
         "auroc": {"mean": float(fit["eval_auroc"]), "sd": 0.0},
         "auprc": {"mean": auprc, "sd": 0.0},
         "n_eval": int(fit["n_eval"]),
         "n_train": int(fit["n_train"]),
     }
+    if return_probs:
+        out["eval_prob"] = {s: fit["eval_prob"][s] for s in ev_ids}
+    return out

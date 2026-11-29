@@ -97,6 +97,18 @@ def test_score_drug_rows_and_holdouts(tmp_path):
     assert "AAC(6')-Ib" not in rows.index  # not a carbapenem determinant: no per-determinant bar
 
 
+def test_score_drug_keeps_aggregate_probabilities_per_genome(tmp_path):
+    calls, genomes, table = _split_table(tmp_path)
+    det = determinant_table(calls, "allele")
+    probs: list = []
+    score_drug(det, feature_meta(det), genomes, table, "meropenem", min_carriers=5, probs=probs)
+    p = pd.DataFrame(probs)
+    assert set(p["row"]) == {ALL_KEY, HOMOLOG_KEY, ANY_CLASS_KEY}
+    ceil = p[p["row"] == ALL_KEY]
+    assert (ceil["split"] == "holdout").sum() == 25 and (ceil["split"] == "holdout_st").sum() == 15
+    assert ceil["Sample"].is_unique  # holdout and holdout_st are disjoint
+
+
 def test_score_drug_refuses_a_labelled_genome_with_no_rgi_run(tmp_path):
     calls, genomes, table = _split_table(tmp_path)
     det = determinant_table(calls, "allele")

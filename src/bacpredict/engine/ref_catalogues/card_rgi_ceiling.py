@@ -37,6 +37,9 @@ regression weight them. The drug → class map is a pharmacological judgment and
   another drug that predicts this one does so by co-carriage or lineage, not mechanism, so this row is not a ceiling.
 - one row per determinant of the drug carried by at least ``min_carriers`` scored genomes.
 
+The four aggregate rows' per-genome probabilities go to ``card_ceiling_scores_<drug>_<grain>.csv`` (``row, split,
+Sample, y_true, y_prob``), so the ceiling can be compared with a fine-tune genome for genome.
+
 The measured ceiling is a **lower bound** on the true one: a catalogue can under-call, never over-call. Beating it
 is weaker evidence than it looks; failing to reach it is stronger.
 """
@@ -147,10 +150,19 @@ def onehot(det: pd.DataFrame, universe: list[str]) -> pd.DataFrame:
     return oh.reindex(index=universe, fill_value=0)
 
 
-def _score_both(frame: pd.DataFrame, label_map: dict, train: list, holdout: list, st: list) -> dict:
-    """Held-out and held-out-ST AUROC/AUPRC of one one-hot frame (fit on ``train`` in both)."""
-    ho = score_onehot_frame(frame, label_map, train, holdout)
-    sto = score_onehot_frame(frame, label_map, train, st) if st else None
+def _score_both(frame: pd.DataFrame, label_map: dict, train: list, holdout: list, st: list,
+                probs: list | None = None, row: str = "") -> dict:
+    """Held-out and held-out-ST AUROC/AUPRC of one one-hot frame (fit on ``train`` in both).
+
+    With ``probs`` (a list), appends one ``{row, split, Sample, y_true, y_prob}`` record per scored genome.
+    """
+    keep = probs is not None
+    ho = score_onehot_frame(frame, label_map, train, holdout, return_probs=keep)
+    sto = score_onehot_frame(frame, label_map, train, st, return_probs=keep) if st else None
+    if keep:
+        for split, res in (("holdout", ho), ("holdout_st", sto)):
+            for smp, pr in (res or {}).get("eval_prob", {}).items():
+                probs.append({"row": row, "split": split, "Sample": smp, "y_true": label_map[smp], "y_prob": pr})
     nan = float("nan")
     return {
         "mut_auroc": ho["auroc"]["mean"] if ho else nan, "mut_auroc_sd": 0.0,
@@ -162,8 +174,11 @@ def _score_both(frame: pd.DataFrame, label_map: dict, train: list, holdout: list
 
 
 def score_drug(det: pd.DataFrame, meta: pd.DataFrame, genomes: set[str], split_table: Path, drug: str, *,
-               min_carriers: int = MIN_CARRIERS) -> pd.DataFrame | None:
-    """Every row of the module docstring for one drug and grain."""
+               min_carriers: int = MIN_CARRIERS, probs: list | None = None) -> pd.DataFrame | None:
+    """Every row of the module docstring for one drug and grain.
+
+    With ``probs`` (a list), the aggregate rows' per-genome holdout probabilities are appended to it.
+    """
     label_map, train, _validate, holdout = load_splits(split_table)
     st = load_split_ids(split_table, "holdout_st")
     universe = list(label_map)
@@ -197,7 +212,7 @@ def score_drug(det: pd.DataFrame, meta: pd.DataFrame, genomes: set[str], split_t
         if not cols:
             continue
         rows.append({"gene_name": key, "category": "aggregate", "n_determinants": len(cols), **carriers(cols),
-                     **_score_both(oh[cols], label_map, train, holdout, st)})
+                     **_score_both(oh[cols], label_map, train, holdout, st, probs, key)})
     for f in drug_feats:
         c = carriers([f])
         if c["n_genomes_with_determinant"] < min_carriers:
@@ -235,11 +250,13 @@ def run(calls_dir: Path, splits_dir: Path, out_dir: Path, drugs: list[str] | Non
         for drug in drugs:
             table = Path(splits_dir) / f"{drug}_split.csv"
             tables[drug] = table
-            df = score_drug(det, meta, genomes, table, drug, min_carriers=min_carriers)
+            probs: list = []
+            df = score_drug(det, meta, genomes, table, drug, min_carriers=min_carriers, probs=probs)
             if df is None:
                 continue
             (out_dir / drug).mkdir(parents=True, exist_ok=True)
             df.to_csv(out_dir / drug / f"card_determinant_lr_{drug}_{grain}.csv", index=False)
+            pd.DataFrame(probs).to_csv(out_dir / drug / f"card_ceiling_scores_{drug}_{grain}.csv", index=False)
             for r in df[df["category"] == "aggregate"].itertuples(index=False):
                 summary.append({"drug": drug, "grain": grain, "row": r.gene_name, "holdout_auroc": r.mut_auroc,
                                 "holdout_auprc": r.mut_auprc, "n_holdout": r.n_eval, "st_auroc": r.st_auroc,

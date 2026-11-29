@@ -342,7 +342,7 @@ run on each genome's contigs (it calls genes itself), not on Bakta's genes.
 | `smoke` | One CPU task over the first `SMOKE_N` roster genomes |
 | `submit` | The CPU array `engine/ref_catalogues/scripts/run_card_rgi_array.sh`, `CHUNK` (20) genomes per task, 2 cores, 6 GB (RGI uses ~1 core; ~245 s per genome). Per genome: `processed/card_rgi/v<release>/<Sample>.rgi.txt.gz` (RGI's full report) and `<Sample>.rgi.run.json` |
 | `collate` | `paeruginosa_cabbage_v2/card_rgi/{rgi_calls.parquet,rgi_genomes.csv,manifest.json}`, only if every cohort genome has a current run (else `problems.csv`, exit 1) |
-| `ceiling` | `engine.ref_catalogues.card_rgi_ceiling` on `cross_species_psaonly_v2/splits`: `paeruginosa_cabbage_v2/card_ceiling_psaonly_v2/<drug>/card_determinant_lr_<drug>_<grain>.csv`, `card_ceiling_summary.csv`, `manifest.json` |
+| `ceiling` | `engine.ref_catalogues.card_rgi_ceiling` on `cross_species_psaonly_v2/splits`: `paeruginosa_cabbage_v2/card_ceiling_psaonly_v2/<drug>/card_determinant_lr_<drug>_<grain>.csv`, `card_ceiling_summary.csv`, `manifest.json`; then `apps/pa/compare_card_ceiling_to_ft` → `ft_vs_card_ceiling.csv` against `cross_species_psaonly_v2/models/<drug>/eval_scores*.npz` (paired on identical genomes, with a bootstrap CI of the difference) |
 
 - **RGI flags:** contig input, BLAST, Perfect + Strict only (no loose, no nudge). A run is current when its
   `run.json` records the cohort's contigs md5, the CARD release, the RGI version and those flags.
