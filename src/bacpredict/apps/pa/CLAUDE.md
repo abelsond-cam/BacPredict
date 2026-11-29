@@ -7,6 +7,12 @@ then every genome in the EBI AMR Portal. **Status, numbers and next steps live o
 The pipeline itself is the engine. This folder holds only what is PsA-specific: the adapter for the
 AMR-GNN supplement and the run scripts.
 
+> **The MIC-vs-call experiment has its own write-up:**
+> [`MIC_CENSORED_REGRESSION.md`](MIC_CENSORED_REGRESSION.md) — why an MIC is an interval and not a number,
+> why σ is measured and fixed rather than learned, what the censored arm buys over a binary and a point
+> model, what it does *not* buy, and the one confound (a lineage-specific MIC offset) that an ST-disjoint
+> holdout would settle. Argument and mechanics; numbers cited to their artifacts, state in `PROJECT_STATE.md`.
+
 ## Where the data lives
 
 All the multi-species AMR data is under one root on project_k (David, 2026-11-20):
