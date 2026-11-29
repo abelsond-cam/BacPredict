@@ -4412,10 +4412,13 @@ MEM, IPM, TZP, CAZ, FEP). **No number of record yet.**
   kept/seen count among them) now reach its log — before, an import in `bacformer.pp` silenced them all. **One cohort
   per store:** with no reused-genome list nothing keeps two cohorts' arrays disjoint, so PAO1 (needed by Nuna to tie
   a family to an ARDaP locus tag) and the 3 validation isolates outside v2 need a cross-cohort guard before they join.
-- **A0 (install script written, not yet run):** `apps/pa/scripts/install_ardap.sh` — ARDaP master `5790e0f`, the
-  paper-era database (`8f113a9`, 595 SNP/indel + 138 coverage rows; schema identical to master's), the 1.25 GB image
-  from Git LFS checked by sha256, Nextflow ≥ 25.10 from pixi (ARDaP's manifest demands it; CSD3's module is 23.10).
-  Apptainer 1.5.5 is on the CSD3 login node; compute nodes are checked at the smoke.
+- **A0 (installer):** `apps/pa/scripts/install_ardap.sh` → `$AMR/tools/ardap/5790e0f_db8f113a9/` — ARDaP master
+  `5790e0f` with the paper-era catalogue (`8f113a9`, 2024-05-07: 595 SNP/indel + 138 coverage rows; schema identical
+  to master's) **and the same commit's `Databases/Resfinder_general`**: master's is a later ResFinder release (75
+  files differ) and every ResFinder hit is an `r` tag at weight 100, so it is part of the catalogue. The call rule is
+  the same in both eras (R if any `r` tag, else I if any `i`, else S; read from both `AbR_reports.sh`). Image
+  (1.25 GB, Git LFS) checked by sha256 and `apptainer test`; Nextflow 26.10.7 from pixi (ARDaP demands ≥ 25.10;
+  CSD3's module is 23.10). Apptainer 1.5.5 is on the login node; compute nodes are checked at the smoke.
 
 **Next.** Run the Bakta gate with `--include-pseudogenes`; build the new store (proteins → check-proteins → GPU
 array → check; ~9,044 genomes at ~18 s each ≈ 45 A100-h, store sizing first); install ARDaP and write its run driver
@@ -4485,7 +4488,7 @@ correct.**
 | `$AMR/processed/paeruginosa/ani/{psa_heldout_max_ani_to_train,psa_nn_lookup_baseline}.csv` (+ `psa_heldout_split_ids.txt`) | `skani dist` (job `41644484`) → `engine/splits/holdout_lookup_baseline` | the ANI-thinning threshold decision; how much of §3.6's random-holdout AUROC is clonal lookup | — (evidence only). ⚠ Tied to the ST155 split tables: rebuild the splits and these describe a holdout that no longer exists. The 599 MB pairwise TSV behind them is **not** kept (`hpc-work` scratch, swept) — it regenerates in ~10 min on 32 cores |
 | `$AMR/processed/paeruginosa/mic_bands/<drug>_mic_bands.csv` + `mic_band_summary.csv` | `apps/pa/mic_distance_bands` over `ast_tests_called.parquet` + `eucast_v15_breakpoints.csv` | `apps/pa/holdout_error_by_mic_distance`; the exclude-vs-multi-class-head decision | — (evidence only). Rebuilt if the breakpoint table or the labels change |
 | `$AMR/processed/{protein_sequences,esm}_with_pseudogenes/<Sample>_*` | `apps/pa/scripts/build_pa_embeddings_with_pseudogenes.sh` (extractor `--include-pseudogenes`) | Nuna PsA build; PsA integrated gradients; the rung-2 re-score on it (§3.9) | Every Nuna family assignment and attribution made on it (row order = `flat_index`) |
-| `$AMR/tools/ardap/<code sha7>/` (+ `PROVENANCE.txt`) | `apps/pa/scripts/install_ardap.sh` | the ARDaP run driver (§3.9) | Every ARDaP call made with it — the database pinned there is the catalogue |
+| `$AMR/tools/ardap/<code sha7>_db<db sha7>/` (+ `PROVENANCE.txt`) | `apps/pa/scripts/install_ardap.sh` | the ARDaP run driver (§3.9) | Every ARDaP call made with it — the database pinned there is the catalogue |
 | `$AMR/processed/psaonly_mic/intervals/<drug>_mic_intervals.csv` (+ `mic_interval_summary.csv`, `mic_interval_conflicts.csv`) | `engine/ast_labels/mic_intervals` over `paeruginosa_cabbage_v2/ast_tests_called.parquet` + `cross_species_psaonly_v2/splits` | `finetune_amr --mic-table` (arms 0′, A, B) and `apps/pa/collect_mic_arms` | Every MIC arm. ⚠ Its cohort is the split tables': rebuild those and this is stale. Pinned per run by the md5 printed in each task's log |
 | `$AMR/processed/psaonly_mic/arm0_validate/<drug>_validate_scores.npz` | `engine/finetune/score_split` via `train_pa_mic_models.sh arm0-validate` (inference only over the incumbent's surviving `checkpoint-<step>`) | `apps/pa/collect_mic_arms --validate-scores`, to fit arm 0's logit temperature | — (calibration only). Without it arm 0's tempered calibration is NaN, never its raw number |
 | `$AMR/processed/psaonly_mic/models/<arm>/<drug>/{results.json,eval_scores*.npz,mic_sigma.json}` | `apps/pa/scripts/train_pa_mic_models.sh submit` → `finetune_amr --mic-objective` | `apps/pa/collect_mic_arms` → `models/mic_arm_metrics.csv` | — (results). The npz carries `mu`, `lo`, `hi` and `sigma` beside the usual `y_true`/`y_prob`, so existing readers work unchanged |
