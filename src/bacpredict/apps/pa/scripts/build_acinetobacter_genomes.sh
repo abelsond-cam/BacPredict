@@ -5,7 +5,8 @@
 #   bash src/bacpredict/apps/pa/scripts/build_acinetobacter_genomes.sh plan      # genome_manifest.csv (ENA queries)
 #   ARRAY_REPO=<worktree> bash .../build_acinetobacter_genomes.sh smoke          # sizes the arrays
 #   ARRAY_REPO=<worktree> bash .../build_acinetobacter_genomes.sh submit         # contigs
-#   ... then qc / collate, and apps/pa's annotate + embedding stages
+#   bash .../build_acinetobacter_genomes.sh refs                                 # the skani panel's genomes (login node)
+#   ... then qc skani / collate, annotate_acinetobacter_genomes.sh, build_acinetobacter_embeddings.sh
 #
 # WHY THIS COHORT. P. aeruginosa's nearest well-sampled relative is NOT E. coli. Acinetobacter sits in
 # Moraxellaceae, inside PsA's own order (Pseudomonadales; NCBI now splits it as Moraxellales), while every
@@ -41,10 +42,13 @@
 #      piperacillin-tazobactam. Dropping them costs 11,303 of A. baumannii's 22,972 labels (49.2%); keeping
 #      the MIC-bearing 11,669 costs no claim at all.
 #
-# ⚠ KNOWN GAPS IN THIS SCRIPT'S SETTINGS, both safe to fix later but neither silent:
-#   * REFS is Enterobacterales' skani panel and has NO Acinetobacter reference, so skani cannot confirm the
-#     species call. SPECIES_MODE=report, so this surfaces as "no match" in the crosstab rather than as a
-#     wrong call. Add Acinetobacter references (the `refs` stage) before trusting species QC.
+# ⚠ SPECIES QC. REFS is apps/pa/acinetobacter_species_reference_panel.tsv (a DRAFT: one NCBI reference genome per
+#   species the cohort names, 24), fetched by the `refs` stage below. It replaced Enterobacterales' panel, which held
+#   no Acinetobacter reference and so could only have reported "unknown". The cohort reuses no built genome, so
+#   collate does not hold it to an owner's panel (reuse_built_genomes.collate_inputs). SPECIES_MODE=report: the
+#   crosstab is a report, no genome is dropped on species, and the pass set is embedding_input_unfiltered.csv.
+#
+# ⚠ A KNOWN GAP IN THIS SCRIPT'S SETTINGS, safe to fix later but not silent:
 #   * SCHEME_BY_GENUS uses the PASTEUR MLST scheme (abaumannii_2), not Oxford (abaumannii). Pasteur is the
 #     one used for international-clone epidemiology and avoids Oxford's known gdhB paralogue problem. ST is
 #     not needed to embed a genome; it is needed for any held-out-lineage split, so check this before one.
@@ -82,8 +86,29 @@ export SCHEME_BY_SPECIES=""
 export GENOME_SIZE=3.9e6
 export GENOME_SIZES=Acinetobacter=3.9e6
 export GENOME_SIZES_BY_SPECIES=""
-[[ -s $E/qc/skani_dist.refs.tsv ]] || { echo "no skani reference list at $E/qc/skani_dist.refs.tsv"; exit 1; }
-REFS=$(cat "$E/qc/skani_dist.refs.tsv")
+# the skani species panel: species<TAB>reference path, from the DRAFT panel's first two columns
+REFDIR=$ROOT/raw/reference_genomes  # shared with Enterobacterales' and PsA's references, one <accession>.fna.gz each
+PANEL=$REPO/src/bacpredict/apps/pa/acinetobacter_species_reference_panel.tsv
+panel() { grep -v '^#' "$PANEL" | tail -n +2 | cut -f1,2; }
+if [[ ${1:-} == refs ]]; then
+    # the panel's reference genomes, as build_entero_genomes.sh refs fetches its own; skipped where already on disk
+    mkdir -p "$REFDIR"
+    panel | cut -f2 | sort -u | while read -r acc; do
+        [[ -s "$REFDIR/$acc.fna.gz" ]] && continue
+        tmp=$(mktemp -d)
+        curl -fsSL --retry 5 -o "$tmp/ds.zip" \
+            "https://api.ncbi.nlm.nih.gov/datasets/v2/genome/accession/$acc/download?include_annotation_type=GENOME_FASTA"
+        unzip -p "$tmp/ds.zip" '*.fna' | gzip > "$REFDIR/$acc.fna.gz.part"
+        mv "$REFDIR/$acc.fna.gz.part" "$REFDIR/$acc.fna.gz"
+        rm -rf "$tmp"
+        echo "$acc → $REFDIR/$acc.fna.gz"
+    done
+    n=$(panel | wc -l); have=0
+    while IFS=$'\t' read -r sp acc; do [[ -s "$REFDIR/$acc.fna.gz" ]] && have=$((have + 1)); done < <(panel)
+    echo "panel: $have of $n references on disk in $REFDIR"
+    (( have == n )); exit
+fi
+REFS=$(panel | while IFS=$'\t' read -r sp acc; do printf '%s\t%s\n' "$sp" "$REFDIR/$acc.fna.gz"; done)
 export REFS
 export READ_FALLBACK_PLATFORMS=DNBSEQ,BGISEQ
 export SPECIES_MODE=report

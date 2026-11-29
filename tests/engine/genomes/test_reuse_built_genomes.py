@@ -250,6 +250,20 @@ def test_collate_inputs_refuses_a_stale_skani_and_a_different_panel(cohort):
     assert sorted(s["Query_file"]) == ["/l/E2.fna.gz", "/l/N1.fna.gz"]
 
 
+def test_collate_inputs_takes_its_own_panel_when_it_reuses_no_built_genome(cohort):
+    # a cohort disjoint from every owner (only dropped genomes reused, or none) joins no owner skani row, so the
+    # owner's panel is not its panel: the Acinetobacter cohort is called against Acinetobacter references
+    args = _collate_args(cohort)
+    args[3] = args[3][args[3]["source"].eq("drop")]
+    args[6] = args[6][args[6]["Query_file"].eq("/l/N1.fna.gz")].assign(Ref_file="/r/ATCC19606.fna.gz")
+    owner = _collate_args(cohort)[6]
+    reuse_skani = owner[owner["Query_file"].ne("/l/N1.fna.gz")]  # the owner's own genomes, against its own panel
+    m, sh, q, s = collate_inputs(*args, reuse_skani=reuse_skani, refs=["/r/ATCC19606.fna.gz"], skani_list={"N1"},
+                                 listed={"N1"})
+    assert list(s["Query_file"]) == ["/l/N1.fna.gz"] and list(s["Ref_file"]) == ["/r/ATCC19606.fna.gz"]
+    assert sorted(m["Sample"]) == ["N1", "N2", "P2"]
+
+
 # ---- Bakta ------------------------------------------------------------------------------------------------------------
 
 FP = "fp-of-record"

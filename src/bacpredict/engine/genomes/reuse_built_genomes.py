@@ -46,7 +46,7 @@ Subcommands:
     ran on exactly the genomes of the current CheckM2 lists (``--skani-list`` against ``--lists``: a list frozen after
     skani would leave its genomes ``unknown``), and unless this cohort's skani references are, by file name, the ones
     the owner's skani rows name (``--refs-tsv`` against ``--reuse-skani``): reused and new genomes must be called
-    against one panel.
+    against one panel. A cohort that reuses no built genome joins no owner row, so its panel is its own.
 ``missing-tasks``
     The array indices of one scheme × source with no shard file holding exactly the task's genomes, as a SLURM
     ``--array`` list (``0-4,7``); empty when every task has written. ``submit`` sends only these, so running it again
@@ -302,16 +302,18 @@ def collate_inputs(
 
     ``n_drugs_labelled`` of a reused row is this cohort's (from ``cohort``), not the owner's. ``checkm2`` and ``skani``
     are the raw reports (``Name`` / ``Query_file`` columns), concatenated; only this cohort's genomes are kept.
-    ``reuse_skani`` (the owners' skani rows) joins ``skani``; given ``refs`` (this cohort's reference paths), the
-    owners' rows must name the same reference files. Given ``skani_list`` and ``listed``, the genomes skani ran on must
-    be exactly the genomes of the CheckM2 lists.
+    ``reuse_skani`` (the owners' skani rows) joins ``skani``; given ``refs`` (this cohort's reference paths) and any
+    reused genome the owner built, the owners' rows must name the same reference files. Given ``skani_list`` and
+    ``listed``, the genomes skani ran on must be exactly the genomes of the CheckM2 lists.
     """
     if skani_list is not None and listed is not None and skani_list != listed:
         raise ValueError(f"skani ran on {len(skani_list)} genomes but the CheckM2 lists hold {len(listed)} "
                          f"({len(listed - skani_list)} not in skani's list, e.g. {sorted(listed - skani_list)[:5]}): "
                          "rerun qc skani")
     if reuse_skani is not None:
-        if refs is not None:
+        # the panels must agree only where an owner's rows are joined, i.e. for a reused genome the owner built. A cohort
+        # that reuses none (the Acinetobacter cohort: disjoint from every owner) is called against its own panel alone
+        if refs is not None and reused["source"].ne("drop").any():
             mine = {Path(r).name for r in refs}
             theirs = set(reuse_skani["Ref_file"].map(lambda p: Path(p).name))
             if mine != theirs:

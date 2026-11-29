@@ -1,0 +1,45 @@
+# DRAFT — Acinetobacter skani species-reference panel, for build_acinetobacter_genomes.sh. David decides the panel;
+# nothing here is a decision of record. Columns and method are apps/entero/species_reference_panel.tsv's.
+#
+# Columns: species (the name the species call reports), NCBI assembly accession, the NCBI species taxid the accession
+# must descend from, why the accession was chosen, strain, assembly level. The build script reads columns 1-2 only.
+#
+# One row per species named in processed/pseudomonadales_cabbage_v2/cohort.csv (all 24; rows in cohort-count order),
+# each that species' NCBI reference genome, chosen from the NCBI Datasets v2 REST API, never from memory (2026-11-29):
+#   curl -s "https://api.ncbi.nlm.nih.gov/datasets/v2/genome/taxon/<species name>/dataset_report?filters.reference_only=true"
+# Verified per row with apps/entero/species_reference_panel.tsv's loop: every row printed current and "reference
+# genome", and no TAXON line.
+#
+# For David:
+# - The cohort's 59 "Acinetobacter sp." and 21 bare "Acinetobacter" genomes have no label species to match, so the
+#   crosstab is the only species call they get.
+# - Nine references are scaffold- or contig-level (beijerinckii, calcoaceticus, colistiniresistens, gyllenbergii,
+#   higginsii, johnsonii, ursingii, portensis, pseudolwoffii): a call against a draft rests on a lower aligned fraction.
+# - The A. baumannii reference is the type strain, ATCC 19606. The calcoaceticus-baumannii complex (baumannii, pittii,
+#   nosocomialis, seifertii, lactucae, calcoaceticus) is where a 95 % call is most likely to be marginal: read the
+#   crosstab's ANI quantiles for those rows before trusting the call.
+species	accession	taxid	basis	strain	level
+Acinetobacter baumannii	GCF_009035845.1	470	reference genome; type material	ATCC 19606	Complete Genome
+Acinetobacter pittii	GCF_000191145.1	48296	reference genome	PHEA-2	Complete Genome
+Acinetobacter haemolyticus	GCF_003323815.1	29430	reference genome	HW-2A	Complete Genome
+Acinetobacter nosocomialis	GCF_041021905.1	106654	reference genome	XH1679	Complete Genome
+Acinetobacter towneri	GCF_017498585.1	202956	reference genome	GX3	Complete Genome
+Acinetobacter ursingii	GCF_000369885.1	108980	reference genome	NIPH 706	Scaffold
+Acinetobacter bereziniae	GCF_016576965.1	106648	reference genome	GD03185	Complete Genome
+Acinetobacter lwoffii	GCF_029024105.1	28090	reference genome; type material	DSM 2403	Complete Genome
+Acinetobacter calcoaceticus	GCF_900444805.1	471	reference genome; type material	NCTC12983	Contig
+Acinetobacter lactucae	GCF_013122135.1	1785128	reference genome	-	Complete Genome
+Acinetobacter junii	GCF_018336855.1	40215	reference genome	YR7	Complete Genome
+Acinetobacter indicus	GCF_009914475.1	756892	reference genome	TQ23	Complete Genome
+Acinetobacter portensis	GCF_010646905.1	1839785	reference genome; type material	B301	Contig
+Acinetobacter johnsonii	GCF_000368805.1	40214	reference genome	ANC 3681	Scaffold
+Acinetobacter radioresistens	GCF_003258335.1	40216	reference genome	LH6	Complete Genome
+Acinetobacter seifertii	GCF_016064815.1	1530123	reference genome	S21	Complete Genome
+Acinetobacter dispersus	GCF_009884975.1	70348	reference genome	NCCP 16014	Complete Genome
+Acinetobacter pseudolwoffii	GCF_042647985.1	2053287	reference genome; type material	CCM 8638	Contig
+Acinetobacter guillouiae	GCF_002370525.2	106649	reference genome	NBRC 110550	Complete Genome
+Acinetobacter soli	GCF_018139125.1	487316	reference genome	M3-1-68	Complete Genome
+Acinetobacter higginsii	GCF_000369845.1	70347	reference genome	ANC 3880	Scaffold
+Acinetobacter beijerinckii	GCF_000369005.1	262668	reference genome; type material	CIP 110307	Scaffold
+Acinetobacter colistiniresistens	GCF_000413935.1	280145	reference genome; type material	NIPH 2036	Scaffold
+Acinetobacter gyllenbergii	GCF_001682515.1	134534	reference genome	FMP01	Scaffold
