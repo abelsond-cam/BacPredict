@@ -4466,10 +4466,16 @@ MEM, IPM, TZP, CAZ, FEP). **No number of record yet.**
     ARDaP's table**; levels differ in 14. *David to confirm the re-derived call is the one to use.*
   - **The two PAO1 controls are not called clean.** Expected: no R call. The PAO1 reference as an assembly is called
     **colistin R** (`wzy` PA3154 "loss"); ARDaP's own control reads are called colistin R by the same loss **and
-    CAZ/FEP/PIP/TZP R** (`ampC` "upregulation" — CAZ R even in ARDaP's own table). For CP-A; not explained yet.
-    *Hypothesis (reviewer's, untested):* coverage-based "loss" rules firing on the reference's own zero-coverage
-    blocks — its `deletion_summary` has ~4–5 kb of them near 0.72, 2.07, 4.72, 4.79, 5.26 and 6.04 Mb, which
-    MAPQ ≥ 1 filtering of multi-mapping reads could produce.
+    CAZ/FEP/PIP/TZP R** (`ampC` "upregulation" — CAZ R even in ARDaP's own table).
+    - **Colistin, explained.** The cause was read from the catalogue and `bin/SQL_queries_DelDup.sh`, then checked on
+      the smoke's summaries. The catalogue's `wzy` Coverage row has placeholder coordinates 1–1. A loss is called
+      when any interval in `deletion_summary` overlaps a Coverage region. Both controls have a low-coverage interval
+      at 0–22, the start of the linear reference. In the canary, 0 of 100 cohort genomes are called colistin R.
+      Colistin is not one of our 8 drugs.
+    - **ampC, not explained.** In ARDaP's own control reads, `duplication_summary` has one interval,
+      4,594,028–4,595,223, which spans ampC (PA4110, 4,594,029–4,595,222) to the base. An upregulation is called
+      when a Coverage region lies inside a duplication interval.
+      *Hypothesis, untested:* the shipped test reads were built to exercise the upregulation path.
   - **ResFinder runs on the synthetic reads (KMA), not the contigs**, so an acquired-gene hit carries no contig or
     coordinate: F-0's join of ResFinder hits to Bakta CDS "by contig + coordinate" needs another route.
   - Smoke calls (rule on stripped tags): 2 all-S genomes, the rest 1–9 drugs R; 419 hits, 365 of them untagged
@@ -4477,6 +4483,16 @@ MEM, IPM, TZP, CAZ, FEP). **No number of record yet.**
     code from the rule's definition, the raw hit files) **matches `ardap_calls` on all 120 cells**, status and level,
     and finds the same 5 + 14 differences from ARDaP's own table. Every tag behind them is the second or a later drug
     in its tag list.
+- **ARDaP is a read pipeline; assembly mode synthesises reads.** Its README says: "it is strongly recommended to use
+  raw Illumina reads to enable the most robust AMR detection (especially CNVs and gene upregulation)". Assemblies go
+  through ART-synthesised reads. The paper does not say which input it used for either dataset; this was checked
+  against the full text, PMC11157771. **Reads recorded for the 9,044** (v2 + v1 genome manifests,
+  `reused_genomes.csv`):
+  - atb 5,315: every one has a run accession, but no fastq URLs are filled yet;
+  - shovill 911: fastq URLs filled;
+  - 25 others: a run accession;
+  - **2,793 with none**: 1,603 ncbi_gca and 1,190 portal_gff. These include 224 `other_strategy`, 20 long-read-only and
+    2 single-end.
 - **A2b read-vs-assembly concordance (code ready):** the driver's `concordance` stage runs ARDaP on the ENA reads
   behind 20 of the 578 genomes we assembled ourselves with shovill. The 578 are 177 Illumina and 401 DNBSEQ, so the 20
   are 10 of each, at random (seed 1). The reads are fetched onto the node and checked by md5
