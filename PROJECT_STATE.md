@@ -4477,10 +4477,10 @@ MEM, IPM, TZP, CAZ, FEP). **No number of record yet.**
     code from the rule's definition, the raw hit files) **matches `ardap_calls` on all 120 cells**, status and level,
     and finds the same 5 + 14 differences from ARDaP's own table. Every tag behind them is the second or a later drug
     in its tag list.
-- **A2b read-vs-assembly concordance (code ready):** the driver's `concordance` stage takes 20 of the 578 genomes we
-  assembled ourselves with shovill (random, seed 1) and runs ARDaP on the ENA reads they were assembled from. The reads
-  are fetched onto the node and checked by md5 (`apps/pa/stage_ena_reads.py`). Those calls are then set against the
-  same genomes' assembly-mode calls from A3.
+- **A2b read-vs-assembly concordance (code ready):** the driver's `concordance` stage runs ARDaP on the ENA reads
+  behind 20 of the 578 genomes we assembled ourselves with shovill. The 578 are 177 Illumina and 401 DNBSEQ, so the 20
+  are 10 of each, at random (seed 1). The reads are fetched onto the node and checked by md5
+  (`apps/pa/stage_ena_reads.py`). Their calls are then set against the same genomes' assembly-mode calls from A3.
 
 **Next.** The ESM-C array for the new store (31 tasks, queued) → `check` → P4 (rung-2 checkpoints scored on it);
 the full ARDaP calls (A3: `plan`, one canary batch, `submit`, `check`, then `python -m bacpredict.apps.pa.ardap_calls`);

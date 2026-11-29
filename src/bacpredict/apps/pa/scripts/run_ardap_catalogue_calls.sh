@@ -12,7 +12,8 @@
 #   submit   CPU array over the batches with no finished tar (ARDAP_ARRAY=<indices> to submit only those, e.g. one
 #            canary batch first)
 #   check    every cohort genome has a call table with every catalogue drug (reads the tars, writes missing.csv)
-#   concordance   20 genomes we assembled ourselves (source shovill), run on the ENA reads they were assembled from
+#   concordance   20 genomes we assembled ourselves (source shovill; 10 from Illumina reads, 10 from DNBSEQ), run on
+#            the ENA reads they were assembled from
 #            (fetched onto the node, md5-checked), into RUN_read_concordance: their calls set against the same
 #            genomes' assembly-mode calls in RUN say whether synthetic reads from contigs fake or hide a hit
 #
@@ -105,15 +106,14 @@ import pandas as pd
 cohort, out, manifest = sys.argv[1], Path(sys.argv[3]), sys.argv[5]
 df = pd.read_csv(cohort, dtype={"Sample": str}, usecols=["Sample"])
 m = pd.read_csv(manifest, dtype=str, usecols=["Sample", "source", "fastq_urls", "fastq_bytes", "reads_platform"])
-m = m[m["Sample"].isin(df["Sample"]) & m["source"].eq("shovill") & m["fastq_urls"].notna()]
-if not m["reads_platform"].eq("ILLUMINA").all():
-    sys.exit(f"non-Illumina shovill genomes: {m.reads_platform.value_counts().to_dict()}")
-pick = m.sort_values("Sample").sample(20, random_state=1).sort_values("Sample")
-gb = pick["fastq_bytes"].map(lambda s: sum(int(x) for x in s.split(";")) / 1e9)
-rows = pd.DataFrame({"Sample": pick["Sample"], "kind": "ena", "path1": manifest, "path2": ""})
-for i in range(2):  # two batches of 10: ~35 GB of reads each on node-local disk
-    rows.iloc[i * 10:(i + 1) * 10].to_csv(out / f"batch_{i:04d}.tsv", sep="\t", index=False)
-print(f"20 of {len(m)} shovill genomes, {gb.sum():.0f} GB of reads (max {gb.max():.1f} GB a genome) → {out}")'
+m = m[m["Sample"].isin(df["Sample"]) & m["source"].eq("shovill") & m["fastq_urls"].notna()].sort_values("Sample")
+print(f"{len(m)} shovill genomes by platform: {m.reads_platform.value_counts().to_dict()}")
+for i, platform in enumerate(["ILLUMINA", "DNBSEQ"]):  # one batch of 10 per platform: ~35 GB of reads on the node
+    pick = m[m["reads_platform"].eq(platform)].sample(10, random_state=1).sort_values("Sample")
+    gb = pick["fastq_bytes"].map(lambda s: sum(int(x) for x in s.split(";")) / 1e9)
+    pd.DataFrame({"Sample": pick["Sample"], "kind": "ena", "path1": manifest, "path2": ""}).to_csv(
+        out / f"batch_{i:04d}.tsv", sep="\t", index=False)
+    print(f"batch_{i:04d}: 10 {platform}, {gb.sum():.0f} GB of reads (max {gb.max():.1f} GB a genome)")'
 
 case "${1:-}" in
 smoke)
@@ -207,5 +207,5 @@ sys.exit(0 if missing.empty and not short else 1)
 EOF
     ;;
 *)
-    sed -n '2,26p' "$0"; exit 2 ;;
+    sed -n '2,27p' "$0"; exit 2 ;;
 esac
