@@ -55,6 +55,24 @@ the manifest records each split's pinned and new counts and each stratum's reali
 proportional stratified sample), names every earlier held-out genome this build lacks (excluded, or not eligible
 here), and lists pinned genomes whose ST differs between the builds (also logged).
 
+**ST-disjoint mode** (``--st-disjoint NAME``) replaces step 2 for that species: the unit of assignment is the
+**lineage unit** (one ST, merged with any ST a ``--groups`` group spans), so **no ST is in two splits** and every
+held-out and validated genome belongs to a clone the weights never saw. The random draw above does not do this —
+on the PsA v2 tables 91.8 % of holdout and 92.1 % of validate genomes shared an ST with train, so holdout AUROC was
+a within-seen-lineage number and early stopping itself rewarded a model for using lineage. Units are stratified by
+**size band** (:data:`ST_SIZE_BANDS`), never by label: resistance rises monotonically with clone size (26.5 % R in
+PsA singleton STs to 73.6 % in ST235), so a size-blind draw would move prevalence, and matching prevalence directly
+would select the evaluation set on an aggregate of the outcome. ``--max-st-share`` (default 1/3) bars any unit
+larger than that share of a destination's target, which is what keeps the big clones in train. **There is no**
+``holdout_st``: the whole holdout is held-out STs. ``--validate-fraction`` defaults to ``(1 - holdout_fraction) /
+n_folds``, the random draw's own share, so only the unit of assignment differs between the two modes. Untyped
+genomes, and any unit a group ties to one, go to ``train`` — nothing can certify an untyped genome's lineage as
+unseen.
+
+``--all-train NAME`` puts every one of that species' genomes in ``train``. It is for a cross-species arm scored on
+one species: the extra species are there to be learned from, so holdout and validate stay exactly the scored
+species', and the arm is comparable to the single-species one genome for genome.
+
 A cross-species table pools its species in every split. To score one species, read it with
 ``load_splits(path, species=NAME)`` / ``load_split_ids(path, split, species=NAME)``, which return exactly that
 species' own arm. Never filter the ``species`` column outside the reader.
@@ -433,6 +451,289 @@ def assign_species_genomes(
     return out
 
 
+# ------------------------------------------------------------------------------ ST-disjoint assignment
+
+#: Upper bounds of the ST size bands the ST-disjoint draw stratifies on, in genomes per lineage unit:
+#: singletons, 2-5, 6-20, 21-100, 101-400, 401+. Resistance rises monotonically with clone size in PsA
+#: (26.5 % R in singleton STs to 73.6 % in ST235), so a draw that ignores size would select the evaluation
+#: set on an aggregate of the label. Stratifying on the band controls that without ever reading the label.
+ST_SIZE_BANDS = (1, 5, 20, 100, 400)
+ST_DISJOINT_DESTINATIONS = ("holdout", "validate", "train")
+
+
+def _band_of(size: int, bands: Sequence[int] = ST_SIZE_BANDS) -> int:
+    """The index of the size band a lineage unit of ``size`` genomes falls in (``len(bands)`` is the top band)."""
+    for i, upper in enumerate(bands):
+        if size <= upper:
+            return i
+    return len(bands)
+
+
+def _band_label(i: int, bands: Sequence[int] = ST_SIZE_BANDS) -> str:
+    """``'1'``, ``'2-5'``, … , ``'401+'`` — the band's genome-count range, for the manifest."""
+    lo = 1 if i == 0 else bands[i - 1] + 1
+    return f"{lo}" if i < len(bands) and lo == bands[i] else (f"{lo}-{bands[i]}" if i < len(bands) else f"{lo}+")
+
+
+def lineage_units(
+    st_keys: Mapping[str, str], groups: Mapping[str, str] | None = None
+) -> tuple[dict[str, list[str]], dict[str, bool]]:
+    """Partition genomes into lineage units → ``({unit key: [Sample, …]}, {unit key: certifiable})``.
+
+    A unit is one ST, except that a duplicate-isolate ``--groups`` group never spans units: a group joining two
+    STs merges them, so a unit is a connected component of (genome -- ST, genome -- group). That is what keeps
+    "no ST appears in two splits" and "a group's genomes share a split" true at the same time.
+
+    ``certifiable`` is whether every genome in the unit is typed. An untyped genome has no ST, so nothing can
+    say its lineage is unseen; a unit holding one can only be trained on (:func:`assign_species_genomes_st_disjoint`).
+    """
+    groups = groups or {}
+    parent: dict[str, str] = {}
+
+    def find(x: str) -> str:
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a: str, b: str) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            lo, hi = sorted((ra, rb))
+            parent[hi] = lo
+
+    node_of = {s: (f"unt:{s}" if k.endswith(f":{UNTYPED}") else f"st:{k}") for s, k in st_keys.items()}
+    for sample in sorted(st_keys):
+        find(node_of[sample])
+        group = groups.get(sample)
+        if group is not None:
+            union(node_of[sample], f"grp:{group}")
+    units: dict[str, list[str]] = {}
+    for sample in sorted(st_keys):
+        units.setdefault(find(node_of[sample]), []).append(sample)
+    certifiable = {
+        u: all(not st_keys[s].endswith(f":{UNTYPED}") for s in members) for u, members in units.items()
+    }
+    return units, certifiable
+
+
+def assign_species_genomes_st_disjoint(
+    species: str,
+    st_keys: Mapping[str, str],
+    *,
+    groups: Mapping[str, str] | None = None,
+    holdout_fraction: float = 0.2,
+    validate_fraction: float = 0.16,
+    max_st_share: float = 1.0 / 3.0,
+    size_bands: Sequence[int] = ST_SIZE_BANDS,
+    seed: int = 1,
+) -> tuple[pd.DataFrame, dict]:
+    """Assign one species' genomes so that **no ST is in two splits** → ``(DataFrame, report)``.
+
+    The random assignment this replaces draws genomes, so a holdout genome's own clone is almost always in
+    train: measured on the PsA v2 tables, 91.8 % of holdout and 92.1 % of validate genomes shared an ST with
+    train. Holdout AUROC was therefore a within-seen-lineage number, and — because validate overlapped too —
+    early stopping itself selected for a model that uses lineage. Here the **unit of assignment is the lineage
+    unit** (:func:`lineage_units`), so every held-out and every validated genome belongs to a clone the weights
+    have never seen, and the question "does this model generalise to a new lineage?" is the one being scored.
+
+    **Stratified by size band, never by label** (David, 2026-11-29). Units are banded by genome count
+    (:data:`ST_SIZE_BANDS`) and each band is filled into the three destinations in proportion, so the holdout
+    holds singletons, small and mid-size clones at the cohort's own rates. Resistance tracks clone size, so
+    this controls the prevalence drift that a size-blind draw would introduce — *without* matching prevalence
+    directly, which would be selecting the evaluation set on an aggregate of the outcome.
+
+    **Big clones stay in train.** A unit may enter a destination only if it is at most ``max_st_share`` of that
+    destination's genome target, so no single clone can dominate holdout or validate (David, 2026-11-29: a
+    lumpy evaluation set is a worse measurement than a slightly smaller one). At the defaults that bars any
+    unit above a third of the holdout — in PsA v2 that is ST235 (n=671), which is what "keep the big STs in
+    train" means in practice. Nothing names an ST: the rule is a size rule.
+
+    **There is no ``holdout_st``.** The whole holdout is held-out STs, so a separate exact-ST split would be a
+    random subset of the same thing. Tables from this mode carry ``train``/``validate``/``holdout`` only, and
+    a trainer's ``holdout_st`` extra holdout is simply empty.
+
+    Parameters
+    ----------
+    species : str
+        Species name; with ``seed`` it seeds this species' RNG (:func:`species_rng`), as in the random draw.
+    st_keys : Mapping[str, str]
+        ``Sample -> st_key`` for exactly this species' eligible genomes.
+    groups : Mapping[str, str], optional
+        ``Sample -> group``; a group's genomes share a split (it merges the STs it spans into one unit).
+    holdout_fraction, validate_fraction : float
+        Genome share of the whole species going to ``holdout`` and to ``validate``; the rest is ``train``.
+        They are targets, not exact counts — a unit is indivisible, so the realised shares land near them.
+    max_st_share : float
+        The most of ``holdout``'s (or ``validate``'s) genome target one lineage unit may be.
+    size_bands : Sequence[int]
+        Upper bounds of the size bands stratified on.
+    seed : int
+        Seeds this species' RNG.
+
+    Returns
+    -------
+    assignment : pd.DataFrame
+        ``Sample, species, st_key, split, pinned`` sorted by ``Sample`` (``pinned`` is always ``False``: this
+        mode does not pin).
+    report : dict
+        The manifest's record of the draw — per split the genomes, units, STs and the largest unit's share;
+        per band the per-split genome counts; the units the cap kept out of holdout or validate; and the
+        untyped genomes forced to train.
+    """
+    groups = dict(groups or {})
+    if not 0 < holdout_fraction < 1 or not 0 < validate_fraction < 1:
+        raise ValueError(f"holdout_fraction and validate_fraction must be in (0, 1), got "
+                         f"{holdout_fraction} and {validate_fraction}")
+    if holdout_fraction + validate_fraction >= 1:
+        raise ValueError(f"holdout_fraction + validate_fraction must leave a train set, got "
+                         f"{holdout_fraction} + {validate_fraction}")
+    if not 0 < max_st_share <= 1:
+        raise ValueError(f"max_st_share must be in (0, 1], got {max_st_share}")
+    if not st_keys:
+        raise ValueError(f"{species}: no eligible genomes")
+
+    units, certifiable = lineage_units(st_keys, groups)
+    n_total = len(st_keys)
+    target = {"holdout": holdout_fraction * n_total, "validate": validate_fraction * n_total}
+    target["train"] = n_total - target["holdout"] - target["validate"]
+    band_of = {u: _band_of(len(m), size_bands) for u, m in units.items()}
+
+    # A unit too big for a destination, or holding an untyped genome, can only be trained on. The genomes a
+    # destination needs must therefore come out of the units that CAN go there, at a higher within-pool rate
+    # than the cohort fraction — otherwise the capped band's genomes are simply lost from the holdout and it
+    # lands well under the fraction asked for (measured on the synthetic clonal fixture: 11.2 % for a 20 % ask).
+    # `barred` grows only in the re-draw below.
+    barred: dict[str, set[str]] = {"holdout": set(), "validate": set()}
+    for attempt in range(1, len(units) + 2):
+        cap = {d: max_st_share * target[d] for d in ("holdout", "validate")}
+        admits = {d: {u for u in units if certifiable[u] and len(units[u]) <= cap[d] and u not in barred[d]}
+                  for d in ("holdout", "validate")}
+        pool_n = {d: sum(len(units[u]) for u in admits[d]) for d in ("holdout", "validate")}
+        for d in ("holdout", "validate"):
+            if pool_n[d] < target[d]:
+                raise ValueError(
+                    f"{species}: {d} needs {target[d]:.0f} genomes but only {pool_n[d]} sit in lineage units "
+                    f"small enough for it (max_st_share {max_st_share:.3f} of {target[d]:.0f} = "
+                    f"{cap[d]:.0f} genomes). Raise --max-st-share, lower the fraction, or accept that this "
+                    "cohort is too clonal to hold out this much of it one whole lineage at a time.")
+        rate = {d: target[d] / pool_n[d] for d in ("holdout", "validate")}
+
+        rng = species_rng(seed, species)
+        split_of = {}
+        assigned = dict.fromkeys(ST_DISJOINT_DESTINATIONS, 0.0)
+        band_rows = []
+        for band in sorted({band_of[u] for u in units}):
+            unit_keys = sorted(u for u in units if band_of[u] == band)
+            order = [unit_keys[i] for i in rng.permutation(len(unit_keys))]
+            band_n = sum(len(units[u]) for u in order)
+            # each band gives each destination its own share of the band's ADMISSIBLE genomes, so every band
+            # that can be held out is represented in the holdout at one common rate
+            band_target = {d: rate[d] * sum(len(units[u]) for u in order if u in admits[d])
+                           for d in ("holdout", "validate")}
+            band_target["train"] = band_n - band_target["holdout"] - band_target["validate"]
+            band_assigned = dict.fromkeys(ST_DISJOINT_DESTINATIONS, 0.0)
+            for unit in order:
+                allowed = ["train"] + [d for d in ("holdout", "validate") if unit in admits[d]]
+                # the destination furthest below its share of this band, in units of that share
+                dest = max(allowed, key=lambda d: ((band_target[d] - band_assigned[d]) / band_target[d]
+                                                   if band_target[d] > 0 else -1.0,
+                                                   -ST_DISJOINT_DESTINATIONS.index(d)))
+                split_of.update(dict.fromkeys(units[unit], dest))
+                band_assigned[dest] += len(units[unit])
+                assigned[dest] += len(units[unit])
+            band_rows.append({"band": _band_label(band, size_bands), "n_units": len(order), "n_genomes": band_n,
+                              **{d: int(band_assigned[d]) for d in ST_DISJOINT_DESTINATIONS}})
+
+        # The cap is a promise about the split that was WRITTEN, not about the target it aimed at: a draw can
+        # land under its target and leave the largest unit over the share. Bar that unit and draw again.
+        over = {}
+        for d in ("holdout", "validate"):
+            in_d = [u for u in units if split_of[units[u][0]] == d]
+            if in_d and assigned[d] > 0:
+                big = max(in_d, key=lambda u: (len(units[u]), u))
+                if len(units[big]) > max_st_share * assigned[d]:
+                    over[d] = big
+        if not over:
+            break
+        for d, u in over.items():
+            barred[d].add(u)
+        logger.info("%s: re-drawing (%d): %s", species, attempt,
+                    ", ".join(f"{len(units[u])}-genome unit is over {max_st_share:.3f} of a realised {d} of "
+                              f"{assigned[d]:.0f}" for d, u in over.items()))
+    else:  # pragma: no cover - the loop bars one more unit each pass, so it cannot run out
+        raise AssertionError(f"{species}: the max_st_share re-draw did not converge")
+
+    out = pd.DataFrame({"Sample": sorted(st_keys)})
+    out["species"] = species
+    out["st_key"] = out["Sample"].map(st_keys)
+    out["split"] = out["Sample"].map(split_of)
+    out["pinned"] = False
+    if out["split"].isna().any():
+        raise AssertionError(f"{species}: {int(out['split'].isna().sum())} genomes were never assigned")
+
+    # the guarantee, checked rather than assumed: an ST (and a group) is in exactly one split
+    sts_by_split = {d: set(out.loc[out["split"] == d, "st_key"]) for d in ST_DISJOINT_DESTINATIONS}
+    for a, b in (("holdout", "validate"), ("holdout", "train"), ("validate", "train")):
+        shared = sorted((sts_by_split[a] & sts_by_split[b]) - {f"{UNTYPED}:{UNTYPED}"})
+        shared = [k for k in shared if not k.endswith(f":{UNTYPED}")]
+        if shared:
+            raise AssertionError(f"{species}: ST(s) in both {a} and {b}: {shared[:10]}")
+    spanning = {g: sorted(v) for g, v in
+                {groups[s]: {split_of[t] for t in st_keys if groups.get(t) == groups[s]}
+                 for s in st_keys if s in groups}.items() if len(v) > 1}
+    if spanning:
+        raise AssertionError(f"{species}: group(s) span splits: {spanning}")
+    empty = [d for d in ST_DISJOINT_DESTINATIONS if not (out["split"] == d).any()]
+    if empty:
+        raise ValueError(f"{species}: no genomes in {empty} ({n_total} eligible) — too few lineages for this split")
+
+    def _split_report(d: str) -> dict:
+        rows = out[out["split"] == d]
+        sizes = sorted((len(units[u]) for u in units if split_of[units[u][0]] == d), reverse=True)
+        return {"n_genomes": len(rows), "n_units": len(sizes), "n_st_keys": int(rows["st_key"].nunique()),
+                "target_n": round(target[d], 1), "largest_unit_n": sizes[0] if sizes else 0,
+                "largest_unit_share": round(sizes[0] / len(rows), 4) if sizes and len(rows) else 0.0}
+
+    report = {
+        "mode": "st_disjoint",
+        "parameters": {"holdout_fraction": holdout_fraction, "validate_fraction": validate_fraction,
+                       "max_st_share": max_st_share, "size_bands": list(size_bands), "seed": seed},
+        "splits": {d: _split_report(d) for d in ST_DISJOINT_DESTINATIONS},
+        "by_size_band": band_rows,
+        "n_units": len(units),
+        "n_units_with_untyped": sum(1 for u in units if not certifiable[u]),
+        "n_untyped_genomes": sum(1 for k in st_keys.values() if k.endswith(f":{UNTYPED}")),
+        "capped_units": [{"unit": u, "n_genomes": len(units[u]),
+                          "blocked_from": [d for d in ("holdout", "validate") if u not in admits[d]],
+                          "st_keys": sorted({st_keys[t] for t in units[u]})}
+                         for u in sorted(units, key=lambda k: (-len(units[k]), k))
+                         if certifiable[u] and any(u not in admits[d] for d in ("holdout", "validate"))][:200],
+        "n_capped_units": sum(1 for u in units if certifiable[u]
+                              and any(u not in admits[d] for d in ("holdout", "validate"))),
+        "n_redraws": attempt - 1,
+        "pool_n": pool_n,
+    }
+    return out, report
+
+
+def assign_species_genomes_all_train(species: str, st_keys: Mapping[str, str]) -> pd.DataFrame:
+    """Put every one of a species' genomes in ``train`` (``--all-train NAME``).
+
+    For a cross-species arm whose evaluation is one species': the extra species are there to be learned from,
+    not to be scored, so they contribute every labelled genome to train and none to validate or holdout. The
+    holdout and validate sets then stay exactly the scored species', which is what makes such an arm
+    comparable to the single-species one.
+    """
+    out = pd.DataFrame({"Sample": sorted(st_keys)})
+    out["species"] = species
+    out["st_key"] = out["Sample"].map(st_keys)
+    out["split"] = "train"
+    out["pinned"] = False
+    return out
+
+
 def drug_tables(assignment: pd.DataFrame, labels: pd.DataFrame, drugs: Sequence[str]) -> dict[str, pd.DataFrame]:
     """Restrict one species' assignment to each drug's labelled genomes → ``{drug: table}`` (TABLE_COLUMNS)."""
     out: dict[str, pd.DataFrame] = {}
@@ -494,6 +795,11 @@ def build_arm(
     fold: int = 0,
     seed: int = 1,
     pin_from: Mapping[str, Path] | None = None,
+    st_disjoint: Iterable[str] = (),
+    all_train: Iterable[str] = (),
+    validate_fraction: float | None = None,
+    max_st_share: float = 1.0 / 3.0,
+    size_bands: Sequence[int] = ST_SIZE_BANDS,
 ) -> tuple[dict[str, pd.DataFrame], dict]:
     """Build every drug's table for one arm → ``({drug: table}, report)``. Writes nothing.
 
@@ -501,6 +807,13 @@ def build_arm(
     drug × species × split counts that go into ``split_manifest.json``. ``pin_from`` (``{species: earlier arm's
     dir}``) keeps that build's split for every genome both hold (:func:`read_pins`, :func:`assign_species_genomes`);
     the report then records, per species, the pinned-vs-new count of each split and every source genome not here.
+
+    ``st_disjoint`` names species assigned by :func:`assign_species_genomes_st_disjoint` instead — no ST in two
+    splits, stratified by clone size, with no ``holdout_st`` — and ``all_train`` species put every genome in
+    ``train`` (:func:`assign_species_genomes_all_train`). A species may be in at most one of ``st_disjoint``,
+    ``all_train`` and ``pin_from``/``holdout_sts``. ``validate_fraction`` is the ST-disjoint validate share and
+    defaults to the random draw's own, ``(1 - holdout_fraction) / n_folds``, so the two modes split a cohort into
+    the same proportions and only the unit of assignment differs.
     """
     holdout_sts = dict(holdout_sts or {})
     exclusions = dict(exclusions or {})
@@ -525,6 +838,20 @@ def build_arm(
         raise ValueError(f"need n_folds >= 2 and 0 <= fold < n_folds, got n_folds={n_folds} fold={fold}")
     if seed < 0:
         raise ValueError(f"seed must be >= 0, got {seed}")
+    st_disjoint, all_train = set(st_disjoint), set(all_train)
+    for flag, chosen in (("--st-disjoint", st_disjoint), ("--all-train", all_train)):
+        unknown = sorted(chosen - set(names))
+        if unknown:
+            raise ValueError(f"{flag} names species not given with --species: {unknown}")
+    both = sorted(st_disjoint & all_train)
+    if both:
+        raise ValueError(f"species in both --st-disjoint and --all-train: {both}")
+    clash = sorted((st_disjoint | all_train) & (set(holdout_sts) | set(pin_from)))
+    if clash:
+        raise ValueError(f"--st-disjoint/--all-train species cannot also take --holdout-st or --pin-from: {clash}"
+                         " (the ST-disjoint holdout IS the held-out STs; an all-train species has no holdout)")
+    if validate_fraction is None:
+        validate_fraction = (1.0 - holdout_fraction) / n_folds
 
     eligible_of: dict[str, dict[str, str]] = {}  # species -> {Sample: st_key}
     report: dict = {"species": {}, "counts": {d: {} for d in drugs}}
@@ -578,10 +905,19 @@ def build_arm(
                                "own rate and the new genomes make up the rest, so the holdout is not a proportional "
                                "sample (holdout_rate_by_stratum in the manifest)", inp.name,
                                pin_info["source_holdout_fraction"], holdout_fraction)
-        assignment = assign_species_genomes(
-            inp.name, keys, holdout_sts=holdout_sts.get(inp.name, ()), groups=groups,
-            holdout_fraction=holdout_fraction, n_folds=n_folds, fold=fold, seed=seed, pinned=pins,
-        )
+        if inp.name in all_train:
+            assignment = assign_species_genomes_all_train(inp.name, keys)
+        elif inp.name in st_disjoint:
+            assignment, st_report = assign_species_genomes_st_disjoint(
+                inp.name, keys, groups=groups, holdout_fraction=holdout_fraction,
+                validate_fraction=validate_fraction, max_st_share=max_st_share, size_bands=size_bands, seed=seed,
+            )
+            report["species"][inp.name]["st_disjoint"] = st_report
+        else:
+            assignment = assign_species_genomes(
+                inp.name, keys, holdout_sts=holdout_sts.get(inp.name, ()), groups=groups,
+                holdout_fraction=holdout_fraction, n_folds=n_folds, fold=fold, seed=seed, pinned=pins,
+            )
         if inp.name in pin_from:
             report["species"][inp.name]["pinned_from"] = _pin_report(assignment, pins, pin_st, pin_info, exclusions)
         labels = read_labels(inp.labels, drugs)
@@ -607,6 +943,12 @@ def build_arm(
         drug: pd.concat([tables_by_species[n][drug] for n in sorted(tables_by_species)], ignore_index=True)
         for drug in drugs
     }
+    # an --all-train species has no validate or holdout of its own, so the arm's are checked over the union
+    for drug, table in tables.items():
+        empty = [v for v in ("train", "validate", "holdout") if not (table["split"] == v).any()]
+        if empty:
+            raise ValueError(f"{drug}: the arm has no {empty} rows at all ({len(table)} rows over "
+                             f"{sorted(set(table['species']))}) — every scored species is --all-train?")
     return tables, report
 
 
@@ -701,6 +1043,18 @@ def main(argv: Sequence[str] | None = None) -> None:
                     help="repeatable: CSV with Sample, group; a group's genomes share a split")
     ap.add_argument("--drugs", nargs="+", required=True, help="drug label columns (space- or comma-separated)")
     ap.add_argument("--holdout-fraction", type=float, default=0.2)
+    ap.add_argument("--st-disjoint", action="append", default=[], metavar="NAME",
+                    help="repeatable: assign species NAME so that no ST is in two splits (stratified by clone "
+                         "size, big clones held in train, no holdout_st) instead of drawing genomes at random")
+    ap.add_argument("--all-train", action="append", default=[], metavar="NAME",
+                    help="repeatable: every genome of species NAME goes to train — the extra species of a "
+                         "cross-species arm scored on another species' holdout")
+    ap.add_argument("--validate-fraction", type=float, default=None,
+                    help="--st-disjoint only: validate's genome share (default (1 - holdout_fraction)/n_folds, "
+                         "the random draw's own, so the two modes give the same proportions)")
+    ap.add_argument("--max-st-share", type=float, default=1.0 / 3.0,
+                    help="--st-disjoint only: the most of holdout's (or validate's) genome target that one "
+                         "lineage unit may be; this is what keeps the big clones in train")
     ap.add_argument("--n-folds", type=int, default=5)
     ap.add_argument("--fold", type=int, default=0, help="the fold that becomes validate")
     ap.add_argument("--seed", type=int, default=1)
@@ -735,7 +1089,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     groups = read_sample_map(args.groups, "group", sep=",", what="groups")
     tables, report = build_arm(species, drugs, holdout_sts=holdout_sts, exclusions=exclusions, groups=groups,
                                holdout_fraction=args.holdout_fraction, n_folds=args.n_folds, fold=args.fold,
-                               seed=args.seed, pin_from=pin_from)
+                               seed=args.seed, pin_from=pin_from, st_disjoint=args.st_disjoint,
+                               all_train=args.all_train, validate_fraction=args.validate_fraction,
+                               max_st_share=args.max_st_share)
     for name, other in same_as:
         assert_same_as(tables, name, other)
 
@@ -751,6 +1107,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         "arguments": {
             "species": [s.name for s in species], "drugs": drugs, "holdout_sts": holdout_sts,
             "holdout_fraction": args.holdout_fraction, "n_folds": args.n_folds, "fold": args.fold,
+            "st_disjoint": sorted(set(args.st_disjoint)), "all_train": sorted(set(args.all_train)),
+            "validate_fraction": args.validate_fraction, "max_st_share": args.max_st_share,
             "seed": args.seed, "assert_same_as": {n: str(d.resolve()) for n, d in same_as},
             "pin_from": {n: str(d.resolve()) for n, d in pin_from.items()},
         },
@@ -765,6 +1123,18 @@ def main(argv: Sequence[str] | None = None) -> None:
     for name, rep in report["species"].items():
         print(f"{name}: genomes {rep['genome_splits']}; held-out STs {rep['holdout_sts']}; "
               f"excluded {rep['n_excluded']}; groups {len(rep['groups'])}")
+        if "st_disjoint" in rep:
+            sd = rep["st_disjoint"]
+            for d, b in sd["splits"].items():
+                print(f"{name}: {d:<9} {b['n_genomes']:>6} genomes (target {b['target_n']:.0f}) in "
+                      f"{b['n_units']:>4} lineage units / {b['n_st_keys']:>4} STs; largest unit "
+                      f"{b['largest_unit_n']} = {b['largest_unit_share']:.1%} of it")
+            print(f"{name}: by clone size " + " | ".join(
+                f"{r['band']}: {r['holdout']}/{r['validate']}/{r['train']}" for r in sd["by_size_band"])
+                  + "  (holdout/validate/train genomes)")
+            print(f"{name}: {sd['n_capped_units']} unit(s) too large for holdout or validate (max_st_share "
+                  f"{sd['parameters']['max_st_share']:.3f}); {sd['n_untyped_genomes']} untyped genomes and "
+                  f"{sd['n_units_with_untyped']} unit(s) holding one are in train")
         if "pinned_from" in rep:
             pf = rep["pinned_from"]
             print(f"{name}: pinned from {pf['dir']}: {pf['n_pinned_here']} of {pf['n_source']} source genomes here; "
