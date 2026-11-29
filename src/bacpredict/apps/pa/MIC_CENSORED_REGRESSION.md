@@ -256,10 +256,25 @@ MIC signal is intra-clonal.
 arm B beats arm 0 on **4 of 8** drugs, mean **+0.58 pp**, and the difference-in-differences against each arm's
 own overall holdout is **+0.74 pp**, positive on 5 of 8.
 
-### (d) The ST-holdout gap — this one goes the other way
+### (d) The ST-holdout gap — it goes the other way, but it is one clone
 
 `st_gap` = holdout AUROC − held-out-ST AUROC; smaller means less reliant on lineage. **Arm B's gap is larger
-on 7 of 8 drugs** (mean +0.055). On this read-out arm B looks *more* lineage-reliant, not less.
+on 7 of 8 drugs** (mean +0.055), so on this read-out arm B looks *more* lineage-reliant.
+
+> ⚠ **`holdout_st` is a single ST — ST155 — on every drug** (`<drug>_split.csv`, n = 106–207). Read-out (d)
+> is therefore not a generalisation test; it is how each model fares on one particular clone. ST155 is also
+> markedly *more susceptible* than its cohort on most drugs (amikacin 9.4 % R against 21.5 %; levofloxacin
+> 29.1 % against 55.1 %), which is precisely the kind of set where a per-clone MIC offset (§8.1) would
+> misfire. **(d) should not be weighed against (e).** It is the motivation for §9.1, not evidence.
+
+### The design flaw underneath both read-outs
+
+The current split is random over genomes, so **91.8 % of holdout genomes belong to an ST that is also in
+train**, and **92.1 % of validate genomes do** (`meropenem_split.csv`). Holdout AUROC is therefore
+overwhelmingly a *within-seen-lineage* number, and — the sharper problem — **checkpoint selection runs on a
+validate set that is 92 % lineage-overlapping with train**, so early stopping itself favours a model that
+uses lineage. Neither read-out above can separate lineage memorisation from genomics, because the splits
+were never built to.
 
 ## 8. The uncertainty
 
@@ -293,8 +308,13 @@ Two independent lines, which is the point: they fail in different ways.
 ### 9.1 Make the holdout entirely unseen lineages (David's conjecture, 2026-11-29)
 
 The current split is random over genomes, with `st_key` recorded but not partitioned on. `holdout_st` exists
-as a small side holdout (n = 106–207), which is where read-out (d) comes from — and it is too small and too
-biased toward rare clones to settle anything.
+as a small side holdout — **one ST (ST155), n = 106–207, on every drug** — which is where read-out (d) comes
+from, and it is far too thin to settle anything.
+
+**Resistance tracks clone size, which is why this matters.** Meropenem, by ST size band
+(`meropenem_split.csv`): singleton STs 26.5 % R, size 2–5 28.1 %, 6–20 35.7 %, 21–100 35.1 %, 101–400 50.3 %,
+and ST235 alone (n = 671, 8.7 % of the cohort) **73.6 %**. A model that learns "big clone ⇒ resistant" scores
+well on a holdout that is 92 % seen clones, and nothing in the current design penalises it.
 
 **The proposal is to retrain with the *main* holdout ST-disjoint**: every ST in the holdout is absent from
 train and validate. Then holdout AUROC *is* the generalisation-to-a-new-clone number, at full holdout size
