@@ -20,6 +20,9 @@ per table plus ``summary.md`` into ``--out``:
 ``ardap_table``        where ARDaP's own table and the stripped-tag rule differ (ardap_calls.py's docstring)
 ``worked_examples``    up to 3 genomes per drug from each of call R / phenotype S, call S / phenotype R and call R /
                        phenotype R (seed 1), with the hits behind the call
+``read_calls``, ``read_hits``   with ``--reads-run-dir`` (the read-vs-assembly concordance run, collated the same way):
+                       per genome × drug the call from its reads beside the call from its assembly; every hit found in
+                       only one of the two
 
 Phenotypes are rung 2's binary EUCAST v15 labels; ARDaP was built against CLSI 2022, and calls I separately. Nothing
 here decides how I is scored.
@@ -214,6 +217,33 @@ def build_report(calls: pd.DataFrame, hits: pd.DataFrame, tags: pd.DataFrame, ph
     return out
 
 
+def read_concordance(asm_calls: pd.DataFrame, asm_hits: pd.DataFrame, rd_calls: pd.DataFrame,
+                     rd_hits: pd.DataFrame) -> dict[str, pd.DataFrame]:
+    """The same genomes called from their reads and from their assemblies.
+
+    ``read_calls``: Sample, drug, status_assembly, status_reads, agree (every genome × drug of the read run).
+    ``read_hits``: each hit (gene, locus, variant, source) present in only one of the two, with its class and whether it
+    is a natural-variation row.
+    """
+    samples = rd_calls["Sample"].unique()
+    calls = rd_calls[["Sample", "drug", "status"]].merge(
+        asm_calls.loc[asm_calls["Sample"].isin(samples), ["Sample", "drug", "status"]], on=["Sample", "drug"],
+        how="left", suffixes=("_reads", "_assembly"))
+    calls["agree"] = calls["status_reads"].eq(calls["status_assembly"])
+    key = ["Sample", "gene", "locus", "variant", "source"]
+    a = split_resfinder(asm_hits[asm_hits["Sample"].isin(samples)])
+    r = split_resfinder(rd_hits)
+    both = (a[key + ["hit_class", "natural_variation"]].drop_duplicates(key).assign(in_assembly=True)
+            .merge(r[key + ["hit_class", "natural_variation"]].drop_duplicates(key).assign(in_reads=True),
+                   on=key, how="outer", suffixes=("", "_r")))
+    both["hit_class"] = both["hit_class"].fillna(both.pop("hit_class_r"))
+    both["natural_variation"] = both["natural_variation"].where(both["in_assembly"].notna(),
+                                                                both.pop("natural_variation_r")).astype(bool)
+    both[["in_assembly", "in_reads"]] = both[["in_assembly", "in_reads"]].notna()
+    hits = both[both["in_assembly"] != both["in_reads"]].sort_values(key).reset_index(drop=True)
+    return {"read_calls": calls[["Sample", "drug", "status_assembly", "status_reads", "agree"]], "read_hits": hits}
+
+
 def markdown(df: pd.DataFrame, floatfmt: str = "{:.3f}") -> str:
     """A GitHub-flavoured markdown table (no tabulate dependency)."""
     cells = df.map(lambda v: floatfmt.format(v) if isinstance(v, float) else str(v))
@@ -235,6 +265,14 @@ def summary_md(tables: dict[str, pd.DataFrame]) -> str:
              "\n## By genome source\n", markdown(tables["by_source"]),
              "\n## Where ARDaP's own table differs from the stripped-tag rule\n", markdown(tables["ardap_table"]),
              "\n## ResFinder genes (top 15)\n", markdown(tables["resfinder"].head(15))]
+    if "read_calls" in tables:
+        rc, rh = tables["read_calls"], tables["read_hits"]
+        per_drug = rc.groupby("drug")["agree"].agg(genomes="size", agree="sum").reset_index()
+        by_class = (rh.assign(only_in=rh["in_reads"].map({True: "reads", False: "assembly"}))
+                    .groupby(["hit_class", "natural_variation", "only_in"]).size().rename("n_hits").reset_index())
+        parts += ["\n## Reads vs assembly: calls\n", markdown(per_drug),
+                  "\n### Calls that differ\n", markdown(rc[~rc["agree"]]),
+                  "\n## Reads vs assembly: hits found by one only\n", markdown(by_class)]
     return "\n".join(parts) + "\n"
 
 
@@ -247,11 +285,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cabbage", type=Path, required=True, help="cabbage_v2.csv(.bz2), for PubMed IDs")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--min-study", type=int, default=30, help="labelled genomes for a study to get its own row")
+    ap.add_argument("--reads-run-dir", type=Path, default=None,
+                    help="the read-vs-assembly concordance run's collate (its calls and hits parquets)")
     a = ap.parse_args(argv)
     calls, hits, tags = (pd.read_parquet(a.run_dir / f"ardap_{n}.parquet") for n in ("calls", "hits", "hit_tags"))
     cohort = genome_sources(a.genomes_dir)
     tables = build_report(calls, hits, tags, load_phenotypes(a.split_dir), cohort,
                           study_ids(a.cabbage, pd.Index(cohort["Sample"])), a.min_study)
+    if a.reads_run_dir is not None:
+        rd_calls, rd_hits = (pd.read_parquet(a.reads_run_dir / f"ardap_{n}.parquet") for n in ("calls", "hits"))
+        tables |= read_concordance(calls, hits, rd_calls, rd_hits)
     a.out.mkdir(parents=True, exist_ok=True)
     for name, df in tables.items():
         df.to_csv(a.out / f"{name}.csv", index=False)

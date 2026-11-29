@@ -7,7 +7,13 @@ import bz2
 import pandas as pd
 import pytest
 
-from bacpredict.apps.pa.ardap_calls_report import build_report, genome_sources, load_phenotypes, study_ids
+from bacpredict.apps.pa.ardap_calls_report import (
+    build_report,
+    genome_sources,
+    load_phenotypes,
+    read_concordance,
+    study_ids,
+)
 
 
 @pytest.fixture
@@ -116,3 +122,20 @@ def test_loaders(tmp_path):
             fh, index=False)
     s = study_ids(cab, pd.Index(["G1", "G2", "G3"]))
     assert sorted(map(tuple, s.values.tolist())) == [("G1", "1"), ("G1", "2"), ("G2", "none"), ("G3", "none")]
+
+
+def test_read_concordance(frames):
+    calls, hits, *_ = frames
+    rd_calls = calls[calls.Sample.isin(["G1", "G3"])].copy()
+    rd_calls.loc[(rd_calls.Sample == "G3") & (rd_calls.drug == "CIP"), "status"] = "R"   # reads see what contigs hid
+    rd_hits = pd.concat([hits[hits.Sample == "G1"].iloc[[0]],                             # G1 loses its NV row
+                         hits[hits.Sample == "G3"].iloc[[0]].assign(gene="ant(2'')-Ia (ant(2'')-Ia_X2)")])
+    t = read_concordance(calls, hits, rd_calls, rd_hits)
+    rc = t["read_calls"].set_index(["Sample", "drug"])
+    assert len(rc) == 4 and not rc.loc[("G3", "CIP"), "agree"] and rc.loc[("G1", "CIP"), "agree"]
+    assert rc.loc[("G3", "CIP"), "status_assembly"] == "S"
+    h = t["read_hits"].set_index(["Sample", "gene"])
+    # G1: PA0262 only in the assembly; G3: aac(6')-Ib only in the assembly (both of its rows), ant(2'')-Ia in both
+    assert set(h.index) == {("G1", "PA0262"), ("G3", "aac(6')-Ib")}
+    assert h["in_assembly"].all() and not h["in_reads"].any()
+    assert h.loc[("G1", "PA0262"), "natural_variation"]
