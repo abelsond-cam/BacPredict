@@ -49,20 +49,9 @@ mkdir -p "$WORK" "$TMPDIR" "$OUT_DIR"
 trap 'rm -rf "$WORK"' EXIT
 
 echo "[$(date -Is)] host=$(hostname) task=$K chunk=$CHUNK cpus=$CPUS repo=$REPO@${head:0:7} db=$DB"
-# mapfile, not `while read < <(sed …)`: a process substitution's failure is invisible to set -e
-mapfile -t rows < <(sed -n "$((K * CHUNK + 1)),$(((K + 1) * CHUNK))p" "$ROSTER")
-if (( ${#rows[@]} == 0 )); then
-    echo "task $K: no roster rows at CHUNK=$CHUNK — the array range does not match the roster"; exit 4
-fi
-fail=0
-for row in "${rows[@]}"; do
-    IFS=$'\t' read -r sample contigs <<<"$row"
-    # --no-sync: concurrent tasks must not race to re-sync the shared venv
-    if ! uv run --no-sync python -m bacpredict.engine.ref_catalogues.card_rgi run --sample "$sample" \
-            --contigs "$contigs" --out-dir "$OUT_DIR" --rgi-bin "$RGI_BIN" --db "$DB" --threads "$CPUS" \
-            --tmp-dir "$WORK/run"; then
-        echo "FAIL $sample"; fail=$((fail + 1))
-    fi
-done
-echo "[$(date -Is)] done, $fail failed"
-[[ $fail -eq 0 ]]
+# One Python process for the whole slice: RGI's env sits on Lustre, so start-up is paid once per task where possible.
+# --no-sync: concurrent tasks must not race to re-sync the shared venv. Exit 4 = empty slice (range ≠ roster).
+uv run --no-sync python -m bacpredict.engine.ref_catalogues.card_rgi run-roster --roster "$ROSTER" \
+    --start $((K * CHUNK)) --count "$CHUNK" --out-dir "$OUT_DIR" --rgi-bin "$RGI_BIN" --db "$DB" \
+    --threads "$CPUS" --tmp-dir "$WORK/run"
+echo "[$(date -Is)] done"

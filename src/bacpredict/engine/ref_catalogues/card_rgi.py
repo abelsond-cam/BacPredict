@@ -85,10 +85,14 @@ def card_version(db: Path) -> str:
 
 @lru_cache
 def rgi_version(rgi_bin: Path) -> str:
-    """``rgi main --version``."""
-    out = subprocess.run([str(Path(rgi_bin) / "rgi"), "main", "--version"], capture_output=True, text=True,
-                         check=True)
-    return (out.stdout or out.stderr).strip().splitlines()[-1].strip()
+    """The installed RGI's version, from the env's ``conda-meta`` record.
+
+    Not ``rgi main --version``: RGI's import from an env on Lustre takes ~2 min cold (~12 s warm), measured on CSD3.
+    """
+    recs = sorted((Path(rgi_bin).parent / "conda-meta").glob("rgi-[0-9]*.json"))
+    if len(recs) != 1:
+        raise FileNotFoundError(f"expected one rgi conda-meta record beside {rgi_bin}, found {len(recs)}")
+    return json.loads(recs[0].read_text())["version"]
 
 
 def _paths(out_dir: Path, sample: str) -> tuple[Path, Path]:
@@ -110,6 +114,7 @@ def is_current(run_json: Path, report: Path, fingerprint: dict) -> bool:
 def run_one(sample: str, contigs: Path, *, out_dir: Path, rgi_bin: Path, db: Path, threads: int, tmp_dir: Path,
             skip_existing: bool = True) -> str:
     """RGI on one genome's contigs → ``<Sample>.rgi.txt.gz`` + ``<Sample>.rgi.run.json``. Returns the outcome."""
+    t_start = time.monotonic()
     contigs, out_dir, tmp_dir = Path(contigs), Path(out_dir), Path(tmp_dir)
     report, run_json = _paths(out_dir, sample)
     fp = _fingerprint(md5(contigs), card_version(db), rgi_version(rgi_bin))
@@ -129,7 +134,7 @@ def run_one(sample: str, contigs: Path, *, out_dir: Path, rgi_bin: Path, db: Pat
 
     t0 = time.monotonic()
     cmd = [str(Path(rgi_bin) / "rgi"), "main", "--input_sequence", str(fna), "--output_file", str(tmp_dir / sample),
-           *RGI_FLAGS, "--num_threads", str(threads), "--local"]
+           *RGI_FLAGS, "-n", str(threads), "--local"]
     proc = subprocess.run(cmd, cwd=tmp_dir, capture_output=True, text=True)
     seconds = time.monotonic() - t0
     txt = tmp_dir / f"{sample}.txt"
@@ -148,8 +153,32 @@ def run_one(sample: str, contigs: Path, *, out_dir: Path, rgi_bin: Path, db: Pat
     run_json.write_text(json.dumps(rec, indent=1) + "\n")
     for f in tmp_dir.glob(f"{sample}*"):
         f.unlink()
-    logger.info("%s: %d hits in %.0f s", sample, n_hits, seconds)
+    logger.info("%s: %d hits; rgi %.0f s, preparation %.0f s, total %.0f s", sample, n_hits, seconds,
+                t0 - t_start, time.monotonic() - t_start)
     return "ran"
+
+
+def run_roster(roster: Path, start: int, count: int, **kw) -> int:
+    """:func:`run_one` on rows ``[start, start + count)`` of a ``Sample<TAB>contigs`` roster. Returns the exit status.
+
+    One process per array task, so the Python start-up and the version lookups are paid once per task, not per
+    genome. A genome that fails is logged and counted; the rest still run. An empty slice is an error (the array
+    range does not match the roster).
+    """
+    rows = pd.read_csv(roster, sep="\t", header=None, names=["Sample", "contigs"], dtype=str)
+    rows = rows.iloc[start:start + count]
+    if rows.empty:
+        logger.error("no roster rows at start=%d count=%d: the array range does not match the roster", start, count)
+        return 4
+    failed = []
+    for s, c in zip(rows["Sample"], rows["contigs"], strict=True):
+        try:
+            run_one(s, Path(c), **kw)
+        except Exception:  # one genome's failure must not stop the task's other genomes
+            logger.exception("FAIL %s", s)
+            failed.append(s)
+    logger.info("task done: %d genomes, %d failed %s", len(rows), len(failed), failed)
+    return 1 if failed else 0
 
 
 def read_report(report: Path) -> pd.DataFrame:
@@ -232,6 +261,13 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("--threads", type=int, default=8)
     r.add_argument("--tmp-dir", type=Path, required=True)
     r.add_argument("--no-skip-existing", action="store_true")
+    rr = sub.add_parser("run-roster", help="RGI on rows [start, start+count) of a roster, in one process")
+    rr.add_argument("--roster", type=Path, required=True, help="TSV, no header: Sample<TAB>contigs")
+    rr.add_argument("--start", type=int, required=True, help="0-based first row")
+    rr.add_argument("--count", type=int, required=True)
+    for arg in ("--out-dir", "--rgi-bin", "--db", "--tmp-dir"):
+        rr.add_argument(arg, type=Path, required=True)
+    rr.add_argument("--threads", type=int, default=8)
     c = sub.add_parser("collate", help="check every cohort genome has a current run, then write the calls table")
     c.add_argument("--cohort", type=Path, required=True, help="CSV with Sample, contigs_md5 (bakta_annotation.csv)")
     c.add_argument("--rgi-dir", type=Path, required=True)
@@ -243,6 +279,9 @@ def main(argv: list[str] | None = None) -> None:
     if a.cmd == "run":
         run_one(a.sample, a.contigs, out_dir=a.out_dir, rgi_bin=a.rgi_bin, db=a.db, threads=a.threads,
                 tmp_dir=a.tmp_dir, skip_existing=not a.no_skip_existing)
+    elif a.cmd == "run-roster":
+        sys.exit(run_roster(a.roster, a.start, a.count, out_dir=a.out_dir, rgi_bin=a.rgi_bin, db=a.db,
+                            threads=a.threads, tmp_dir=a.tmp_dir))
     else:
         sys.exit(collate(a.cohort, a.rgi_dir, a.db, a.rgi_bin, a.out_dir, a.workers))
 
