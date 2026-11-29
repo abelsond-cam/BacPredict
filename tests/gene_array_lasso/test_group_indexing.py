@@ -9,7 +9,7 @@ plausible-but-wrong fits, so we pin the exact mapping here: gene ``g`` must own 
 import numpy as np
 import pytest
 
-from gene_array_lasso.group_spec import EMB_DIM, membership_layout, uniform_block_layout
+from bacpredict.gene_array_lasso.group_spec import EMB_DIM, membership_layout, uniform_block_layout
 
 
 @pytest.mark.parametrize("n_genes,block", [(4, 3), (5, EMB_DIM), (1, EMB_DIM), (12, EMB_DIM)])
