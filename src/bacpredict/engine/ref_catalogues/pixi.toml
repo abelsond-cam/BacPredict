@@ -1,0 +1,21 @@
+# CARD's Resistance Gene Identifier (RGI) for the catalogue ceilings (engine/ref_catalogues/card_rgi.py).
+# Linux-only: it runs on the cluster.
+#
+# The Python (the per-genome worker, collation, the ceiling) runs in the repo's uv env and shells out to `rgi` by
+# absolute path, so nothing here leaks onto PYTHONPATH. On CSD3 the env materialises under
+# project_k/david/envs/pixi via `detached-environments`, not in this directory.
+#
+#   cd src/bacpredict/engine/ref_catalogues && pixi install
+#   pixi run -- printenv CONDA_PREFIX            # → <env>/bin is what --rgi-bin takes
+#   pixi run rgi main --version
+#
+# RGI is pinned: its version, with the CARD release loaded into it, defines the calls. Its own environment so
+# RGI's BLAST/DIAMOND/Prodigal never re-solve the genome-build tools in engine/genomes/pixi.toml.
+
+[workspace]
+name = "card-rgi"
+channels = ["conda-forge", "bioconda"]
+platforms = ["linux-64"]
+
+[dependencies]
+rgi = "==6.0.8"
