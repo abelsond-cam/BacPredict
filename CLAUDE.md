@@ -25,15 +25,17 @@ Fine-tune [Bacformer](https://github.com/amina-BS/bacformer) on bacterial genome
 | **Engine** (organism-agnostic pipeline) | [src/bacpredict/engine/](src/bacpredict/engine/) | stages `ast_labels` · `download` · `embedding` · **`splits`** · `finetune` · `gene_lr` · `segment_amr_lr` · `concat` · `ref_catalogues` · `plots` |
 | **App: TB AST** | [src/bacpredict/apps/tb/](src/bacpredict/apps/tb/) | WHO/TB-Profiler adapter, tbprofiler pixi, download helpers |
 | **App: Kp AST** | [src/bacpredict/apps/kleb/](src/bacpredict/apps/kleb/) | CARD + Kleborate adapters, AMR sidecar pipeline, metadata curation |
+| **App: PsA AST** | [src/bacpredict/apps/pa/](src/bacpredict/apps/pa/) | *P. aeruginosa* — AMR-GNN supplement adapter, MIC arms, run scripts |
+| **App: Enterobacterales AST** | [src/bacpredict/apps/entero/](src/bacpredict/apps/entero/) | species units, reference panel, run scripts |
+| gene_array_lasso | [src/bacpredict/gene_array_lasso/](src/bacpredict/gene_array_lasso/) | sparse-group lasso over gene-presence arrays (inside the `bacpredict` wheel) |
 | **Archived** (concluded TB SNP diagnostic) | [src/bacpredict/_archive/](src/bacpredict/_archive/) | excluded from wheel/ruff/pytest |
-| AST-over-time (predict across ~80k → resistance trends) | [src/amr_over_time/](src/amr_over_time/) | separate package (uses the engine); **the primary `metadata_v2` consumer** — the core now only touches the Kleborate-comparator + CARD mut/WT slice. Ran; results mixed. |
+| **Archived** (AST-over-time; DefensePredictor short-read stub) | [src/archive/](src/archive/) | `amr_over_time` ran, results mixed; `dp_short_read` deferred. Not in the wheel |
 | Isolation source in *Klebsiella* | [src/kleb_iso_source/](src/kleb_iso_source/) | separate package (uses the engine) |
 | Pyseer GWAS | [src/bac_pyseer/](src/bac_pyseer/) | separate package |
-| gene_array_lasso | [src/gene_array_lasso/](src/gene_array_lasso/) | separate package |
 
 Mixed-assembly detection and the `predictHGT` embedding diagnostic are **parked** — their milestones
-are in [docs/_parked/](docs/_parked/). DefensePredictor on short reads is deferred; `dp_short_read`
-exists as a stub and keeps its own milestones.
+are in [docs/_parked/](docs/_parked/). DefensePredictor on short reads is deferred; its `dp_short_read`
+stub is archived under [src/archive/](src/archive/) with its own milestones.
 
 `splits` is the newest stage and the one that must not be bypassed: it materialises a per-drug
 `<drug>_split.csv`, and **`engine.splits.load_splits` is the one reader every downstream arm uses**.
@@ -136,21 +138,55 @@ running or tuning any `#SBATCH` directive — do not re-derive them here:
 When in doubt: **more**. The cost of asking for more than you need is zero;
 the cost of asking for less is the entire job.
 
-### §0.5 Concurrent agents — one per task
+### §0.5 Concurrent agents — one line of history (`main`), one worktree per agent
 
 > ⚠️ **READ THIS BEFORE ANY GIT COMMAND.** Three to four Claude Code agents edit this
-> repository **at the same time**, sharing the local checkout *and* the single HPC checkout at
-> `/home/dca36/workspace/BacPredict`. **Git state (branch, index, working tree, history) is
-> shared and easily corrupted.** Treat every git operation as something that can destroy or
-> entangle another agent's live, uncommitted work. When in doubt, **stop and ask the user** —
-> a question is always cheaper than a recovery.
+> repository **at the same time**. **There is one line of history: `main`** (decision of record
+> 2026-11-29, `PROJECT_STATE.md` §6). Every agent starts from `origin/main`, works in **its own
+> worktree**, and lands its work on `main` as a fast-forward. The two shared checkouts — the local
+> `~/developer/BacPredict` and the single HPC checkout at `/home/dca36/workspace/BacPredict` — are
+> not where anyone develops. **Git state (branch, index, working tree, history) is shared and easily
+> corrupted**; treat every git operation as something that can destroy or entangle another agent's
+> live work. When in doubt, **stop and ask the user** — a question is always cheaper than a recovery.
+
+> **Why.** By November 2026 the agents had drifted onto three branch tips (two live remote lines and
+> a stale local one with unpushed commits), and every cross-agent fact had to be tracked by which
+> branch it lived on. One line removes that bookkeeping. Merging those lines into `main` was the last
+> merge; from here, work is rebased (your own unpushed commits only) and fast-forwarded.
 
 Active area → folder map: TB AST = [src/bacpredict/apps/tb/](src/bacpredict/apps/tb/),
 Kp AST = [src/bacpredict/apps/kleb/](src/bacpredict/apps/kleb/),
+PsA AST = [src/bacpredict/apps/pa/](src/bacpredict/apps/pa/),
+Enterobacterales AST = [src/bacpredict/apps/entero/](src/bacpredict/apps/entero/),
 shared engine = [src/bacpredict/engine/](src/bacpredict/engine/),
 isolation source = [src/kleb_iso_source/](src/kleb_iso_source/),
 GWAS = [src/bac_pyseer/](src/bac_pyseer/). (Task 6 `predict_hgt` retired; the TB SNP diagnostic is
 archived under `src/bacpredict/_archive/`.)
+
+**Where you work — your own worktree, detached at `origin/main`:**
+
+```bash
+git fetch origin
+git worktree add -q --detach <your-dir> origin/main   # local: your session scratchpad or ~/developer/BacPredict_worktrees/<task>
+```
+
+- **Never switch the branch of a checkout you did not create** — that includes both shared checkouts.
+- `uv sync` in a worktree needs the `../BacHGT` sibling that `pyproject.toml` names: symlink it beside
+  the worktree first (`ln -s ~/developer/BacHGT <parent-of-your-dir>/BacHGT`), then
+  `uv sync --group test`. Ruff is not a project dependency: `uvx ruff@<rev in .pre-commit-config.yaml> check src/`.
+
+**Landing work on `main` — the only route:**
+
+1. Commit **explicit paths** in your worktree (rules below).
+2. `git fetch origin && git rebase origin/main` — this rebases **only your own commits that are not
+   yet on `origin`**. If it conflicts in a file another agent owns, stop and ask.
+3. Re-run the tests your change touches, and ruff.
+4. `git push origin HEAD:main`. If it is rejected because someone pushed first, repeat 2–4.
+   **Never `--force` or `--force-with-lease` to `main`.**
+
+Push small and often: long-lived unpushed work is exactly what drifted into three tips. A topic
+branch is allowed only with the user's approval, for work that must not land yet, and it is rebased
+onto `main`, not merged.
 
 **Editing the shared engine affects every organism** — call it out when you touch `src/bacpredict/engine/`.
 App-only changes stay within `src/bacpredict/apps/<organism>/` and its tests.
@@ -169,25 +205,28 @@ docs only when truly necessary, and call it out explicitly so the user can coord
   describe exactly which files are whose and wait for an explicit go-ahead.
 - **Never amend, squash, or rewrite a commit** that may contain another agent's work.
 
-**Branches & history — never without careful planning AND explicit approval:**
+**History — never rewritten:**
 
-- **Do not switch branches.** No `git checkout <branch>`, `git switch`, or `git checkout -b` on
-  either the local or the HPC checkout without first planning it and **asking the user**. Switching
-  the working tree out from under a sibling mid-edit is how work gets lost. Stay on the branch you
-  were started on; if you think you need a new one, ask first.
-- **Do not rebase, merge, reset, cherry-pick, revert, force-push, or `git restore`/`checkout -- <file>`**
-  across branches or over shared history without very careful planning and explicit user approval.
-  `git pull --rebase` is allowed **only** on your own branch, only when you actually need it.
-- **One branch per agent.** Never commit to `main` or to another task's branch.
+- **Never rewrite anything already on `origin`** — no amend, squash, rebase or force-push of a pushed
+  commit. `results.json` files and `PROJECT_STATE.md` stamps cite SHAs; rewriting orphans them.
+- **Do not merge, reset, cherry-pick across lines, revert, or `git restore`/`checkout -- <file>`**
+  over shared history without careful planning and explicit user approval. The one routine history
+  operation is step 2 above: rebasing your own unpushed commits onto `origin/main`.
+- **Never `git stash`.** **Never `git checkout`/`git switch` a shared checkout.** Check
+  `git branch --show-current` (or `git log -1` in a detached worktree) immediately before each
+  commit and push, not once a session.
+- The old branch tips (`refactor/consolidate-engine`, `feat/mic-censored-regression`) stay on
+  `origin` until every agent has moved to `main`; **commit nothing new to them.**
 
-**On the shared HPC checkout especially:**
+**On the shared HPC checkout especially** (`/home/dca36/workspace/BacPredict`):
 
-- Before running a job, check `git branch --show-current`. If it is **not** your branch, another
-  agent owns the working tree right now — **do not `git checkout` to switch it.** Ask the user how
-  to proceed (e.g. a separate worktree) rather than yanking the shared tree onto your branch.
+- It is **run from, not developed in**. Before running a job, check that its `HEAD` is the `main`
+  SHA you expect (`git -C /home/dca36/workspace/BacPredict log -1 --oneline`).
+- Update it only with `git pull --ff-only`, and only when **no queued or chained job reads it**
+  (`squeue -u dca36`; resume chains re-read their scripts from the checkout at each link). If one does,
+  run from your own CSD3 worktree at your SHA instead, and **do not switch the shared one.**
 - **Never delete `.git/index.lock` or other git internals** unless you have confirmed no other
   process or agent is mid-operation — and prefer to flag it to the user instead.
-- Push frequently and in small units so your work is durable, but apply every rule above first.
 
 ### §0.6 What may be saved as a memory
 
@@ -239,7 +278,8 @@ agnostic [`~/.claude/CLAUDE.md`](~/.claude/CLAUDE.md) → "Working on HPC cluste
 
 ## Package layout
 
-`src/` holds **one wrapper package plus six standalone packages**. Distribution name is `bacpredict`.
+`src/` holds **one wrapper package plus three standalone packages**, and `src/archive/` (two retired
+packages, not shipped). Distribution name is `bacpredict`.
 
 **[src/bacpredict/](src/bacpredict/) — the AMR pipeline.** The engine is organism-agnostic; the apps
 are thin adapters that supply only what differs between organisms.
@@ -260,11 +300,14 @@ are thin adapters that supply only what differs between organisms.
 Apps: [apps/tb/](src/bacpredict/apps/tb/) (WHO / TB-Profiler) and
 [apps/kleb/](src/bacpredict/apps/kleb/) (CARD + Kleborate, AMR sidecar, metadata curation).
 
+Apps for the multi-species work: [apps/pa/](src/bacpredict/apps/pa/) (*P. aeruginosa*) and
+[apps/entero/](src/bacpredict/apps/entero/) (Enterobacterales). Also inside the wrapper package:
+[gene_array_lasso/](src/bacpredict/gene_array_lasso/).
+
 **Standalone packages** (each with its own `CLAUDE.md`): [bac_pyseer](src/bac_pyseer/) (GWAS —
 `kleb_iso_source` for invasion, `ast_gwas` for AMR), [kleb_iso_source](src/kleb_iso_source/)
-(invasion fine-tuning), [amr_over_time](src/amr_over_time/),
-[gene_array_lasso](src/gene_array_lasso/), [genome_prep](src/genome_prep/),
-[dp_short_read](src/dp_short_read/) (stub).
+(invasion fine-tuning), [genome_prep](src/genome_prep/). Archived, not in the wheel:
+[archive/amr_over_time](src/archive/amr_over_time/), [archive/dp_short_read](src/archive/dp_short_read/) (stub).
 
 They import engine helpers as `from bacpredict.engine.splits.load_splits import ...`,
 `from bacpredict.engine.finetune.metrics import ...`, and so on. They do not import each other —

@@ -6,7 +6,7 @@ compare per-genome defence-protein calls between the two assembly types. Defence
 cluster at MGE / contig boundaries — exactly where SR assemblies fragment — so the **LR-vs-SR
 delta** is the headline quantity. Output lands in `processed/defence_predictor/`.
 
-This is the baseline arm of Task 5 in [PROJECT_STATE.md](../../PROJECT_STATE.md) ("DP-CG applied to SR — quantify
+This is the baseline arm of Task 5 in [PROJECT_STATE.md](../../../PROJECT_STATE.md) ("DP-CG applied to SR — quantify
 the shortfall"). Retraining DP on SR and adding a distance-to-contig-break feature are later
 milestones, not built yet.
 
@@ -27,7 +27,7 @@ It is **not** a Bacformer/ESM-C model and **cannot reuse our ESM-C embedding sto
 DP's `--gff` route needs a **Prokka-style GFF3 with an embedded `##FASTA` section**. Our Bakta
 GFFs don't carry the FASTA (assembly is a separate file), so we fuse GFF + assembly using the
 **same `convert_bakta_to_prokka_gff.convert`** that BacHGT's Panaroo pipeline uses
-([panaroo_run_strain.py:463](../../../BacHGT/src/bac_panaroo/run_panaroo/panaroo_run_strain.py)) —
+([panaroo_run_strain.py:463](../../../../BacHGT/src/bac_panaroo/run_panaroo/panaroo_run_strain.py)) —
 so DP sees the identical gene models Panaroo does. `--ignore-overlapping` is on, matching Panaroo.
 
 ## Isolated environment

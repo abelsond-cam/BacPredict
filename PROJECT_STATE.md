@@ -1,6 +1,16 @@
 # BacPredict — project state
 
-> **Last verified: 2026-11-26 @ `1087718`** (branch `refactor/consolidate-engine`).
+> **Last verified: 2026-11-29 @ `2b9847f`** (`main` — the merge of the two live lines).
+>
+> **Verification scope, this pass (2026-11-29): the convergence onto `main` only. No number was re-verified.**
+> This file is the merge of the two live lines' copies (`refactor/consolidate-engine` @ `eab4515` into
+> `feat/mic-censored-regression` @ `68dfa1d`, no conflicts). Checked this pass: §2's repo map against the tree
+> after the package moves (`src/archive/`, `src/bacpredict/gene_array_lasso/`, `apps/pa`, `apps/entero`) — every
+> link in this file resolves (`tests/docs/test_docs_stay_true.py`); §6 records the one-line decision. Two
+> `docs(state)` commits that existed only in one laptop checkout were compared against this file line by line:
+> the TB n = 98 attribution result was already here verbatim, and the PsA ladder was here in §3.8 except one
+> caveat (evaluation cadence), now added. **Every number below keeps the stamp and scope it was recorded
+> under** (previous stamp: 2026-11-26 @ `1087718`). Branch names in older stamps are historical.
 >
 > **Added 2026-11-26 (§3.8 *MIC rather than R/S*): the censored-MIC arms.** The interval tables and the
 > per-arm cohort sizes were read on CSD3 from `psaonly_mic/intervals/mic_interval_summary.csv` and from
@@ -324,21 +334,24 @@ Deliverables, in the order they matter:
 
 ## 2. Repo map
 
-`src/` holds one wrapper package plus six standalone packages.
+`src/` holds one wrapper package plus three standalone packages, and `src/archive/` (two retired
+packages, not in the wheel).
 
 | Path | What it is |
 |---|---|
 | [`src/bacpredict/engine/`](src/bacpredict/engine/) | **The organism-agnostic pipeline.** Every AMR stage lives here |
 | [`src/bacpredict/apps/tb/`](src/bacpredict/apps/tb/) | TB adapter — WHO / TB-Profiler catalogue, tbprofiler pixi env |
 | [`src/bacpredict/apps/kleb/`](src/bacpredict/apps/kleb/) | Kp adapter — CARD + Kleborate, AMR sidecar, metadata curation |
+| [`src/bacpredict/apps/pa/`](src/bacpredict/apps/pa/) | *P. aeruginosa* adapter — AMR-GNN supplement, MIC arms, run scripts (§3.6–3.8) |
+| [`src/bacpredict/apps/entero/`](src/bacpredict/apps/entero/) | Enterobacterales adapter — species units, reference panel, run scripts (§3.6–3.8) |
+| [`src/bacpredict/gene_array_lasso/`](src/bacpredict/gene_array_lasso/) | Sparse-group-lasso over gene-presence arrays |
 | [`src/bacpredict/visualisations/`](src/bacpredict/visualisations/) | Publication mirror — see its [`PROVENANCE.md`](src/bacpredict/visualisations/PROVENANCE.md) |
 | [`src/bacpredict/_archive/`](src/bacpredict/_archive/) | Concluded TB SNP diagnostic. Excluded from wheel/ruff/pytest |
 | [`src/bac_pyseer/`](src/bac_pyseer/) | Pyseer GWAS — `kleb_iso_source` (invasion) and `ast_gwas` (AMR) |
 | [`src/kleb_iso_source/`](src/kleb_iso_source/) | Invasion fine-tuning (distinct from the GWAS subfolder of the same name) |
-| [`src/amr_over_time/`](src/amr_over_time/) | Predict AST across ~80k genomes → resistance trends |
-| [`src/gene_array_lasso/`](src/gene_array_lasso/) | Sparse-group-lasso over gene-presence arrays |
 | [`src/genome_prep/`](src/genome_prep/) | Assembly/GFF preparation shared by the GWAS packages |
-| [`src/dp_short_read/`](src/dp_short_read/) | Stub. Deferred — see [`docs/_parked/`](docs/_parked/) |
+| [`src/archive/amr_over_time/`](src/archive/amr_over_time/) | Archived. Predict AST across ~80k genomes → resistance trends (ran; results mixed) |
+| [`src/archive/dp_short_read/`](src/archive/dp_short_read/) | Archived stub. Deferred — see [`docs/_parked/`](docs/_parked/) |
 
 Engine subpackages: `ast_labels` · `download` · `embedding` · `finetune` · `splits` · `gene_lr` ·
 `segment_amr_lr` · `concat` · `ref_catalogues` · `explain` · `plots` · `config.py` · `scripts`.
@@ -355,6 +368,9 @@ They are still referenced by older docs and by every memory written before 2026-
 | `src/predict_hgt/` | Retired. Milestones parked in [`docs/_parked/`](docs/_parked/) |
 | `src/admixture/` | Never created. Deferred — [`docs/_parked/`](docs/_parked/) |
 | `snp_vs_esm_prediction.py` | Deleted. Its holdout resolver is now `engine/finetune/holdout.py` |
+| `src/amr_over_time/`, `src/dp_short_read/` | `src/archive/amr_over_time/`, `src/archive/dp_short_read/` (moved byte-identical, 2026-11) |
+| `src/gene_array_lasso/` (`import gene_array_lasso`) | `src/bacpredict/gene_array_lasso/` (`import bacpredict.gene_array_lasso`) |
+| branches `refactor/consolidate-engine`, `feat/mic-censored-regression` | Merged into `main` 2026-11-29; commit nothing new to them (§6) |
 
 **Data paths moved 2026-11-20** (multi-species AMR, §3.6; David: one root on project_k). Stamps and job logs
 older than that name the old paths; this is the map. `$AMR` = `project_k/david/amr_prediction`.
@@ -1646,7 +1662,7 @@ any cohort or in the 677, so all are out-of-sample. Artifact:
 - Which physical stock a collaborator holds **cannot** be resolved from databases — only by sequencing
   the working isolate.
 
-**Owns.** `src/amr_over_time/`.
+**Owns.** `src/archive/amr_over_time/` (archived).
 
 ---
 
@@ -1661,7 +1677,7 @@ any cohort or in the 677, so all are out-of-sample. Artifact:
 which is why it was abandoned. The >5% prevalence filter is **scaffolding only** and biologically
 wrong long-term: target AMR genes are individually rare but collectively penetrant.
 
-**Owns.** `src/gene_array_lasso/`.
+**Owns.** `src/bacpredict/gene_array_lasso/`.
 
 ### 3.6 Multi-species AMR — EBI AMR Portal (*P. aeruginosa* → Enterobacterales → all)
 
@@ -3846,6 +3862,12 @@ ceftazidime 19 of 30) and all three in fact stopped at exactly 30 when the count
 `log_history`. The same explains the two §3.6 baselines (amikacin, tobramycin) previously recorded as having
 stopped for an unknown reason. **Replay the counter before concluding anything about training length.**
 
+**⚠ v1 and v2 differ in evaluation cadence.** The v1 baseline evaluated every ~2.1 epochs at patience 15; the v2
+arm evaluates every 0.5 epochs at patience 30. v2 therefore picks its best checkpoint off a four-times finer
+grid — a small bias in v2's favour in the paired comparison above. Every other hyperparameter is identical, and
+v1 reached epoch 23.5–40, so it was not undertrained. (Carried 2026-11-29 from a local-only `docs(state)`
+commit of 2026-11-26 that recorded the same arms; all its other facts were already here.)
+
 **In flight — the balanced cross-species arm, ten drugs.** `$AMR/processed/cross_species_cabbage_v2_balanced/models/`,
 36 h walls under the resume supervisor with `MAX_SEGMENTS=6`. At 2026-11-26 ~19:00 UTC all ten were at epoch
 3.0–10.5 of the 40-epoch schedule and **every one was 0–2 evaluations past its best**, i.e. still improving;
@@ -4515,6 +4537,7 @@ directory was consolidated. Several of these existed nowhere else.
 
 | Date | Decision |
 |---|---|
+| 2026-11-29 | **One line of history: `main`.** The two live lines (`refactor/consolidate-engine`, `feat/mic-censored-regression`) were merged — not rebased, because `results.json` files and this file cite their SHAs — and `main` fast-forwarded to the merge. Every agent works in its own worktree detached at `origin/main`, rebases only its own unpushed commits, and pushes `HEAD:main`; never a force-push. The shared checkouts are run from, not developed in. Mechanics: `CLAUDE.md` §0.5. David, 2026-11-29. |
 | 2026-07-21 | **GBDT accessory concat is deferred to its own plan** — its own subpackage (not `engine/concat`) and its own output folder. |
 | 2026-07-30 | **Cluster migration: keep the laptop bridge** (no Globus). **Prove the headline first**, in parallel with the transfer. **Move baclm-coding too.** The frozen Bacformer store is **not** tape-only, so transferring it directly saves ~50 GPU-h. |
 | 2026-08-11 | **Do not use BacLM's SDPA fallback — too slow.** flash-attn can never load on CSD3 (glibc 2.28 against wheels built for 2.32). Port to Isambard, embed there, bring the store back. A stop-gap, **demoted to the last job**. |
