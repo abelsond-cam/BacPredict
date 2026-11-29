@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import ssl
 import sys
 import time
 import urllib.error
@@ -50,6 +51,24 @@ ENA_SEARCH = "https://www.ebi.ac.uk/ena/portal/api/search"
 # project belongs in a request to an outside service
 USER_AGENT = "bacpredict-research-client"
 OUT_COLUMNS = ("Sample", "study_accessions", "n_studies", "in_ena")
+
+
+def ssl_context() -> ssl.SSLContext:
+    """A verifying TLS context that works on a cluster login node as well as a laptop.
+
+    CSD3's uv-managed CPython has no CA bundle of its own, so the stock context fails every HTTPS request with
+    ``CERTIFICATE_VERIFY_FAILED`` — measured 2026-11-29, which is why the repo's other ENA fetches shell out to
+    ``curl`` (it uses the system store). ``certifi`` ships with this environment and carries the bundle, so it
+    is preferred; the system store at ``/etc/pki/tls/certs/ca-bundle.crt`` is the fallback. Verification is
+    never turned off: an unverified fetch of a public record is still an unverified fetch.
+    """
+    try:
+        import certifi
+
+        return ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        system = Path("/etc/pki/tls/certs/ca-bundle.crt")
+        return ssl.create_default_context(cafile=str(system)) if system.exists() else ssl.create_default_context()
 
 
 def read_samples(path: Path, column: str = "Sample") -> list[str]:
@@ -83,11 +102,16 @@ def fetch_batch(accessions: Sequence[str], *, timeout: int = 180, attempts: int 
             request = urllib.request.Request(
                 ENA_SEARCH, data=body,
                 headers={"User-Agent": USER_AGENT, "Content-Type": "application/x-www-form-urlencoded"})
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with urllib.request.urlopen(request, timeout=timeout, context=ssl_context()) as response:
                 text = response.read().decode()
             break
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             last = exc
+            if isinstance(getattr(exc, "reason", None), ssl.SSLCertVerificationError):
+                raise RuntimeError(
+                    f"ENA's certificate could not be verified: {exc}. This is a local trust-store problem, not "
+                    "a network one — install certifi in this environment or set SSL_CERT_FILE to the system CA "
+                    "bundle. It is never fixed by turning verification off.") from exc
             if attempt == attempts:
                 raise RuntimeError(f"ENA refused {len(accessions)} accessions after {attempts} attempts: {exc}") from exc
             wait = 2 ** attempt

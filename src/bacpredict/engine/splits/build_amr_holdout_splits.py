@@ -528,6 +528,8 @@ def assign_species_genomes_st_disjoint(
     max_st_share: float = 1.0 / 3.0,
     size_bands: Sequence[int] = ST_SIZE_BANDS,
     seed: int = 1,
+    prefer_holdout_sts: Iterable[str] = (),
+    no_holdout_sts: Iterable[str] = (),
 ) -> tuple[pd.DataFrame, dict]:
     """Assign one species' genomes so that **no ST is in two splits** → ``(DataFrame, report)``.
 
@@ -571,6 +573,17 @@ def assign_species_genomes_st_disjoint(
         Upper bounds of the size bands stratified on.
     seed : int
         Seeds this species' RNG.
+    prefer_holdout_sts : Iterable[str]
+        ``st_key`` values taken into ``holdout`` **first**, within each size band, up to that band's holdout
+        target — so the holdout holds as many of them as it can without changing its clone-size profile. A unit
+        counts as preferred only if *every* ST in it is listed. This is how a holdout is made to contain a
+        named sub-population (for PsA: the STs no ARDaP study touched, so a model-versus-catalogue comparison
+        can be read off a stratum of the holdout that the catalogue was never tuned on) without giving up the
+        size stratification that keeps the holdout representative.
+    no_holdout_sts : Iterable[str]
+        ``st_key`` values barred from ``holdout`` altogether; they may still be ``validate`` or ``train``. A
+        unit is barred if *any* ST in it is listed. Both directions are deliberately conservative: a unit must
+        be wholly preferred to be preferred, and is barred on one member alone.
 
     Returns
     -------
@@ -595,6 +608,15 @@ def assign_species_genomes_st_disjoint(
         raise ValueError(f"{species}: no eligible genomes")
 
     units, certifiable = lineage_units(st_keys, groups)
+    prefer_set, bar_set = set(prefer_holdout_sts), set(no_holdout_sts)
+    unknown = sorted((prefer_set | bar_set) - set(st_keys.values()))
+    if unknown:
+        logger.warning("%s: %d ST(s) named by --prefer-holdout-sts/--no-holdout-sts have no eligible genome "
+                       "here: %s", species, len(unknown), unknown[:10])
+    unit_sts = {u: {st_keys[m] for m in members} for u, members in units.items()}
+    # conservative in both directions: wholly preferred to be preferred, barred on one member alone
+    preferred = {u for u, keys in unit_sts.items() if prefer_set and keys <= prefer_set}
+    barred_by_name = {u for u, keys in unit_sts.items() if keys & bar_set}
     n_total = len(st_keys)
     target = {"holdout": holdout_fraction * n_total, "validate": validate_fraction * n_total}
     target["train"] = n_total - target["holdout"] - target["validate"]
@@ -610,6 +632,7 @@ def assign_species_genomes_st_disjoint(
         cap = {d: max_st_share * target[d] for d in ("holdout", "validate")}
         admits = {d: {u for u in units if certifiable[u] and len(units[u]) <= cap[d] and u not in barred[d]}
                   for d in ("holdout", "validate")}
+        admits["holdout"] -= barred_by_name
         pool_n = {d: sum(len(units[u]) for u in admits[d]) for d in ("holdout", "validate")}
         for d in ("holdout", "validate"):
             if pool_n[d] < target[d]:
@@ -634,7 +657,21 @@ def assign_species_genomes_st_disjoint(
                            for d in ("holdout", "validate")}
             band_target["train"] = band_n - band_target["holdout"] - band_target["validate"]
             band_assigned = dict.fromkeys(ST_DISJOINT_DESTINATIONS, 0.0)
+            placed: set[str] = set()
+            # preferred units take holdout's share of this band first, so the holdout holds as many of them as
+            # it can WITHOUT changing its clone-size profile: the band target is the same either way
             for unit in order:
+                if unit not in preferred or unit not in admits["holdout"]:
+                    continue
+                if band_assigned["holdout"] >= band_target["holdout"]:
+                    break
+                split_of.update(dict.fromkeys(units[unit], "holdout"))
+                band_assigned["holdout"] += len(units[unit])
+                assigned["holdout"] += len(units[unit])
+                placed.add(unit)
+            for unit in order:
+                if unit in placed:
+                    continue
                 allowed = ["train"] + [d for d in ("holdout", "validate") if unit in admits[d]]
                 # the destination furthest below its share of this band, in units of that share
                 dest = max(allowed, key=lambda d: ((band_target[d] - band_assigned[d]) / band_target[d]
@@ -644,7 +681,9 @@ def assign_species_genomes_st_disjoint(
                 band_assigned[dest] += len(units[unit])
                 assigned[dest] += len(units[unit])
             band_rows.append({"band": _band_label(band, size_bands), "n_units": len(order), "n_genomes": band_n,
-                              **{d: int(band_assigned[d]) for d in ST_DISJOINT_DESTINATIONS}})
+                              **{d: int(band_assigned[d]) for d in ST_DISJOINT_DESTINATIONS},
+                              "n_preferred_genomes": sum(len(units[u]) for u in order if u in preferred),
+                              "holdout_preferred": sum(len(units[u]) for u in placed)})
 
         # The cap is a promise about the split that was WRITTEN, not about the target it aimed at: a draw can
         # land under its target and leave the largest unit over the share. Bar that unit and draw again.
