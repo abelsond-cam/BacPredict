@@ -4412,6 +4412,25 @@ MEM, IPM, TZP, CAZ, FEP). **No number of record yet.**
   kept/seen count among them) now reach its log — before, an import in `bacformer.pp` silenced them all. **One cohort
   per store:** with no reused-genome list nothing keeps two cohorts' arrays disjoint, so PAO1 (needed by Nuna to tie
   a family to an ARDaP locus tag) and the 3 validation isolates outside v2 need a cross-cohort guard before they join.
+- **P2–P3 (proteins built and checked, 2026-11-29; ESM-C array queued).** Numbers of record:
+  - **9,044 / 9,044 genomes extracted**, 0 failed, into `$AMR/processed/protein_sequences_with_pseudogenes/`;
+    **128,697 pseudogene CDS kept of 128,697 seen** (protein CLI log,
+    `/rds/user/dca36/hpc-work/logs/v2-pa-pseudo_protein_sequences_20261129_183332/`). `check-proteins` PASS, 0
+    problems — protein count = `n_cds` (`…/v2-pa-pseudo_esm_check-proteins_20261129_185514/problems.csv.pass`).
+  - **Against the store without pseudogenes** (`engine/embedding/compare_protein_stores`, report
+    `$AMR/processed/paeruginosa_cabbage_v2/genomes/protein_store_comparison_with_pseudogenes.csv`): added proteins =
+    Bakta's `n_pseudo` in **all 9,044** (128,697 = 128,697). Every old protein is still there, unchanged and in order,
+    in all **5,367** genomes this cohort extracted and in all atb (2,132) and shovill (333) genomes §3.6 extracted —
+    but in only **753 of 1,212 `portal_gff`** genomes. The other **459** differ by ambiguity codes, not pseudogenes:
+    their §3.6 parquets predate the 2026-11-22 ambiguous-codon rule (Biopython had resolved fourfold-degenerate codons
+    to an amino acid; the extractor now writes X). An independent recompute (`verifier`, fresh code, 314 genomes drawn
+    across origins) matched the counts, and every one of its 15 sampled failures was `portal_gff` with X-only
+    substitutions.
+  - **Consequence for P4:** in those 459 genomes the new store differs from what the deployed rung-2 models read in
+    two ways (pseudogene rows and X residues); P4 reports them as their own stratum.
+  - `n_pseudo` reaches 766. The 14 genomes at ≥ 300 all come from our own Bakta run: 9 are §3.6's Ecuador
+    long-read block (SAMN338…, already flagged — *unpolished indels splitting genes* is the hypothesis there), 5 are
+    this cohort's (SAMN546210xx). Pseudogene rows put those fragments into the new store.
 - **A0 (installer):** `apps/pa/scripts/install_ardap.sh` → `$AMR/tools/ardap/5790e0f_db8f113a9/` — ARDaP master
   `5790e0f` with the paper-era catalogue (`8f113a9`, 2024-05-07: 595 SNP/indel + 138 coverage rows; schema identical
   to master's) **and the same commit's `Databases/Resfinder_general`**: master's is a later ResFinder release (75
@@ -4419,18 +4438,53 @@ MEM, IPM, TZP, CAZ, FEP). **No number of record yet.**
   the same in both eras (R if any `r` tag, else I if any `i`, else S; read from both `AbR_reports.sh`). Image
   (1.25 GB, Git LFS) checked by sha256 and `apptainer test`; Nextflow 26.10.7 from pixi (ARDaP demands ≥ 25.10;
   CSD3's module is 23.10). Apptainer 1.5.5 is on the login node; compute nodes are checked at the smoke.
-- **A1 (run driver):** `apps/pa/scripts/run_ardap_catalogue_calls.sh` (`smoke | plan | submit | check`) with
-  `ardap_batch_task.sh`: one CPU task per batch of genomes, ARDaP's Nextflow on the local executor inside the
-  allocation, all work on node-local `/local`, one `raw/batch_<NNNN>.tar.gz` back to
+- **A1 (run driver):** `apps/pa/scripts/run_ardap_catalogue_calls.sh` (`smoke | plan | submit | check |
+  concordance`) with `ardap_batch_task.sh`: one CPU task per batch of genomes, ARDaP's Nextflow on the local executor
+  inside the allocation, all work on node-local `/local`, one `raw/batch_<NNNN>.tar.gz` back to
   `$AMR/processed/paeruginosa_cabbage_v2/ardap/db_8f113a9/` (per genome: the hits, ResFinder's table, ARDaP's own
-  per-drug call table, the gene-loss evidence; plus Nextflow's trace). Every genome in assembly mode. `submit` has no
-  wall-time default: it takes one from the smoke's measurement.
+  per-drug call table, the gene-loss evidence; plus Nextflow's trace). Every genome in assembly mode. An independent
+  review (one reviewer reading ARDaP's code and replaying the config on CSD3) confirmed ten findings, all fixed but
+  one. **A batch counts as done only when Nextflow exited 0 and every genome was harvested.** Otherwise it goes to
+  `.incomplete.tgz`, exits 7 and is re-queued. Before, a failed batch wrote its tar and looked finished.
+  **ARDaP's `VariantCalling.sh` has no `set -e`**, so a failed GATK filter or snpEff step leaves empty VCFs and an
+  all-Sensitive call behind exit 0. A genome is harvested only from the attempt the trace marks COMPLETED, and
+  only with non-empty PASS and annotated VCFs. The stderr of failed attempts is kept, Java's temp files stay on the
+  node, and one unstageable genome no longer blocks its batch. The one left: the smoke's first run wrote 22 `.pyc`
+  files into the install's `bin/resfinder/` (database unchanged, sha256 as in `PROVENANCE.txt`); they now exist, and
+  the tasks now pass `PYTHONDONTWRITEBYTECODE` into the container.
+- **A2 smoke (ran 2026-11-29; artifact `$AMR/processed/paeruginosa_cabbage_v2/ardap/db_8f113a9_smoke/raw/batch_0000.tar.gz`,
+  Nextflow's `trace.txt` inside).** ARDaP's PAO1 control reads, the PAO1 reference as an assembly, and 10 cohort
+  genomes (5 BakRep, 5 our own Bakta run) on one 32-core icelake task. Apptainer runs on compute nodes. **12 genomes in
+  4 min 18 s wall; ~7 CPU-min a genome; peak RSS 2.4 GB in one process** (VariantCalling; ~3.4 cores each, so ~9 at
+  once). Batches of 100 at a 1 h wall (`run_ardap_catalogue_calls.sh` defaults) → 91 tasks.
+  - **⚠ ARDaP master's own call table drops tags** (read from `bin/AbR_reports.sh`, confirmed on the smoke). It splits
+    a hit's tag field on `,` then matches each tag exactly, but the catalogue writes `"MEMr, IPMr"`: every tag after the
+    first keeps a leading space and never matches. So only the first drug of a multi-drug hit counts — `oprD` loss
+    calls MEM R but IPM S — and Level loses the rest too. The 2024 code matched tags as substrings. **The calls of
+    record re-derive ARDaP's published rule on stripped tags** (`apps/pa/ardap_calls.py`); ARDaP's own table is kept
+    beside them with `agrees_with_ardap`. In the smoke **5 of 120 genome × drug cells differ, all R by the rule and S in
+    ARDaP's table**; levels differ in 14. *David to confirm the re-derived call is the one to use.*
+  - **The two PAO1 controls are not called clean.** Expected: no R call. The PAO1 reference as an assembly is called
+    **colistin R** (`wzy` PA3154 "loss"); ARDaP's own control reads are called colistin R by the same loss **and
+    CAZ/FEP/PIP/TZP R** (`ampC` "upregulation" — CAZ R even in ARDaP's own table). For CP-A; not explained yet.
+    *Hypothesis (reviewer's, untested):* coverage-based "loss" rules firing on the reference's own zero-coverage
+    blocks — its `deletion_summary` has ~4–5 kb of them near 0.72, 2.07, 4.72, 4.79, 5.26 and 6.04 Mb, which
+    MAPQ ≥ 1 filtering of multi-mapping reads could produce.
+  - **ResFinder runs on the synthetic reads (KMA), not the contigs**, so an acquired-gene hit carries no contig or
+    coordinate: F-0's join of ResFinder hits to Bakta CDS "by contig + coordinate" needs another route.
+  - Smoke calls (rule on stripped tags): 2 all-S genomes, the rest 1–9 drugs R; 419 hits, 365 of them untagged
+    natural variation, 22 ResFinder rows (e.g. VIM-2 in SAMN20514476). **An independent recompute** (`verifier`, fresh
+    code from the rule's definition, the raw hit files) **matches `ardap_calls` on all 120 cells**, status and level,
+    and finds the same 5 + 14 differences from ARDaP's own table. Every tag behind them is the second or a later drug
+    in its tag list.
+- **A2b read-vs-assembly concordance (code ready):** the driver's `concordance` stage takes 20 of the 578 genomes we
+  assembled ourselves with shovill (random, seed 1) and runs ARDaP on the ENA reads they were assembled from. The reads
+  are fetched onto the node and checked by md5 (`apps/pa/stage_ena_reads.py`). Those calls are then set against the
+  same genomes' assembly-mode calls from A3.
 
-**Next.** Run the Bakta gate with `--include-pseudogenes`; build the new store (proteins → check-proteins → GPU
-array → check; ~9,044 genomes at ~18 s each ≈ 45 A100-h, store sizing first); install ARDaP and write its run driver
-(batches of ~100 genomes, Nextflow `--executor local`, work in node-local `TMPDIR`); ARDaP smoke (PAO1 control reads +
-10 genomes; read-vs-assembly concordance on ~20); then the full calls and **their report to David before anything
-reads them**.
+**Next.** The ESM-C array for the new store (31 tasks, queued) → `check` → P4 (rung-2 checkpoints scored on it);
+the full ARDaP calls (A3: `plan`, one canary batch, `submit`, `check`, then `python -m bacpredict.apps.pa.ardap_calls`);
+the read-vs-assembly concordance (A2b); then **the calls' report to David (CP-A) before anything reads them**.
 
 **Caveats.**
 - **⚠ ARDaP's 102 "external" validation isolates are not external to us** (checked 2026-11-29 on CSD3). CABBAGE v2
@@ -4449,8 +4503,9 @@ reads them**.
 - Intergenic/promoter variants and whole-gene loss have no protein row, so they are invisible to protein-level
   attribution by construction; frameshift fragments become visible only through the pseudogene store.
 
-**Owns.** `apps/pa/scripts/{install_ardap.sh,build_pa_embeddings_with_pseudogenes.sh}`;
-`$AMR/tools/ardap/`; `$AMR/processed/{protein_sequences,esm}_with_pseudogenes/` (PsA rows).
+**Owns.** `apps/pa/scripts/{install_ardap.sh,build_pa_embeddings_with_pseudogenes.sh,run_ardap_catalogue_calls.sh,
+ardap_batch_task.sh}`; `apps/pa/ardap_calls.py`; `engine/embedding/compare_protein_stores.py`; `$AMR/tools/ardap/`;
+`$AMR/processed/{protein_sequences,esm}_with_pseudogenes/` (PsA rows); `$AMR/processed/paeruginosa_cabbage_v2/ardap/`.
 
 ---
 

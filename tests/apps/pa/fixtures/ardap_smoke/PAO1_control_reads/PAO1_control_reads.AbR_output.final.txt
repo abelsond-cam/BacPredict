@@ -1,0 +1,3 @@
+ampC|PA4110|upregulation|CAZr, FEPr, PIPr, TZPr|100,100,100,100|Class C B-lactamase, upregulation of ampC causes multiple B-lactam resistance in P. aeruginosa.
+wzy|PA3154|loss|CSTr|100|<PUTATIVE> Loss in wzy (B-band O-antigen polymerase) may result in decreased susceptibility to CST
+PA0262|PA0262|loss|None|0|<GWAS DERIVED> Natural variation; overrepresented in AMR strains, but also present in antimicrobial-susceptible strains

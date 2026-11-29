@@ -1,0 +1,11 @@
+ID,Class,Drug,Status,Level,Details
+SAMN09831401,First-line,Colistin,Sensitive,0,No resistance detected
+SAMN09831401,First-line,Tobramycin,Sensitive,0,No resistance detected
+SAMN09831401,First-line,Ciprofloxacin,Resistant,200,Multiple determinants
+SAMN09831401,First-line,Meropenem,Resistant,200,Multiple determinants
+SAMN09831401,First-line,Piperacillin+tazobactam,Sensitive,0,No resistance detected
+SAMN09831401,First-line,Ceftazidime,Sensitive,0,No resistance detected
+SAMN09831401,First-line,Piperacillin,Sensitive,0,No resistance detected
+SAMN09831401,Second-line,Amikacin,Sensitive,0,No resistance detected
+SAMN09831401,Second-line,Imipenem,Sensitive,0,No resistance detected
+SAMN09831401,Second-line,Cefepime,Sensitive,0,No resistance detected

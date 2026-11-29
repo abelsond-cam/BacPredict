@@ -1,0 +1,11 @@
+ID,Class,Drug,Status,Level,Details
+SAMN20514476,First-line,Colistin,Sensitive,0,No resistance detected
+SAMN20514476,First-line,Tobramycin,Resistant,100,Resfinder aac(6')-Il (aac(6')-Il_U13880)  ant(2'')-Ia (ant(2'')-Ia_X04555) 
+SAMN20514476,First-line,Ciprofloxacin,Resistant,300,Multiple determinants
+SAMN20514476,First-line,Meropenem,Resistant,300,Multiple determinants
+SAMN20514476,First-line,Piperacillin+tazobactam,Resistant,100,Resfinder blaOXA-10 (blaOXA-10_J03427)  blaVEB-1 (blaVEB-1_HM370393)  blaVIM-2 (blaVIM-2_AF302086) 
+SAMN20514476,First-line,Ceftazidime,Resistant,100,Resfinder blaVEB-1 (blaVEB-1_HM370393)  blaVIM-2 (blaVIM-2_AF302086) 
+SAMN20514476,First-line,Piperacillin,Resistant,100,Resfinder blaOXA-10 (blaOXA-10_J03427)  blaVEB-1 (blaVEB-1_HM370393)  blaVIM-2 (blaVIM-2_AF302086) 
+SAMN20514476,Second-line,Amikacin,Resistant,200,Multiple determinants
+SAMN20514476,Second-line,Imipenem,Resistant,100,Resfinder blaVIM-2 (blaVIM-2_AF302086) 
+SAMN20514476,Second-line,Cefepime,Resistant,100,Resfinder blaVEB-1 (blaVEB-1_HM370393)  blaVIM-2 (blaVIM-2_AF302086) 

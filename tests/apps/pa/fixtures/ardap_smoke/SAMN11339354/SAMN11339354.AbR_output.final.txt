@@ -1,0 +1,36 @@
+ampC|PA4110|Arg79Gln|None|0|Natural variation, does not confer AMR
+ampC|PA4110|Thr105Ala|None|0|Natural variation, does not confer AMR
+aroB|PA5038|Ala200Glu|None|0|Natural variation, does not confer AMR
+aroB|PA5038|Val85Ala|None|0|Natural variation, does not confer AMR
+gyrB|PA0004|Glu468Asp|CIPr|100|<PRECURSOR MUTATION> Missense mutation in gyrB (DNA gyrase subunit B), which may require additional mutation/s in gyrA to confer full AMR to fluoroquinolone antibiotics.
+PA2491|mexS|Asp249Asn|None|0|Natural variation, does not confer AMR
+nalC|PA3721|Gly71Glu|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Asn381His|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Asn375Ser|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Val359Leu|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Asp43Asn|None|0|Natural variation, does not confer AMR
+PA3491|rnfC|Ile726Thr|None|0|Natural variation, does not confer AMR
+PA3491|rnfC|Ala759Thr|None|0|Natural variation, does not confer AMR
+parS|PA1798|His398Arg|None|0|Natural variation, does not confer AMR
+pmrB|PA4777|Tyr345His|None|0|Natural variation, does not confer AMR
+PA4218|PA4218|Thr172Ala|None|0|Natural variation, does not confer AMR
+PA4218|PA4218|Met87Ile|None|0|Natural variation, does not confer AMR
+mexT|PA2492|Gln80fs|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Gly383_Tyr384insLeu|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Asn381fs|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Lys380fs|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Gly378fs|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Val377fs|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Asp374dup|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Asp374fs|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Met372fs|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Ser59fs|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Ser57fs|None|0|Natural variation, does not confer AMR
+PA0262|PA0262|loss|None|0|<GWAS DERIVED> Natural variation; overrepresented in AMR strains, but also present in antimicrobial-susceptible strains
+nuoL|PA2647|loss|PIPr|100|<PUTATIVE> Loss in nuoL, associated with decreased susceptibility to PIP and CTX (Dotsch et al., 2009)
+ampP|PA4218|loss|CAZs, PIPs, TZPs, FEPs|-45,-45,-45,-45|<PUTATIVE> loss in ampP, involved (alongside ampG) B-lactamase induction (Kong et al., 2010)
+pctB|PA4310|loss|None|0|<GWAS DERIVED> Natural variation; overrepresented in AMR strains, but also present in antimicrobial-susceptible strains
+mutL|PA4946|loss|None|0|Confers hyper-mutator phenotype. Not associated with conferring AMR
+opdK|PA4898|loss|None|0|<GWAS DERIVED> Natural variation; overrepresented in AMR strains, but also present in antimicrobial-susceptible strains
+PA2020|PA2020_a|loss|None|0|<GWAS DERIVED> Natural variation; overrepresented in AMR strains, but also present in antimicrobial-susceptible strains
+PA2020|PA2020_b|loss|None|0|<GWAS DERIVED> Natural variation; overrepresented in AMR strains, but also present in antimicrobial-susceptible strains

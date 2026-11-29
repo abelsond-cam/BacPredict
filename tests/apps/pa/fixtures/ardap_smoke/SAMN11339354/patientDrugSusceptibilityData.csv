@@ -1,0 +1,11 @@
+ID,Class,Drug,Status,Level,Details
+SAMN11339354,First-line,Colistin,Sensitive,0,No resistance detected
+SAMN11339354,First-line,Tobramycin,Sensitive,0,No resistance detected
+SAMN11339354,First-line,Ciprofloxacin,Resistant,100,gyrB PA0004 Glu468Asp
+SAMN11339354,First-line,Meropenem,Sensitive,0,No resistance detected
+SAMN11339354,First-line,Piperacillin+tazobactam,Sensitive,0,No resistance detected
+SAMN11339354,First-line,Ceftazidime,Sensitive,-45,No resistance detected
+SAMN11339354,First-line,Piperacillin,Resistant,100,nuoL PA2647 loss
+SAMN11339354,Second-line,Amikacin,Sensitive,0,No resistance detected
+SAMN11339354,Second-line,Imipenem,Sensitive,0,No resistance detected
+SAMN11339354,Second-line,Cefepime,Sensitive,0,No resistance detected

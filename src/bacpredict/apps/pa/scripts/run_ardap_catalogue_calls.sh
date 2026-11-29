@@ -4,12 +4,17 @@
 #
 #   ARRAY_REPO=<worktree> bash src/bacpredict/apps/pa/scripts/run_ardap_catalogue_calls.sh <stage>
 #
-#   smoke    one CPU job: ARDaP's PAO1 control reads, the PAO1 reference as an assembly (both should call nothing),
-#            and 10 cohort genomes (5 BakRep, 5 our own Bakta run). Measures wall and peak RSS per genome (trace.txt)
-#            and whether apptainer runs on a compute node. Its outputs are the parser's fixtures.
+#   smoke    one CPU job: ARDaP's PAO1 control reads, the PAO1 reference as an assembly, and 10 cohort genomes (5
+#            BakRep, 5 our own Bakta run). Measures wall and peak RSS per genome (trace.txt) and whether apptainer runs
+#            on a compute node. Its outputs are the parser's fixtures. (Ran: neither PAO1 control is called clean —
+#            PROJECT_STATE §3.9.)
 #   plan     write the batch lists for the whole cohort (batch_<NNNN>.tsv, ARDAP_PER_BATCH genomes each, Sample order)
-#   submit   CPU array over the batches with no tar yet
+#   submit   CPU array over the batches with no finished tar (ARDAP_ARRAY=<indices> to submit only those, e.g. one
+#            canary batch first)
 #   check    every cohort genome has a call table with every catalogue drug (reads the tars, writes missing.csv)
+#   concordance   20 genomes we assembled ourselves (source shovill), run on the ENA reads they were assembled from
+#            (fetched onto the node, md5-checked), into RUN_read_concordance: their calls set against the same
+#            genomes' assembly-mode calls in RUN say whether synthetic reads from contigs fake or hide a hit
 #
 # Each task (ardap_batch_task.sh) runs ARDaP's Nextflow with the local executor inside its own allocation, all work
 # on node-local /local, and writes ONE raw/batch_<NNNN>.tar.gz — no Nextflow head on a login node, no per-genome
@@ -17,8 +22,8 @@
 #
 # Output (RUN, default $AMR/processed/paeruginosa_cabbage_v2/ardap/db_8f113a9; the smoke's beside it, _smoke):
 #   batches/batch_<NNNN>.tsv  raw/batch_<NNNN>.tar.gz  missing.csv
-# Overrides: ARDAP_DIR (the install), COHORT (Sample, sr_assembly_file), RUN_DIR, ARDAP_PER_BATCH, and the task shape
-# ARDAP_{CPUS,MEM,TIME,PARTITION}, ARDAP_CONCURRENT.
+# Overrides: ARDAP_DIR (the install), COHORT (Sample, sr_assembly_file), MANIFEST (fastq URLs), RUN_DIR,
+# ARDAP_PER_BATCH, and the task shape ARDAP_{CPUS,MEM,TIME,PARTITION}, ARDAP_CONCURRENT.
 set -euo pipefail
 
 ROOT=${BACPREDICT_AMR_ROOT:-$HOME/rds/rds-floto-bacterial-4k08a2yyQLw/david/amr_prediction}
@@ -27,8 +32,10 @@ NF=$ROOT/tools/ardap/nextflow
 COHORT=${COHORT:-$ROOT/processed/paeruginosa_cabbage_v2/genomes/bakta_annotation.csv}
 RUN=${RUN_DIR:-$ROOT/processed/paeruginosa_cabbage_v2/ardap/db_8f113a9}
 SMOKE=${RUN}_smoke
-PER_BATCH=${ARDAP_PER_BATCH:-50}
-LOGS=/rds/user/dca36/hpc-work/logs
+READS=${RUN}_read_concordance
+MANIFEST=${MANIFEST:-$ROOT/processed/paeruginosa_cabbage_v2/genomes/genome_manifest.csv}
+PER_BATCH=${ARDAP_PER_BATCH:-100}
+LOGS=${ARDAP_LOGS:-/rds/user/dca36/hpc-work/logs}
 ACCOUNT=FLOTO-PROJECT-K-SL2-CPU
 TASK=src/bacpredict/apps/pa/scripts/ardap_batch_task.sh
 REPO=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
@@ -58,10 +65,11 @@ live() {  # how many of my queued or running jobs have a name matching ERE $1 (a
     grep -cE "$1" <<<"$jobs" || true
 }
 
-# write_batches <run dir> <python>: the batch lists, from the cohort table (argv 1), the install (argv 2)
+# write_batches <run dir> <python>: the batch lists, from the cohort table (argv 1), the install (argv 2), the
+# manifest (argv 5)
 write_batches() {
     mkdir -p "$1/batches"
-    uv run --no-sync python -I -c "$2" "$COHORT" "$ARDAP" "$1/batches" "$PER_BATCH"
+    uv run --no-sync python -I -c "$2" "$COHORT" "$ARDAP" "$1/batches" "$PER_BATCH" "$MANIFEST"
 }
 PLAN='
 import sys
@@ -90,6 +98,22 @@ rows = [("PAO1_control_reads", "reads", db / "Pa_PAO1_control_1.fastq.gz", db / 
 rows += [(s, "assembly", p, "") for s, p in zip(pick["Sample"], pick["sr_assembly_file"])]
 pd.DataFrame(rows, columns=["Sample", "kind", "path1", "path2"]).to_csv(out / "batch_0000.tsv", sep="\t", index=False)
 print(pick[["Sample", "origin"]].to_string(index=False))'
+READS_PLAN='
+import sys
+from pathlib import Path
+import pandas as pd
+cohort, out, manifest = sys.argv[1], Path(sys.argv[3]), sys.argv[5]
+df = pd.read_csv(cohort, dtype={"Sample": str}, usecols=["Sample"])
+m = pd.read_csv(manifest, dtype=str, usecols=["Sample", "source", "fastq_urls", "fastq_bytes", "reads_platform"])
+m = m[m["Sample"].isin(df["Sample"]) & m["source"].eq("shovill") & m["fastq_urls"].notna()]
+if not m["reads_platform"].eq("ILLUMINA").all():
+    sys.exit(f"non-Illumina shovill genomes: {m.reads_platform.value_counts().to_dict()}")
+pick = m.sort_values("Sample").sample(20, random_state=1).sort_values("Sample")
+gb = pick["fastq_bytes"].map(lambda s: sum(int(x) for x in s.split(";")) / 1e9)
+rows = pd.DataFrame({"Sample": pick["Sample"], "kind": "ena", "path1": manifest, "path2": ""})
+for i in range(2):  # two batches of 10: ~35 GB of reads each on node-local disk
+    rows.iloc[i * 10:(i + 1) * 10].to_csv(out / f"batch_{i:04d}.tsv", sep="\t", index=False)
+print(f"20 of {len(m)} shovill genomes, {gb.sum():.0f} GB of reads (max {gb.max():.1f} GB a genome) → {out}")'
 
 case "${1:-}" in
 smoke)
@@ -112,22 +136,45 @@ plan)
 submit)
     ar=$(pinned) || exit 1
     n=$(live '^ardap-calls$'); (( n == 0 )) || { echo "an ardap-calls array is queued or running"; exit 1; }
-    [[ -d $RUN/batches ]] || { echo "no batch lists in $RUN/batches: run plan"; exit 1; }
+    compgen -G "$RUN/batches/batch_*.tsv" >/dev/null || { echo "no batch lists in $RUN/batches: run plan"; exit 1; }
     todo=()
     for f in "$RUN"/batches/batch_*.tsv; do
         i=${f##*/batch_}; i=${i%.tsv}
         [[ -s $RUN/raw/batch_$i.tar.gz ]] || todo+=("$((10#$i))")
     done
     (( ${#todo[@]} )) || { echo "every batch has its tar: run check"; exit 0; }
-    : "${ARDAP_TIME:?set ARDAP_TIME from the smoke (trace.txt: per-genome wall at 32 cores) — no default without one}"
+    # Measured in the smoke (trace.txt): 12 genomes in 4 min 18 s wall on 32 cores, ~7 CPU-min a genome, peak RSS
+    # 2.4 GB in one process (~9 at once). 100 genomes ≈ 25-35 min, so 1 h (~2×: a short job, cheap to resubmit)
     run_dir=$LOGS/ardap_calls_$(date +%Y%m%d_%H%M%S); mkdir -p "$run_dir"
     submit --account=$ACCOUNT --partition=${ARDAP_PARTITION:-icelake} --cpus-per-task=${ARDAP_CPUS:-32} \
-        --mem=${ARDAP_MEM:-100G} --time="$ARDAP_TIME" --job-name=ardap-calls --chdir="$run_dir" \
-        --array="$(IFS=,; echo "${todo[*]}")%${ARDAP_CONCURRENT:-40}" \
+        --mem=${ARDAP_MEM:-100G} --time=${ARDAP_TIME:-01:00:00} --job-name=ardap-calls --chdir="$run_dir" \
+        --array="${ARDAP_ARRAY:-$(IFS=,; echo "${todo[*]}")}%${ARDAP_CONCURRENT:-40}" \
         --output="$run_dir/%x_%A_%a.out" --error="$run_dir/%x_%A_%a.out" \
         --export="ALL,REPO=$ar,EXPECT_SHA=$(git -C "$ar" rev-parse HEAD),ARDAP=$ARDAP,NF=$NF,BATCHES=$RUN/batches,RAW=$RUN/raw" \
         "$ar/$TASK"
-    echo "${#todo[@]} batches → $RUN/raw; logs: $run_dir"
+    echo "batches ${ARDAP_ARRAY:-${#todo[@]} without a finished tar} → $RUN/raw; logs: $run_dir"
+    ;;
+concordance)
+    ar=$(pinned) || exit 1
+    n=$(live '^ardap-reads$'); (( n == 0 )) || { echo "an ardap-reads array is queued or running"; exit 1; }
+    [[ -s $MANIFEST ]] || { echo "no genome manifest at $MANIFEST"; exit 1; }
+    compgen -G "$READS/batches/batch_*.tsv" >/dev/null || write_batches "$READS" "$READS_PLAN"
+    todo=()
+    for f in "$READS"/batches/batch_*.tsv; do
+        i=${f##*/batch_}; i=${i%.tsv}
+        [[ -s $READS/raw/batch_$i.tar.gz ]] || todo+=("$((10#$i))")
+    done
+    (( ${#todo[@]} )) || { echo "every batch has its tar: run check $READS"; exit 0; }
+    run_dir=$LOGS/ardap_reads_$(date +%Y%m%d_%H%M%S); mkdir -p "$run_dir"
+    # 10 genomes a task, real reads at ~25-120× (the smoke's synthetic reads were 30×): ~35 GB to fetch, then
+    # alignment at up to 4× the smoke's ~1 min a genome. Estimate ~45 min; 2 h
+    submit --account=$ACCOUNT --partition=${ARDAP_PARTITION:-icelake} --cpus-per-task=${ARDAP_CPUS:-32} \
+        --mem=${ARDAP_MEM:-100G} --time=${ARDAP_TIME:-02:00:00} --job-name=ardap-reads --chdir="$run_dir" \
+        --array="$(IFS=,; echo "${todo[*]}")" \
+        --output="$run_dir/%x_%A_%a.out" --error="$run_dir/%x_%A_%a.out" \
+        --export="ALL,REPO=$ar,EXPECT_SHA=$(git -C "$ar" rev-parse HEAD),ARDAP=$ARDAP,NF=$NF,BATCHES=$READS/batches,RAW=$READS/raw" \
+        "$ar/$TASK"
+    echo "${#todo[@]} batches → $READS/raw; logs: $run_dir"
     ;;
 check)
     dir=${2:-$RUN}
@@ -152,11 +199,13 @@ for tar in sorted((run / "raw").glob("batch_*.tar.gz")):
 missing = want[~want["Sample"].isin(seen)]
 short = {s: n for s, n in seen.items() if n < max(n_drugs, default=0)}
 missing.to_csv(run / "missing.csv", index=False)
+incomplete = sorted(p.name for p in (run / "raw").glob("batch_*.incomplete.tgz"))
 print(f"{run}: {len(want)} genomes listed, {len(seen)} with a call table ({sorted(n_drugs)} drug rows), "
-      f"{len(missing)} missing (missing.csv), {len(short)} with fewer drug rows than the rest")
+      f"{len(missing)} missing (missing.csv), {len(short)} with fewer drug rows than the rest; "
+      f"{len(incomplete)} batches ended incomplete (not counted above; inspect, then rename to accept): {incomplete}")
 sys.exit(0 if missing.empty and not short else 1)
 EOF
     ;;
 *)
-    sed -n '2,17p' "$0"; exit 2 ;;
+    sed -n '2,26p' "$0"; exit 2 ;;
 esac

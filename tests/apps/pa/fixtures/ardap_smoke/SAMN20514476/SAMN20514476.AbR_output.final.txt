@@ -1,0 +1,63 @@
+ampC|PA4110|Thr105Ala|None|0|Natural variation, does not confer AMR
+ampC|PA4110|Val205Leu|None|0|Natural variation, does not confer AMR
+ampC|PA4110|Gly391Ala|None|0|Natural variation, does not confer AMR
+ampR|PA4109|Met288Arg|None|0|Natural variation, does not confer AMR
+ampR|PA4109|Gly283Glu|None|0|Natural variation, does not confer AMR
+ampR|PA4109|Glu114Ala|None|0|Natural variation, does not confer AMR
+aroB|PA5038|Ala200Glu|None|0|Natural variation, does not confer AMR
+aroB|PA5038|Val85Ala|None|0|Natural variation, does not confer AMR
+gyrA|PA3168|Thr83Ile|CIPr|100|Missense mutation in gyrA (DNA gyrase subunit A) conferring fluroquinolone resistance. Requires additional variant in gyrA, parE, or nfxB to confer clinically-relevant AMR
+mexR|PA0424|Val126Glu|None|0|Natural variation, does not confer AMR
+PA2491|mexS|Asp249Asn|None|0|Natural variation, does not confer AMR
+mpl|PA4020|Met297Val|None|0|Natural variation, does not confer AMR
+nalC|PA3721|Gly71Glu|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Gln424Glu|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Leu347Ile|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Asn262Thr|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Ser240Thr|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Glu230Lys|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Glu202Gln|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Glu185Gln|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Val127Leu|None|0|Natural variation, does not confer AMR
+PA3491|rnfC|Cys198Arg|None|0|Natural variation, does not confer AMR
+PA3491|rnfC|Ile726Thr|None|0|Natural variation, does not confer AMR
+PA3491|rnfC|Ala751Pro|None|0|Natural variation, does not confer AMR
+parC|PA4964|Ser87Leu|CIPr|100|<PRECURSOR MUTATION> Established mutation in topoisomerase IV subunit A conferring quinolone resistance. Usually require additional mutations in GyrA, ParE and or MexR to confer clinically-relevant CIP resistance.
+parE|PA4967|Asp533Glu|None|0|Natural variation, does not confer AMR
+parS|PA1798|His398Arg|None|0|Natural variation, does not confer AMR
+pmrB|PA4777|Val15Ile|None|0|Natural variation, does not confer AMR
+pmrB|PA4777|Tyr345His|None|0|Natural variation, does not confer AMR
+PA5087|PA5087|Leu169Val|None|0|Natural variation, does not confer AMR
+PA2736|PA2736|Arg30Gly|AMKr|100|<PUTATIVE VARIANT> <GWAS DERIVED>
+PA0946|PA0946|Arg287Trp|None|0|Natural variation, does not confer AMR
+PA4218|PA4218|Met87Ile|None|0|Natural variation, does not confer AMR
+mexT|PA2492|Gln80fs|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Gly383_Tyr384insLeu|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Tyr382_Gly383insAla|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Lys380_Asn381del|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Gly378fs|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Asn376fs|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Asp374fs|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Met372fs|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Val189del|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Thr187fs|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Pro186fs|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Ser59fs|None|0|Natural variation, does not confer AMR
+oprD|PA0958|Ser57fs|None|0|Natural variation, does not confer AMR
+PA5238|PA5238|Val85fs|None|0|Natural variation, does not confer AMR
+PA0262|PA0262|loss|None|0|<GWAS DERIVED> Natural variation; overrepresented in AMR strains, but also present in antimicrobial-susceptible strains
+oprD|PA0958_b|loss|MEMr, IPMr|100,100|Outer membrane porin. Loss leads to MEM and IPM AMR. Carbapenem resistance resulting from loss of OprD may also require the upregulation of AmpC (inducible or stably derepressed; Livermore, 1992
+PA2119|PA2119|loss|None|0|<GWAS DERIVED> Natural variation; overrepresented in AMR strains, but also present in antimicrobial-susceptible strains
+nalD|PA3574|loss|None|0|<GWAS DERIVED> Natural variation; overrepresented in AMR strains, but also present in antimicrobial-susceptible strains
+PA4105|PA4105|loss|None|0|<GWAS DERIVED> Natural variation; overrepresented in AMR strains, but also present in antimicrobial-susceptible strains
+algP|PA5253|loss|None|0|<GWAS DERIVED> Natural variation; overrepresented in AMR strains, but also present in antimicrobial-susceptible strains
+oprD|PA0958_a|loss|MEMr, IPMr|100,100|Outer membrane porin. Loss leads to MEM and IPM AMR. Carbapenem resistance resulting from loss of OprD may also require the upregulation of AmpC (inducible or stably derepressed; Livermore, 1992
+Resfinder|aac(6')-Il (aac(6')-Il_U13880), ant(2'')-Ia (ant(2'')-Ia_X04555)||TOBr|100
+Resfinder|qnrVC1 (qnrVC1_EU436855)||CIPr|100
+Resfinder|blaVIM-2 (blaVIM-2_AF302086)||MEMr|100
+Resfinder|blaOXA-10 (blaOXA-10_J03427), blaVEB-1 (blaVEB-1_HM370393), blaVIM-2 (blaVIM-2_AF302086)||TZPr|100
+Resfinder|blaVEB-1 (blaVEB-1_HM370393), blaVIM-2 (blaVIM-2_AF302086)||CAZr|100
+Resfinder|blaOXA-10 (blaOXA-10_J03427), blaVEB-1 (blaVEB-1_HM370393), blaVIM-2 (blaVIM-2_AF302086)||PIPr|100
+Resfinder|aac(6')-Il (aac(6')-Il_U13880)||AMKr|100
+Resfinder|blaVIM-2 (blaVIM-2_AF302086)||IPMr|100
+Resfinder|blaVEB-1 (blaVEB-1_HM370393), blaVIM-2 (blaVIM-2_AF302086)||FEPr|100

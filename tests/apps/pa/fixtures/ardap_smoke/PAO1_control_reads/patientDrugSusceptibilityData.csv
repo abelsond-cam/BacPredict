@@ -1,0 +1,11 @@
+ID,Class,Drug,Status,Level,Details
+PAO1_control_reads,First-line,Colistin,Resistant,100,wzy PA3154 loss
+PAO1_control_reads,First-line,Tobramycin,Sensitive,0,No resistance detected
+PAO1_control_reads,First-line,Ciprofloxacin,Sensitive,0,No resistance detected
+PAO1_control_reads,First-line,Meropenem,Sensitive,0,No resistance detected
+PAO1_control_reads,First-line,Piperacillin+tazobactam,Sensitive,0,No resistance detected
+PAO1_control_reads,First-line,Ceftazidime,Resistant,100,ampC PA4110 upregulation
+PAO1_control_reads,First-line,Piperacillin,Sensitive,0,No resistance detected
+PAO1_control_reads,Second-line,Amikacin,Sensitive,0,No resistance detected
+PAO1_control_reads,Second-line,Imipenem,Sensitive,0,No resistance detected
+PAO1_control_reads,Second-line,Cefepime,Sensitive,0,No resistance detected

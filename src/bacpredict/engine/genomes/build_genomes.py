@@ -223,9 +223,11 @@ def _split(field) -> list[str]:
     return [x for x in str(field).split(";") if x and x != "nan"] if pd.notna(field) else []
 
 
-def shovill_contigs(row: pd.Series, work: Path, bin_dir: Path, threads: int, ram_gb: int,
-                    genome_size: float | None = None) -> list[tuple[str, str]]:
-    """Download the paired fastq (runs pooled) and assemble with shovill defaults (``--gsize`` when given)."""
+def fetch_paired_fastq(row: pd.Series, work: Path) -> dict[str, Path]:
+    """Download a manifest row's paired fastq into ``work``; returns ``{"R1": path, "R2": path}``.
+
+    Each file is checked against its md5 and size where the manifest gives them; a sample's runs are pooled per mate.
+    """
     urls, sizes, md5s = _split(row["fastq_urls"]), _split(row["fastq_bytes"]), _split(row["fastq_md5"])
     r1 = [u for u in urls if u.endswith("_1.fastq.gz")]
     r2 = [u for u in urls if u.endswith("_2.fastq.gz")]
@@ -247,6 +249,13 @@ def shovill_contigs(row: pd.Series, work: Path, bin_dir: Path, threads: int, ram
                 for p in parts:
                     with open(p, "rb") as fh:
                         shutil.copyfileobj(fh, out)
+    return pooled
+
+
+def shovill_contigs(row: pd.Series, work: Path, bin_dir: Path, threads: int, ram_gb: int,
+                    genome_size: float | None = None) -> list[tuple[str, str]]:
+    """Download the paired fastq (runs pooled) and assemble with shovill defaults (``--gsize`` when given)."""
+    pooled = fetch_paired_fastq(row, work)
     outdir = work / "shovill"
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}", "OMP_NUM_THREADS": str(threads)}
     gsize = ["--gsize", str(round(genome_size))] if genome_size else []
