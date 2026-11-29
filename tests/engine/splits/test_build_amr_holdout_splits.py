@@ -699,3 +699,94 @@ def test_cli_st_disjoint_writes_tables_load_splits_reads(tmp_path: Path) -> None
     manifest = json.loads((out / "split_manifest.json").read_text())
     assert manifest["arguments"]["st_disjoint"] == ["paeruginosa"]
     assert manifest["species"]["paeruginosa"]["st_disjoint"]["mode"] == "st_disjoint"
+
+
+# ------------------------------------------------- steering the ST-disjoint holdout (--prefer/--no-holdout-sts)
+
+
+def _holdout_sts(tables: dict[str, pd.DataFrame]) -> set[str]:
+    return _st_sets(tables).get("holdout", set())
+
+
+def test_prefer_holdout_sts_fills_the_holdout_with_them(tmp_path: Path) -> None:
+    """Preferred STs take the holdout's share of each band first, so far more of them land in it."""
+    sp = _clonal_species(tmp_path)
+    wanted = [f"paeruginosa:{900 + i}" for i in range(150)] + ["paeruginosa:111", "paeruginosa:112"]
+    plain, _ = b.build_arm([sp], DRUGS, st_disjoint=["paeruginosa"])
+    steered, report = b.build_arm([sp], DRUGS, st_disjoint=["paeruginosa"], prefer_holdout_sts={"paeruginosa": wanted})
+    before = len(_holdout_sts(plain) & set(wanted))
+    after = len(_holdout_sts(steered) & set(wanted))
+    assert after > before, f"preference did nothing: {before} -> {after}"
+    bands = report["species"]["paeruginosa"]["st_disjoint"]["by_size_band"]
+    assert sum(r["holdout_preferred"] for r in bands) > 0
+
+
+def test_prefer_holdout_sts_leaves_the_clone_size_profile_alone(tmp_path: Path) -> None:
+    """The point of preferring WITHIN a band: the holdout's band targets are the same either way."""
+    sp = _clonal_species(tmp_path)
+    wanted = [f"paeruginosa:{900 + i}" for i in range(150)]
+    _, plain = b.build_arm([sp], DRUGS, st_disjoint=["paeruginosa"])
+    _, steered = b.build_arm([sp], DRUGS, st_disjoint=["paeruginosa"], prefer_holdout_sts={"paeruginosa": wanted})
+    a = {r["band"]: r["holdout"] for r in plain["species"]["paeruginosa"]["st_disjoint"]["by_size_band"]}
+    c = {r["band"]: r["holdout"] for r in steered["species"]["paeruginosa"]["st_disjoint"]["by_size_band"]}
+    for band in a:
+        # a band's holdout is filled to the same target; which units fill it is what changed
+        assert abs(a[band] - c[band]) <= max(5, 0.25 * a[band]), f"band {band}: {a[band]} -> {c[band]}"
+
+
+def test_no_holdout_sts_keeps_them_out_of_the_holdout_only(tmp_path: Path) -> None:
+    sp = _clonal_species(tmp_path)
+    barred = [f"paeruginosa:{100 + i}" for i in range(6)] + [f"paeruginosa:{900 + i}" for i in range(40)]
+    tables, _ = b.build_arm([sp], DRUGS, st_disjoint=["paeruginosa"], no_holdout_sts={"paeruginosa": barred})
+    sts = _st_sets(tables)
+    assert not sts["holdout"] & set(barred)
+    assert (sts["validate"] | sts["train"]) & set(barred), "barred STs must still be usable elsewhere"
+
+
+def test_no_holdout_sts_refuses_rather_than_shrinking_the_holdout(tmp_path: Path) -> None:
+    """Barring so much that the holdout cannot be filled is an error, not a quietly smaller holdout."""
+    sp = _clonal_species(tmp_path)
+    barred = [f"paeruginosa:{100 + i}" for i in range(14)] + [f"paeruginosa:{900 + i}" for i in range(120)]
+    with pytest.raises(ValueError, match="sit in lineage units small enough for it"):
+        b.build_arm([sp], DRUGS, st_disjoint=["paeruginosa"], no_holdout_sts={"paeruginosa": barred})
+
+
+def test_holdout_st_rules_are_conservative_at_the_unit_level(tmp_path: Path) -> None:
+    """A unit is preferred only if every ST in it is; it is barred if any ST in it is."""
+    sp = _clonal_species(tmp_path)
+    qc = pd.read_csv(sp.qc, dtype=str)
+    a = qc.loc[qc["st"] == "905", "Sample"].iloc[0]
+    c = qc.loc[qc["st"] == "906", "Sample"].iloc[0]
+    groups = {a: "g1", c: "g1"}  # one unit spanning paeruginosa:905 and paeruginosa:906
+    # barred on one member alone
+    tables, _ = b.build_arm([sp], DRUGS, st_disjoint=["paeruginosa"], groups=groups,
+                            no_holdout_sts={"paeruginosa": ["paeruginosa:905"]})
+    assert not {"paeruginosa:905", "paeruginosa:906"} & _holdout_sts(tables)
+    # preferred only if wholly preferred: half-preferring the unit must not count it as preferred
+    _, half = b.build_arm([sp], DRUGS, st_disjoint=["paeruginosa"], groups=groups,
+                          prefer_holdout_sts={"paeruginosa": ["paeruginosa:905"]})
+    _, whole = b.build_arm([sp], DRUGS, st_disjoint=["paeruginosa"], groups=groups,
+                           prefer_holdout_sts={"paeruginosa": ["paeruginosa:905", "paeruginosa:906"]})
+    bands_half = {r["band"]: r["n_preferred_genomes"] for r in half["species"]["paeruginosa"]["st_disjoint"]["by_size_band"]}
+    bands_whole = {r["band"]: r["n_preferred_genomes"] for r in whole["species"]["paeruginosa"]["st_disjoint"]["by_size_band"]}
+    assert sum(bands_half.values()) == 0
+    assert sum(bands_whole.values()) == 2
+
+
+def test_holdout_st_rules_refuse_a_species_that_is_not_st_disjoint(tmp_path: Path) -> None:
+    sp = _clonal_species(tmp_path)
+    with pytest.raises(ValueError, match="not --st-disjoint"):
+        b.build_arm([sp], DRUGS, prefer_holdout_sts={"paeruginosa": ["paeruginosa:100"]})
+
+
+def test_read_st_list_takes_a_list_or_a_table(tmp_path: Path) -> None:
+    plain = tmp_path / "a.txt"
+    plain.write_text("# a comment\npaeruginosa:235\npaeruginosa:111\npaeruginosa:235\n\n")
+    table = tmp_path / "b.tsv"
+    table.write_text("st_key\tstratum\nparuginosa_bad\tx\n".replace("paruginosa_bad", "paeruginosa:235"))
+    assert b.read_st_list(plain) == ["paeruginosa:235", "paeruginosa:111"]
+    assert b.read_st_list(table) == ["paeruginosa:235"]
+    bad = tmp_path / "c.txt"
+    bad.write_text("235\n")
+    with pytest.raises(ValueError, match="not <scheme>:<st>"):
+        b.read_st_list(bad)

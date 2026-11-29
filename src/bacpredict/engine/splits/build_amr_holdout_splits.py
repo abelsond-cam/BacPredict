@@ -223,6 +223,27 @@ def _read_keyed(path: Path, columns: Sequence[str], *, sep: str = ",", what: str
     return df
 
 
+def read_st_list(path: Path) -> list[str]:
+    """``st_key`` values from a one-per-line list, or from the ``st_key`` column of a CSV/TSV with a header.
+
+    The two forms exist so one builder run can write a reviewable table (``st_key`` beside why it is there)
+    and the plain list the splitter consumes, and either can be passed here without a conversion step.
+    """
+    text = path.read_text()
+    head = text.split("\n", 1)[0]
+    if "st_key" in head and ("\t" in head or "," in head):
+        sep = "\t" if "\t" in head else ","
+        df = pd.read_csv(path, sep=sep, dtype=str, keep_default_na=False)
+        values = df["st_key"].tolist()
+    else:
+        values = [ln.strip() for ln in text.splitlines()]
+    keys = [v for v in (x.strip() for x in values) if v and not v.startswith("#") and v != "st_key"]
+    bad = [k for k in keys if ":" not in k]
+    if bad:
+        raise ValueError(f"{path}: {len(bad)} value(s) are not <scheme>:<st>: {bad[:5]}")
+    return list(dict.fromkeys(keys))
+
+
 def read_sample_map(paths: Iterable[Path], value_column: str, *, sep: str, what: str) -> dict[str, str]:
     """``Sample -> value`` over one or more files; a Sample in two files is refused like one listed twice."""
     out: dict[str, str] = {}
@@ -839,6 +860,8 @@ def build_arm(
     validate_fraction: float | None = None,
     max_st_share: float = 1.0 / 3.0,
     size_bands: Sequence[int] = ST_SIZE_BANDS,
+    prefer_holdout_sts: Mapping[str, Sequence[str]] | None = None,
+    no_holdout_sts: Mapping[str, Sequence[str]] | None = None,
 ) -> tuple[dict[str, pd.DataFrame], dict]:
     """Build every drug's table for one arm → ``({drug: table}, report)``. Writes nothing.
 
@@ -891,6 +914,13 @@ def build_arm(
                          " (the ST-disjoint holdout IS the held-out STs; an all-train species has no holdout)")
     if validate_fraction is None:
         validate_fraction = (1.0 - holdout_fraction) / n_folds
+    prefer_holdout_sts = dict(prefer_holdout_sts or {})
+    no_holdout_sts = dict(no_holdout_sts or {})
+    for flag, given in (("--prefer-holdout-sts", prefer_holdout_sts), ("--no-holdout-sts", no_holdout_sts)):
+        stray = sorted(set(given) - st_disjoint)
+        if stray:
+            raise ValueError(f"{flag} names species that are not --st-disjoint: {stray} "
+                             "(both only steer the ST-disjoint draw)")
 
     eligible_of: dict[str, dict[str, str]] = {}  # species -> {Sample: st_key}
     report: dict = {"species": {}, "counts": {d: {} for d in drugs}}
@@ -950,6 +980,8 @@ def build_arm(
             assignment, st_report = assign_species_genomes_st_disjoint(
                 inp.name, keys, groups=groups, holdout_fraction=holdout_fraction,
                 validate_fraction=validate_fraction, max_st_share=max_st_share, size_bands=size_bands, seed=seed,
+                prefer_holdout_sts=prefer_holdout_sts.get(inp.name, ()),
+                no_holdout_sts=no_holdout_sts.get(inp.name, ()),
             )
             report["species"][inp.name]["st_disjoint"] = st_report
         else:
@@ -1091,6 +1123,13 @@ def main(argv: Sequence[str] | None = None) -> None:
     ap.add_argument("--validate-fraction", type=float, default=None,
                     help="--st-disjoint only: validate's genome share (default (1 - holdout_fraction)/n_folds, "
                          "the random draw's own, so the two modes give the same proportions)")
+    ap.add_argument("--prefer-holdout-sts", action="append", default=[], metavar="NAME=FILE",
+                    help="repeatable, --st-disjoint only: a file of st_key values (one per line, or an st_key "
+                         "column) taken into holdout first within each size band — the holdout holds as many "
+                         "of them as it can without changing its clone-size profile")
+    ap.add_argument("--no-holdout-sts", action="append", default=[], metavar="NAME=FILE",
+                    help="repeatable, --st-disjoint only: a file of st_key values barred from holdout; they "
+                         "may still be validate or train")
     ap.add_argument("--max-st-share", type=float, default=1.0 / 3.0,
                     help="--st-disjoint only: the most of holdout's (or validate's) genome target that one "
                          "lineage unit may be; this is what keeps the big clones in train")
@@ -1124,13 +1163,25 @@ def main(argv: Sequence[str] | None = None) -> None:
             raise SystemExit(f"--pin-from {spec!r}: expected NAME=DIR, NAME one of the --species, once each")
         pin_from[name] = Path(dirs[0])
 
+    st_lists: dict[str, dict[str, Sequence[str]]] = {"prefer": {}, "bar": {}}
+    st_list_paths: dict[str, dict[str, Path]] = {"prefer": {}, "bar": {}}
+    for which, specs in (("prefer", args.prefer_holdout_sts), ("bar", args.no_holdout_sts)):
+        flag = "--prefer-holdout-sts" if which == "prefer" else "--no-holdout-sts"
+        for spec in specs:
+            name, files = _split_name_spec(spec, flag)
+            if len(files) != 1 or name not in {sp.name for sp in species} or name in st_lists[which]:
+                raise SystemExit(f"{flag} {spec!r}: expected NAME=FILE, NAME one of the --species, once each")
+            st_lists[which][name] = read_st_list(Path(files[0]))
+            st_list_paths[which][name] = Path(files[0])
+
     exclusions = read_sample_map(args.exclude, "reason", sep="\t", what="exclusions")
     groups = read_sample_map(args.groups, "group", sep=",", what="groups")
     tables, report = build_arm(species, drugs, holdout_sts=holdout_sts, exclusions=exclusions, groups=groups,
                                holdout_fraction=args.holdout_fraction, n_folds=args.n_folds, fold=args.fold,
                                seed=args.seed, pin_from=pin_from, st_disjoint=args.st_disjoint,
                                all_train=args.all_train, validate_fraction=args.validate_fraction,
-                               max_st_share=args.max_st_share)
+                               max_st_share=args.max_st_share, prefer_holdout_sts=st_lists["prefer"],
+                               no_holdout_sts=st_lists["bar"])
     for name, other in same_as:
         assert_same_as(tables, name, other)
 
@@ -1138,6 +1189,10 @@ def main(argv: Sequence[str] | None = None) -> None:
               for s in species for role, p in (("labels", s.labels), ("eligible", s.eligible), ("qc", s.qc))]
     inputs += [{"role": "exclude", "path": str(p.resolve()), "md5": _md5(p)} for p in args.exclude]
     inputs += [{"role": "groups", "path": str(p.resolve()), "md5": _md5(p)} for p in args.groups]
+    inputs += [{"role": f"{role}_holdout_sts", "species": name, "path": str(q.resolve()), "md5": _md5(q),
+                "n_st_keys": len(st_lists[which][name])}
+               for which, role in (("prefer", "prefer"), ("bar", "no"))
+               for name, q in st_list_paths[which].items()]
     manifest = {
         "builder": "bacpredict.engine.splits.build_amr_holdout_splits",
         "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -1148,6 +1203,8 @@ def main(argv: Sequence[str] | None = None) -> None:
             "holdout_fraction": args.holdout_fraction, "n_folds": args.n_folds, "fold": args.fold,
             "st_disjoint": sorted(set(args.st_disjoint)), "all_train": sorted(set(args.all_train)),
             "validate_fraction": args.validate_fraction, "max_st_share": args.max_st_share,
+            "prefer_holdout_sts": {n: len(v) for n, v in st_lists["prefer"].items()},
+            "no_holdout_sts": {n: len(v) for n, v in st_lists["bar"].items()},
             "seed": args.seed, "assert_same_as": {n: str(d.resolve()) for n, d in same_as},
             "pin_from": {n: str(d.resolve()) for n, d in pin_from.items()},
         },
