@@ -1,8 +1,14 @@
 # BacPredict — project state
 
-> **Last verified: 2026-11-30 @ `bd2ca94`** (`main`).
+> **Last verified: 2026-11-30 @ `40dc30b`** (`main`).
 >
-> **Verification scope, this pass (2026-11-30): §3.9's ARDaP calls only.** Every number in its *A3–A5* bullet was
+> **Verification scope, this pass (2026-11-30): §3.10's CARD ceiling only.** Every number in its tables was checked:
+> fine-tune and ceiling scored identical genomes with identical labels in all 160 comparisons; each ceiling AUROC equals
+> the AUROC of its saved probabilities; an independent `verifier` (fresh code, `rgi_calls.parquet` and the split tables
+> only) matched 119 of 120 cells within 1e-9 and the last within 2e-6; the fine-tune AUROCs equal §3.8's record. Nothing
+> else was re-verified.
+>
+> **Previous pass (2026-11-30 @ `bd2ca94`): §3.9's ARDaP calls only.** Every number in its *A3–A5* bullet was
 > recomputed by an independent `verifier` from the raw batch tars and split tables (all match); the two headline
 > *CP-A probe* patterns (meropenem by MIC band, ST621) were recomputed in the main thread (match). Nothing else was
 > re-verified.
@@ -4883,6 +4889,113 @@ ardap_batch_task.sh}`; `apps/pa/ardap_calls.py`; `apps/pa/ardap_calls_report.py`
 
 ---
 
+### 3.10 *P. aeruginosa* — the CARD (RGI) catalogue ceiling against the v2 PsA-only fine-tunes
+
+**Status.** Ran 2026-11-29/30 on David's go-ahead ("you can run CARD"), beside §3.9's ARDaP. CARD's own tool, RGI, on
+every v2 PsA genome, then the house one-hot ceiling on rung 2's split tables (§3.8, v2 PsA-only), compared genome for
+genome with the fine-tunes. **Data gathered; no interpretation agreed.** Whether PsA's catalogue comparator should be
+presence/absence (a) or presence/absence plus a loss-of-function channel (b) is open and is not decided here.
+**⚠ These numbers belong to the current `cross_species_psaonly_v2/splits` (md5s in the ceiling's `manifest.json`).
+David is drawing a new holdout (2026-11-30) and the models will be retrained, so the tables below will be superseded.**
+The RGI calls are label-free and stand; only `card_rgi_pa.sh ceiling` needs rerunning against the new tables and
+models.
+
+- **RGI 6.0.8 with CARD 4.0.2**, contigs, BLAST, Perfect + Strict only (no Loose, no nudge). Env:
+  `engine/ref_catalogues/pixi.toml`. CARD loaded once: `$AMR/raw/card/v4.0.2/` (README.txt holds the md5s).
+- **Determinants.** A protein-homolog call is a determinant. A variant or overexpression call is one only when it
+  carries a curated SNP (`SNPs_in_Best_Hit_ARO` ≠ n/a). Two grains: **family** (`AMR Gene Family`; `<ARO> (mut)` for
+  variants) and **allele** (`Best_Hit_ARO`; `<ARO>:<SNP>` per SNP). A determinant belongs to a drug if CARD's
+  `Drug Class` for any of its calls includes the drug's class (`card_rgi_ceiling.DRUG_CARD_CLASSES`; a review point).
+  RGI's `Antibiotic` column is empty in all 553,707 rows, so membership is by class alone.
+- **Estimator.** `score_onehot_frame`: StandardScaler + L2 logistic regression (C = 1), fit on FT train (validate
+  unused), scored on holdout and holdout_st through `load_splits`. AUROC/AUPRC are recomputed **tie-exact**
+  (probabilities rounded to 12 d.p.). On CSD3's OpenBLAS, identical one-hot rows came back one ULP apart, and AUROC
+  ordered them arbitrarily: up to 0.0046 in 10 of 160 cells before the fix (`00c94bf`). ⚠ The shared
+  `score_onehot_frame` still scores untied, so the Kp CARD ceilings of record may carry the same error; not checked.
+- **What CARD can and cannot see in PsA.**
+  - Can see: acquired genes, and the curated variant/overexpression models (gyrA, parE, oprD, ampR, PhoPQ, MexR, MexZ,
+    MexT, nalC, nalD, NfxB, MexS).
+  - Cannot see: gene loss or truncation (oprD, ampD; there is no ampD model), the knockout models (PvrR, MvaT; RGI 6.0.8
+    does not run them), and dosage or upregulation.
+
+**Numbers of record.** Read from `$AMR/processed/paeruginosa_cabbage_v2/card_ceiling_psaonly_v2/ft_vs_card_ceiling.csv`
+(md5 `39c226d5cd41a65309928dadad2e7a33`; `manifest.json` git `00c94bf`, `rgi_calls.parquet` md5
+`394215fc0218ce9c584d29b1d2df44f9`).
+- Columns:
+  - FT = the v2 PsA-only fine-tune's AUROC, from its `eval_scores*.npz`.
+  - ALL = the CARD ceiling.
+  - HOM = the homolog determinants alone.
+  - VAR = the variant determinants alone.
+  - ANY = every RGI determinant of any class: a sensitivity row, not a ceiling.
+- Δ = FT − ALL. The CI is a paired percentile bootstrap (1,000 genome draws).
+- All values are at allele grain unless marked.
+
+*Random holdout:*
+
+| Drug | n (R) | FT | ALL | HOM | VAR | ANY | Δ [95 % CI] | ALL, family |
+|---|--:|--:|--:|--:|--:|--:|---|--:|
+| tobramycin | 1,092 (382) | 0.9406 | 0.8433 | 0.8417 | 0.5314 | 0.9199 | +0.097 [+0.071, +0.125] | 0.8455 |
+| imipenem | 1,122 (694) | 0.9152 | 0.7477 | 0.7308 | 0.5408 | 0.8006 | +0.168 [+0.141, +0.197] | 0.6599 |
+| amikacin | 1,200 (258) | 0.8946 | 0.7924 | 0.7811 | 0.5067 | 0.8730 | +0.102 [+0.067, +0.137] | 0.7767 |
+| levofloxacin | 789 (441) | 0.8860 | 0.8870 | 0.6992 | 0.8735 | 0.8833 | −0.001 [−0.025, +0.024] | 0.8694 |
+| meropenem | 1,507 (645) | 0.8809 | 0.7730 | 0.7687 | 0.5404 | 0.7969 | +0.108 [+0.085, +0.133] | 0.6923 |
+| ciprofloxacin | 1,393 (882) | 0.8659 | 0.8640 | 0.6235 | 0.8464 | 0.8579 | +0.002 [−0.019, +0.023] | 0.8440 |
+| piperacillin-tazobactam | 1,199 (648) | 0.8601 | 0.7888 | 0.7810 | 0.5241 | 0.8063 | +0.071 [+0.046, +0.097] | 0.7437 |
+| ceftazidime | 1,472 (682) | 0.8268 | 0.7792 | 0.7539 | 0.5358 | 0.8227 | +0.048 [+0.022, +0.072] | 0.7500 |
+| cefepime | 1,019 (511) | 0.8204 | 0.7684 | 0.7503 | 0.5386 | 0.8102 | +0.052 [+0.025, +0.080] | 0.7227 |
+| aztreonam | 1,097 (493) | 0.7552 | 0.6756 | 0.6672 | 0.5485 | 0.7358 | +0.080 [+0.045, +0.113] | 0.5871 |
+
+*Held-out ST155 (holdout_st):*
+
+| Drug | n (R) | FT | ALL | ALL, family | Δ (allele) [95 % CI] |
+|---|--:|--:|--:|--:|---|
+| tobramycin | 113 (30) | 0.9116 | **0.2060** | 0.8964 | +0.706 [+0.518, +0.867] |
+| imipenem | 106 (73) | 0.8721 | 0.6166 | 0.4938 | +0.256 [+0.110, +0.396] |
+| ciprofloxacin | 123 (76) | 0.8316 | 0.8883 | 0.8953 | −0.057 [−0.153, +0.029] |
+| levofloxacin | 172 (50) | 0.8305 | **0.9932** | 0.9861 | **−0.163 [−0.250, −0.086]** |
+| meropenem | 207 (72) | 0.7778 | 0.7382 | 0.5140 | +0.040 [−0.034, +0.113] |
+| cefepime | 182 (49) | 0.7055 | 0.5828 | 0.5265 | +0.123 [+0.014, +0.225] |
+| ceftazidime | 205 (51) | 0.7031 | 0.5604 | 0.5493 | +0.143 [+0.046, +0.233] |
+| amikacin | 117 (11) | 0.6792 | 0.4674 | 0.6424 | +0.212 [−0.056, +0.449] |
+| aztreonam | 99 (32) | 0.6236 | 0.5560 | 0.5145 | +0.068 [−0.061, +0.200] |
+| piperacillin-tazobactam | 106 (43) | 0.5559 | 0.3985 | 0.4384 | +0.157 [+0.035, +0.278] |
+
+- **Verification (2026-11-30).**
+  - Genome sets and labels: in all 160 comparisons the fine-tune and the ceiling scored identical genome sets with
+    identical labels (`sets_identical`, `labels_agree`).
+  - FT AUROCs: recomputed from the npz files; they equal §3.8's record for all 10 holdout and all 10 ST values.
+  - Ceiling: every reported AUROC equals the AUROC of its saved probabilities (160 of 160).
+  - Independent recompute: a `verifier` wrote fresh code from the definitions and read only `rgi_calls.parquet` and
+    the split tables (its CSV was not kept). Of the 120 ALL/HOM/VAR cells, it matched 119 within 1e-9 and the last,
+    meropenem allele ALL holdout, at 1.8e-6. n, feature counts and n_train were equal in every cell.
+
+**Caveats.**
+- The measured ceiling is a **lower bound**: a catalogue can under-call but never over-call.
+- HOM and VAR are subsets of ALL, fitted separately.
+- At allele grain an intrinsic allele (PDC-*, efflux components) can act as a lineage marker. Grain matters on ST155:
+  tobramycin scores 0.206 at allele grain and 0.896 at family grain.
+- ST155 has n = 99–207 with 11–76 R, so its CIs are wide. For amikacin, 11 R.
+
+**Next.**
+- When the new holdout and its retrained models land, rerun `card_rgi_pa.sh ceiling`, pointing `SPLITS`/`MODELS` at
+  them, and replace the tables above.
+- **On hold (David, 2026-11-30: "Hold on the ST check"):** which allele-grain determinants drive tobramycin's 0.206 on
+  ST155. Revisit on the new holdout.
+- **Hypotheses put to David, 2026-11-30 (not conclusions):**
+  - The fluoroquinolone match reflects gyrA T83I/D87N carrying most of the signal (T83I alone: 0.841, levofloxacin).
+  - CARD's carbapenem and β-lactam mutation models adding ~nothing (VAR 0.51–0.55) reflects resistance driven by loss
+    or regulation, which CARD cannot see.
+  - The tobramycin ST155 inversion is allele identities acting as lineage markers.
+- Not checked: whether the Kp CARD ceilings of record carry the untied-ULP error (see the estimator bullet).
+
+**Owns.**
+- `engine/ref_catalogues/{card_rgi,card_rgi_ceiling}.py`
+- `engine/ref_catalogues/pixi.toml`
+- `apps/pa/compare_card_ceiling_to_ft.py`
+- `apps/pa/scripts/card_rgi_pa.sh`
+
+---
+
 ## 4. Artifact dependency table
 
 Every shared artifact, once. **This is the table whose absence caused the drift this file exists to
@@ -4924,6 +5037,10 @@ correct.**
 | `$AMR/processed/paeruginosa/mic_bands/<drug>_mic_bands.csv` + `mic_band_summary.csv` | `apps/pa/mic_distance_bands` over `ast_tests_called.parquet` + `eucast_v15_breakpoints.csv` | `apps/pa/holdout_error_by_mic_distance`; the exclude-vs-multi-class-head decision | — (evidence only). Rebuilt if the breakpoint table or the labels change |
 | `$AMR/processed/{protein_sequences,esm}_with_pseudogenes/<Sample>_*` | `apps/pa/scripts/build_pa_embeddings_with_pseudogenes.sh` (extractor `--include-pseudogenes`) | Nuna PsA build; PsA integrated gradients; the rung-2 re-score on it (§3.9) | Every Nuna family assignment and attribution made on it (row order = `flat_index`) |
 | `$AMR/tools/ardap/<code sha7>_db<db sha7>/` (+ `PROVENANCE.txt`) | `apps/pa/scripts/install_ardap.sh` | the ARDaP run driver (§3.9) | Every ARDaP call made with it — the database pinned there is the catalogue |
+| `$AMR/raw/card/v<release>/` (`localDB`, `card.json`, `README.txt` with md5s) | `apps/pa/scripts/card_rgi_pa.sh setup` (CARD's latest release, `rgi load --local`) | every RGI run (§3.10) | Every RGI call made with it — the release is the catalogue |
+| `$AMR/processed/card_rgi/v<release>/<Sample>.rgi.{txt.gz,run.json}` (keyed by BioSample, shared across organisms) | `engine/ref_catalogues/card_rgi` (`card_rgi_pa.sh submit`) | `card_rgi collate` | That genome's row of `rgi_calls.parquet`; a run is redone only if its contigs md5, CARD or RGI version or flags change |
+| `$AMR/processed/paeruginosa_cabbage_v2/card_rgi/rgi_calls.parquet` (+ `rgi_genomes.csv`, `manifest.json`) | `card_rgi collate` | `engine/ref_catalogues/card_rgi_ceiling` (§3.10) | Every PsA CARD ceiling. Label-free: a new split does **not** invalidate it |
+| `$AMR/processed/paeruginosa_cabbage_v2/card_ceiling_psaonly_v2/` (`<drug>/card_determinant_lr_*`, `card_ceiling_scores_*`, `card_ceiling_summary.csv`, `ft_vs_card_ceiling.csv`) | `card_rgi_pa.sh ceiling` (`card_rgi_ceiling` → `apps/pa/compare_card_ceiling_to_ft`) | §3.10's numbers | Every §3.10 number. **Superseded whenever `cross_species_psaonly_v2/splits` or its models change** — rerun `card_rgi_pa.sh ceiling` |
 | `$AMR/processed/psaonly_mic/intervals/<drug>_mic_intervals.csv` (+ `mic_interval_summary.csv`, `mic_interval_conflicts.csv`) | `engine/ast_labels/mic_intervals` over `paeruginosa_cabbage_v2/ast_tests_called.parquet` + `cross_species_psaonly_v2/splits` | `finetune_amr --mic-table` (arms 0′, A, B) and `apps/pa/collect_mic_arms` | Every MIC arm. ⚠ Its cohort is the split tables': rebuild those and this is stale. Pinned per run by the md5 printed in each task's log |
 | `$AMR/processed/psaonly_mic/arm0_validate/<drug>_validate_scores.npz` | `engine/finetune/score_split` via `train_pa_mic_models.sh arm0-validate` (inference only over the incumbent's surviving `checkpoint-<step>`) | `apps/pa/collect_mic_arms --validate-scores`, to fit arm 0's logit temperature | — (calibration only). Without it arm 0's tempered calibration is NaN, never its raw number |
 | `$AMR/processed/psaonly_mic/models/<arm>/<drug>/{results.json,eval_scores*.npz,mic_sigma.json}` | `apps/pa/scripts/train_pa_mic_models.sh submit` → `finetune_amr --mic-objective` | `apps/pa/collect_mic_arms` → `models/mic_arm_metrics.csv` | — (results). The npz carries `mu`, `lo`, `hi` and `sigma` beside the usual `y_true`/`y_prob`, so existing readers work unchanged |
