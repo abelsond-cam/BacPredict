@@ -1,8 +1,14 @@
 # BacPredict — project state
 
-> **Last verified: 2026-11-29 @ `2b9847f`** (`main` — the merge of the two live lines).
+> **Last verified: 2026-11-30 @ `bd2ca94`** (`main`).
 >
-> **Verification scope, this pass (2026-11-29): the convergence onto `main` only. No number was re-verified.**
+> **Verification scope, this pass (2026-11-30): §3.9's ARDaP calls only.** Every number in its *A3–A5* bullet was
+> recomputed by an independent `verifier` from the raw batch tars and split tables (all match); the two headline
+> *CP-A probe* patterns (meropenem by MIC band, ST621) were recomputed in the main thread (match). Nothing else was
+> re-verified.
+>
+> **Previous pass (2026-11-29 @ `2b9847f`, the merge of the two live lines): the convergence onto `main` only. No
+> number was re-verified.**
 > This file is the merge of the two live lines' copies (`refactor/consolidate-engine` @ `eab4515` into
 > `feat/mic-censored-regression` @ `68dfa1d`, no conflicts). Checked this pass: §2's repo map against the tree
 > after the package moves (`src/archive/`, `src/bacpredict/gene_array_lasso/`, `apps/pa`, `apps/entero`) — every
@@ -4471,7 +4477,8 @@ PsA-specific AMR catalogue — mostly chromosomal SNPs, indels and gene loss —
 **(a)** a catalogue model on rung 2's holdout beside the fine-tunes (§3.8, v2 PsA-only), and **(b)** whether the
 fine-tunes' integrated-gradients attributions land on the catalogue's causal genes, and more strongly than on lineage
 markers, with gene identity from a Nuna v0.41 build on PsA. Drugs: the eight ARDaP shares with us (AMK, TOB, CIP,
-MEM, IPM, TZP, CAZ, FEP). **No number of record yet.**
+MEM, IPM, TZP, CAZ, FEP). **Numbers of record so far: the ARDaP calls themselves** (A3–A5 below, verified); no
+comparison number yet.
 
 - **ARDaP is a rule catalogue, not a fitted model** (read from the paper and `bin/AbR_reports.sh`): a drug is called R
   if any hit carries its `r` tag, else I if any carries `i`, else S; the summed weights ("Level") rank genomes. Two
@@ -4732,9 +4739,75 @@ MEM, IPM, TZP, CAZ, FEP). **No number of record yet.**
       the 722 carries, would be called clean.
     - Both agents told each other, 2026-11-29. Typing the 722 is proposed to David, not agreed.
 
-**Next.** The ESM-C array for the new store (31 tasks, queued) → `check` → P4 (rung-2 checkpoints scored on it);
-the full ARDaP calls (A3: `plan`, one canary batch, `submit`, `check`, then `python -m bacpredict.apps.pa.ardap_calls`);
-the read-vs-assembly concordance (A2b); then **the calls' report to David (CP-A) before anything reads them**.
+- **A3–A5: the calls of record, collated and reported (2026-11-30, `main` @ `bd2ca94`).** Artifacts:
+  `$AMR/processed/paeruginosa_cabbage_v2/ardap/db_8f113a9/{ardap_calls,ardap_hits,ardap_hit_tags}.parquet` (from the 91
+  `raw/batch_*.tar.gz`), the concordance run's beside `…/db_8f113a9_read_concordance/`, and the CP-A tables in
+  `…/db_8f113a9/report_cpa/` (`summary.md` + 14 CSVs). The report reads phenotypes from rung 2's split tables, **all
+  splits** — it describes the calls, it is not the comparison (E scores the holdout).
+  - **Complete:** `check` finds **9,044 / 9,044 genomes with a call table for all 10 catalogue drugs**, 0 missing; the
+    concordance run 20 / 20.
+  - **Collate fix** (`bd2ca94`): the catalogue's `ampD` loss rows (PA4522_a, _b) carry 2 tags (`CAZi, PIPi`) and 3
+    weights (`50,50,50`; the description also names TZP, which has no tag). The parser now pairs tags and weights by
+    position, as ARDaP's level code does (surplus weight dropped, a missing weight counts 0), and marks
+    `weight_count_mismatch`; 1,111 hit lines (527 + 584 genomes). No tag added. Status is unaffected (it uses tags only).
+  - **Call × phenotype, labelled genomes, all splits** (`report_cpa/confusion.csv`; P(call R | R) / P(call R | S) /
+    n labelled): AMK 0.588 / 0.043 / 6,314 · TOB 0.762 / 0.029 / 5,651 · CIP 0.780 / 0.069 / 7,183 · MEM 0.817 /
+    **0.237** / 7,739 · IPM 0.745 / 0.113 / 5,797 · TZP 0.561 / 0.164 / 6,167 · CAZ 0.570 / 0.130 / 7,492 · FEP
+    **0.496** / 0.066 / 5,365. Phenotype-R called S (`r_without_hit.csv`): FEP 0.472, TZP 0.392, AMK 0.335, CAZ 0.299,
+    IPM 0.240, TOB 0.225, CIP 0.207, MEM 0.183.
+  - **ARDaP's own table vs the call of record:** 22 (drug, status-pair) cells differ (`ardap_table.csv`), every one
+    with the rule more severe — the largest IPM R→S 2,316, TZP R→S 1,085, FEP R→S 886. **The tag defect is the whole
+    gap:** the verifier's rule *without* stripping tags reproduces ARDaP's own status in **90,440 of 90,440** genome ×
+    drug cells.
+  - **Reads vs assembly (A2b, 20 genomes):** 195 of 200 calls agree. The 5 that differ are in 2 genomes:
+    SAMN27923540 (oprD PA0958_a/_b loss in assembly only → MEM, IPM R; ResFinder `aac(6')-Ib11` in reads only → AMK,
+    TOB R) and SAMN33819349 (nuoF and tpx loss in assembly only → PIP R).
+  - **Independent recompute** (`verifier`, fresh code from the rule's definition and the raw tars + split tables; it
+    read none of `apps/pa/` nor the parquets): **matches on every number above** — the 10 × 3 call counts, all 24
+    confusion cells, all 22 ARDaP-table cells, the 5 read discordances, and oprD loss carriers (PA0958_a 3,096,
+    PA0958_b 3,201). Its scripts and tables: session scratchpad `cpa_probe/verifier_raw/`.
+  - **Catalogue quirks it found** (none changes a call): ResFinder lines have 5 fields; a few catalogue rows have gene
+    and locus swapped (`PA2491|mexS`, `PA3491|rnfC`) — **F-0 must not join on the locus field blindly**; `oprD Trp138*`
+    is tagged `IPMi, none`; `ecfX` loss is tagged `Speciation`; `PMBr` (not a catalogue drug) rides with `CSTr`;
+    2,288 lines carry `s` tags (weights −45/−50), which the rule ignores and Level counts.
+- **CP-A probes (2026-11-30): data-gathering, for David. Each pattern below is a hypothesis, not a finding.** Three
+  agents read the tars, the collated tables, `ast_tests_called.parquet` and cabbage_v2; outputs in the session
+  scratchpad `cpa_probe/{loss-routes,source-study,reads-vs-assembly}/`. The two headline patterns were recomputed in
+  the main thread with fresh code (match).
+  - **MEM's false R calls sit at the breakpoint.** MEM-S genomes by their highest MIC (mg/L, `ast_tests_called`):
+    **MIC 8: 480 / 836 called R; MIC 4: 289 / 597; ≤ 2: 205 / 2,395**. Rung 2 labels by EUCAST v15 (R > 8) with "I"
+    counted S; under CLSI (what ARDaP was built against) 8 is R and 4 is I. CAZ, whose two breakpoints coincide, shows
+    no such gradient. *Hypothesis:* much of MEM's P(call R | S) = 0.237 is a breakpoint difference, not a calling error.
+  - **The `portal_gff` excess (CAZ, IPM, TZP) is one clone.** Of `portal_gff` S genomes called R: CAZ 110 / 139, IPM
+    34 / 43, TZP 84 / 93 are **ST621**, almost all from PMID 41159557 (NCBI antibiogram / puffin, USA 2012–17); without
+    ST621, `portal_gff` runs 0.19 / 0.17 / 0.16, like the other sources. ST621 from other sources is called R as often.
+    Behind the calls: ResFinder `blaOXA-2` (tagged CAZ/IPM/MEM/PIP r) and `PA1923 Ala350Val` (catalogue "<PUTATIVE
+    VARIANT> <GWAS DERIVED>", TZP r), both near-fixed in ST621. *Hypothesis:* the tags mark the lineage, or ST621's
+    labels are borderline (IPM MIC 4 in 27 of 34) — these data cannot tell which.
+  - **oprD loss is mostly a frameshift or stop, not missing coverage.** 3,240 carriers: 2,435 functional only (snpEff
+    HIGH), 581 both, 224 coverage only; R fraction barely moves by route (MEM 0.70–0.76, IPM 0.93–0.94; non-carriers
+    0.26 / 0.43). A replay of both routes reproduces all 56,106 loss hits in the cohort exactly. The coverage route
+    counts any zero-depth run (no minimum length; median 410 runs a genome, 66 of them 1 bp). *Hypotheses:* some
+    functional calls are not loss of function (`Gln402fs` extends the protein; close frameshift pairs keep it full
+    length); MEM-S oprD carriers (859) outnumber IPM-S (141) because oprD loss alone often leaves MEM below the EUCAST
+    breakpoint.
+  - **Bakta cannot name oprD.** It labels **12–18 OprD-family paralogues per genome `gene=oprD`** (v1.9.4, DB v5.1;
+    750 genomes sampled, PAO1 OprD found by 5-mer containment instead). Gene identity for F needs Nuna, not Bakta's
+    symbol. All 20 sampled genomes with > 90 % of oprD at zero depth have no oprD CDS at all.
+  - **ARDaP's Global studies:** only 6 of their 12 PMIDs have any *Pseudomonas* BioSample in cabbage_v2 (890 genomes,
+    mostly 25367914 and 32048461). P(call R | R) is higher there for AMK, FEP, TZP; P(call R | S) is not lower.
+  - **Reads vs assembly: each mode misses things the other sees** (the 20 concordance genomes; contigs aligned to
+    PAO1, Bakta read). In SAMN27923540 oprD is split across two contigs exactly at the "frameshift" codon, with
+    multi-copy termini — *hypothesis:* an inserted element, which assembly mode reports as a junction frameshift and
+    read mode cannot see (ARDaP calls no insertions); that genome is phenotype MEM R and IPM R. mexR in SAMN27923678
+    shows the same pattern. The same genome's `aac(6')-Ib11` sits on a 655-bp contig and is found only from reads
+    (TOB R; AMK S). Assembly-only coverage losses (pctB, PA0262, tpx) fall on short contigs, contig ends and collapsed
+    paralogues (pctA/pctB); *hypothesis:* ART's 500-bp fragments under-sample them. ARDaP's read-mode depth is not
+    recorded; one MiSeq genome had only 546 k read pairs (~12×), below the 1 M-pair subsample.
+
+**Next.** The ESM-C array for the new store (31 tasks, queued) → `check` → P4 (rung-2 checkpoints scored on it).
+**CP-A: David reviews the calls** (the report and the probes above) before anything reads them — then A2 (the one-hot
+arm) and E.
 D2 (the baseline over the 1,225, from `esm_with_pseudogenes/`) waits for that store's `check`; D3 (GPU smoke) after it.
 **For David:** how to stage the read-mode run (cost above); whether to MLST-type the 722 ARDaP-seen genomes outside our
 cohort; and whether the D1 attribution cohorts move from rung 2's random holdout to the ST-disjoint one.
@@ -4764,7 +4837,8 @@ cohort; and whether the D1 attribution cohorts move from rung 2's random holdout
     - Read from `…/ardap/db_8f113a9/raw/batch_0000.tar.gz`.
   - **Under ARDaP master's own call table** (the tag defect), oprD loss gives MEM R but IPM S. In the canary: MEM R
     70, IPM R 11.
-  - For CP-A.
+  - Over the whole cohort the routes are counted under *CP-A probes* above (oprD: 2,435 functional only, 581 both,
+    224 coverage only).
 
 **Owns.** `apps/pa/scripts/{install_ardap.sh,build_pa_embeddings_with_pseudogenes.sh,run_ardap_catalogue_calls.sh,
 ardap_batch_task.sh}`; `apps/pa/ardap_calls.py`; `apps/pa/ardap_calls_report.py`; `apps/pa/stage_ena_reads.py`;
