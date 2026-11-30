@@ -58,7 +58,14 @@ def catalogue_drugs(ardap_dir: Path) -> pd.DataFrame:
 
 
 def parse_hits(sample: str, text: str) -> list[dict]:
-    """``<Sample>.AbR_output.final.txt`` → one dict per hit (tags stripped, weights as floats)."""
+    """``<Sample>.AbR_output.final.txt`` → one dict per hit (tags stripped, weights as floats).
+
+    Tags and weights pair by position, as ARDaP's own level code pairs them (``split($4, d, ","); split($5, s, ",")``
+    then ``s[x]`` for ``d[x]``): a weight with no tag is dropped and a tag with no weight weighs 0. The paper-era
+    catalogue has one such entry, ``ampD`` loss (``PA4522_a`` and ``_b``), tagged ``CAZi, PIPi`` but weighted
+    ``50,50,50`` — its description also names TZP, which carries no tag and so is not called. Such hits are marked
+    ``weight_count_mismatch``; no tag is added.
+    """
     hits = []
     for line in text.splitlines():
         if not line.strip() or line.startswith(NO_HITS):
@@ -70,8 +77,8 @@ def parse_hits(sample: str, text: str) -> list[dict]:
         weights = [w.strip() for w in weights_raw.split(",") if w.strip()]
         if tags == ["None"]:
             tags, weights = [], []
-        if len(tags) != len(weights):
-            raise ValueError(f"{sample}: {len(tags)} tags but {len(weights)} weights in {line!r}")
+        mismatch = len(tags) != len(weights)
+        weights = (weights + ["0"] * len(tags))[: len(tags)]
         source = "resfinder" if gene == "Resfinder" else "catalogue"
         if source == "resfinder":
             hit_class = "acquired"
@@ -82,7 +89,8 @@ def parse_hits(sample: str, text: str) -> list[dict]:
         hits.append({"Sample": sample, "gene": locus if source == "resfinder" else gene,
                      "locus": "" if source == "resfinder" else locus, "variant": variant,
                      "tags": tags, "weights": [float(w) for w in weights], "description": description,
-                     "source": source, "hit_class": hit_class, "natural_variation": not tags})
+                     "source": source, "hit_class": hit_class, "natural_variation": not tags,
+                     "weight_count_mismatch": mismatch})
     return hits
 
 

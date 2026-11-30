@@ -95,9 +95,15 @@ def test_every_genome_has_every_drug_and_natural_variation_is_untagged(run):
     assert not tags.merge(nv[["Sample", "gene", "locus", "variant"]]).shape[0]
 
 
-def test_parse_hits_rejects_tag_weight_mismatch():
-    with pytest.raises(ValueError, match="2 tags but 1 weights"):
-        parse_hits("S", "oprD|PA0958|loss|MEMr, IPMr|100|desc\n")
+def test_parse_hits_pairs_tags_and_weights_by_position_as_ardap_does():
+    # the paper-era catalogue's ampD loss row: two tags, three weights → the surplus weight is dropped
+    (h,) = parse_hits("S", "ampD|PA4522_b|loss|CAZi, PIPi|50,50,50|<PUTATIVE> names CAZ, PIP, TZP\n")
+    assert (h["tags"], h["weights"], h["weight_count_mismatch"]) == (["CAZi", "PIPi"], [50.0, 50.0], True)
+    # a tag with no weight weighs 0 (ARDaP's s[x]+0); the tag still calls
+    (h,) = parse_hits("S", "oprD|PA0958|loss|MEMr, IPMr|100|desc\n")
+    assert (h["tags"], h["weights"], h["weight_count_mismatch"]) == (["MEMr", "IPMr"], [100.0, 0.0], True)
+    (h,) = parse_hits("S", "oprD|PA0958|loss|MEMr, IPMr|100,100|desc\n")
+    assert not h["weight_count_mismatch"]
     assert parse_hits("S", "No antibiotic resistance identified in S\n") == []
 
 
