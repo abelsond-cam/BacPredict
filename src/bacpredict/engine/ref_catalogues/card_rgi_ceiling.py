@@ -55,6 +55,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from sklearn.metrics import average_precision_score, roc_auc_score
 
 from bacpredict.engine.ref_catalogues.base import score_onehot_frame
 from bacpredict.engine.ref_catalogues.card_rgi import md5
@@ -150,27 +151,49 @@ def onehot(det: pd.DataFrame, universe: list[str]) -> pd.DataFrame:
     return oh.reindex(index=universe, fill_value=0)
 
 
+TIE_DECIMALS = 12
+
+
+def tie_exact_metrics(y: np.ndarray, p: np.ndarray) -> tuple[float, float]:
+    """AUROC and AUPRC with probabilities rounded to :data:`TIE_DECIMALS`, so equal evidence is an exact tie.
+
+    A one-hot fit gives every genome with the same determinant profile the same probability in exact arithmetic,
+    but not always in floating point: on CSD3 (OpenBLAS, SkylakeX kernels) identical rows came back one ULP apart
+    (gap 5.6e-17), and AUROC then ordered those genomes arbitrarily instead of tying them — up to 0.0046 AUROC in 10
+    of 160 PsA cells. Rounding far below any real difference between profiles restores the ties. NaN for a
+    single-class set.
+    """
+    p = np.round(np.asarray(p, dtype=float), TIE_DECIMALS)
+    y = np.asarray(y, dtype=int)
+    if not 0 < y.sum() < len(y):
+        return float("nan"), float("nan")
+    return float(roc_auc_score(y, p)), float(average_precision_score(y, p))
+
+
 def _score_both(frame: pd.DataFrame, label_map: dict, train: list, holdout: list, st: list,
                 probs: list | None = None, row: str = "") -> dict:
     """Held-out and held-out-ST AUROC/AUPRC of one one-hot frame (fit on ``train`` in both).
 
-    With ``probs`` (a list), appends one ``{row, split, Sample, y_true, y_prob}`` record per scored genome.
+    The fit is the shared primitive's (:func:`score_onehot_frame`); the metrics are recomputed tie-exact from its
+    per-genome probabilities (:func:`tie_exact_metrics`). With ``probs`` (a list), appends one
+    ``{row, split, Sample, y_true, y_prob}`` record per scored genome, ``y_prob`` rounded as scored.
     """
-    keep = probs is not None
-    ho = score_onehot_frame(frame, label_map, train, holdout, return_probs=keep)
-    sto = score_onehot_frame(frame, label_map, train, st, return_probs=keep) if st else None
-    if keep:
-        for split, res in (("holdout", ho), ("holdout_st", sto)):
-            for smp, pr in (res or {}).get("eval_prob", {}).items():
-                probs.append({"row": row, "split": split, "Sample": smp, "y_true": label_map[smp], "y_prob": pr})
-    nan = float("nan")
-    return {
-        "mut_auroc": ho["auroc"]["mean"] if ho else nan, "mut_auroc_sd": 0.0,
-        "mut_auprc": ho["auprc"]["mean"] if ho else nan, "mut_auprc_sd": 0.0,
-        "n_eval": ho["n_eval"] if ho else 0, "n_train": ho["n_train"] if ho else 0,
-        "st_auroc": sto["auroc"]["mean"] if sto else nan, "st_auprc": sto["auprc"]["mean"] if sto else nan,
-        "n_eval_st": sto["n_eval"] if sto else 0,
-    }
+    out = {"mut_auroc_sd": 0.0, "mut_auprc_sd": 0.0}
+    for split, ids, pre in (("holdout", holdout, "mut"), ("holdout_st", st, "st")):
+        res = score_onehot_frame(frame, label_map, train, ids, return_probs=True) if ids else None
+        e = list(res["eval_prob"]) if res else []
+        y = np.array([label_map[s] for s in e], dtype=int)
+        p = np.round(np.array([res["eval_prob"][s] for s in e], dtype=float), TIE_DECIMALS) if res else np.array([])
+        auroc, auprc = tie_exact_metrics(y, p) if res else (float("nan"), float("nan"))
+        out |= {f"{pre}_auroc": auroc, f"{pre}_auprc": auprc}
+        if split == "holdout":
+            out |= {"n_eval": len(e), "n_train": res["n_train"] if res else 0}
+        else:
+            out["n_eval_st"] = len(e)
+        if probs is not None:
+            probs.extend({"row": row, "split": split, "Sample": s, "y_true": int(t), "y_prob": float(q)}
+                         for s, t, q in zip(e, y, p, strict=True))
+    return out
 
 
 def score_drug(det: pd.DataFrame, meta: pd.DataFrame, genomes: set[str], split_table: Path, drug: str, *,

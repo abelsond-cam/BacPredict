@@ -16,6 +16,7 @@ from bacpredict.engine.ref_catalogues.card_rgi_ceiling import (
     features_for_drug,
     onehot,
     score_drug,
+    tie_exact_metrics,
 )
 
 
@@ -114,3 +115,12 @@ def test_score_drug_refuses_a_labelled_genome_with_no_rgi_run(tmp_path):
     det = determinant_table(calls, "allele")
     with pytest.raises(ValueError, match="no RGI run"):
         score_drug(det, feature_meta(det), genomes - {"S005"}, table, "meropenem")
+
+
+def test_one_ulp_apart_is_a_tie():
+    y = np.array([1, 0, 1, 0])
+    a = 0.4217243683053980
+    p = np.array([a, np.nextafter(a, 1.0), 0.9, 0.1])  # the two middle genomes carry the same evidence
+    auroc, _ = tie_exact_metrics(y, p)
+    assert auroc == 0.875  # tied pair scores 0.5, not 0 or 1
+    assert np.isnan(tie_exact_metrics(np.array([1, 1]), np.array([0.2, 0.3]))[0])
