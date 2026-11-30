@@ -19,6 +19,15 @@ for a clean comparison if *any* of its genomes is in ARDaP's data.
 A genome is ARDaP's if **either** key says so. Neither key alone is sound and the union is still a lower
 bound — which is why the fourth stratum below exists rather than being quietly folded into "clean".
 
+**Both keys only see ARDaP through genomes we hold.** 722 of the 2,038 BioSamples ARDaP's studies name are
+outside this cohort, so neither key can attach them to an ST and an ST can look clean here while one of
+ARDaP's own isolates carries it. ``--out-of-cohort-sts`` closes that: it takes the STs of those genomes, typed
+by ``apps/pa/scripts/type_ardap_out_of_cohort_genomes.sh`` with the same ``mlst`` and scheme as the cohort's
+own, and counts them into the ST they belong to before the stratum is decided. Without it ``clean`` is an
+upper bound, which matters because ``--prefer-holdout-sts`` acts when the holdout is **drawn**: a preferred ST
+that later turns out dirty cannot be swapped out without re-splitting (David, 2026-11-30). The residual after
+it is the genomes that could not be typed at all, which the run reports.
+
 **Four strata, per ST.** ``ardap_global`` (a genome of it is in the tuning set) · ``ardap_validation`` (none in
 the tuning set, but one is an ARDaP validation isolate) · ``clean`` (no genome in either, **and every genome
 attributable to some study**) · ``unattributed`` (no genome in either, but at least one we cannot place at
@@ -98,8 +107,15 @@ def classify_genomes(studies: pd.DataFrame, cohort: pd.DataFrame) -> pd.DataFram
     return df
 
 
-def strata_by_st(genomes: pd.DataFrame, st_of: dict[str, str]) -> pd.DataFrame:
-    """Per ST → one row of :data:`STRATA` with the counts behind it, for the STs that have eligible genomes."""
+def strata_by_st(genomes: pd.DataFrame, st_of: dict[str, str],
+                 out_of_cohort: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Per ST → one row of :data:`STRATA` with the counts behind it, for the STs that have eligible genomes.
+
+    ``out_of_cohort`` (``st_key, n_genomes, n_global, n_validation``) is the ARDaP-seen genomes this cohort does
+    not hold, typed separately. Their counts decide the stratum alongside the cohort's own, so an ST ARDaP
+    touched only outside the cohort is not called clean. An out-of-cohort ST with no eligible genome here has
+    no row to demote and is simply absent.
+    """
     df = genomes[genomes["Sample"].isin(st_of)].copy()
     df["st_key"] = df["Sample"].map(st_of)
     g = df.groupby("st_key").agg(
@@ -107,9 +123,17 @@ def strata_by_st(genomes: pd.DataFrame, st_of: dict[str, str]) -> pd.DataFrame:
         n_unattributable=("attributable", lambda s: int((~s).sum())),
         studies=("by_project", lambda v: ";".join(sorted({x for xs in v for x in xs}))),
     ).reset_index()
+    oc = (out_of_cohort if out_of_cohort is not None else
+          pd.DataFrame(columns=["st_key", "n_genomes", "n_global", "n_validation"]))
+    oc = oc.rename(columns={"n_genomes": "n_out_of_cohort", "n_global": "n_out_of_cohort_global",
+                            "n_validation": "n_out_of_cohort_validation"})
+    cols = ["n_out_of_cohort", "n_out_of_cohort_global", "n_out_of_cohort_validation"]
+    g = g.merge(oc[["st_key", *cols]], on="st_key", how="left")
+    g[cols] = g[cols].astype("float64").fillna(0).astype(int)  # an empty merge gives object dtype
     g["stratum"] = [
-        "ardap_global" if ng else "ardap_validation" if nv else "unattributed" if nu else "clean"
-        for ng, nv, nu in zip(g.n_global, g.n_validation, g.n_unattributable, strict=True)
+        "ardap_global" if ng + og else "ardap_validation" if nv + ov else "unattributed" if nu else "clean"
+        for ng, og, nv, ov, nu in zip(g.n_global, g.n_out_of_cohort_global, g.n_validation,
+                                      g.n_out_of_cohort_validation, g.n_unattributable, strict=True)
     ]
     return g.sort_values(["stratum", "n_genomes"], ascending=[True, False]).reset_index(drop=True)
 
@@ -122,6 +146,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     ap.add_argument("--qc", type=Path, required=True, help="genome_qc.csv (Sample, mlst_scheme, st)")
     ap.add_argument("--eligible", type=Path, default=None,
                     help="restrict to these genomes (a CSV with a Sample column); default is every QC row")
+    ap.add_argument("--out-of-cohort-sts", type=Path, default=None,
+                    help="ardap_out_of_cohort_sts.tsv (st_key, n_genomes, n_global, n_validation): the STs of "
+                         "ARDaP-seen genomes this cohort does not hold. Without it `clean` is an upper bound")
     ap.add_argument("--out-dir", type=Path, required=True)
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -135,12 +162,19 @@ def main(argv: Sequence[str] | None = None) -> None:
     # the SAME keying the splitter uses, so an st_key here is an st_key there
     st_of = dict(zip(qc["Sample"], _st_keys(qc["mlst_scheme"], qc["st"]), strict=True))
 
+    oc = None
+    if args.out_of_cohort_sts is not None:
+        oc = pd.read_csv(args.out_of_cohort_sts, sep="\t", comment="#",
+                         dtype={"st_key": str, "n_genomes": int, "n_global": int, "n_validation": int})
+        logger.info("%d out-of-cohort STs (%d genomes, %d in ARDaP's tuning set) from %s",
+                    len(oc), int(oc.n_genomes.sum()), int(oc.n_global.sum()), args.out_of_cohort_sts)
+
     genomes = classify_genomes(studies, cohort)
     missing = sorted(set(st_of) - set(genomes["Sample"]))
     if missing:
         logger.warning("%d genomes have an ST but no cohort row, so nothing can attribute them: %s",
                        len(missing), missing[:5])
-    table = strata_by_st(genomes, st_of)
+    table = strata_by_st(genomes, st_of, oc)
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     out = args.out_dir / "ardap_st_strata.tsv"
@@ -159,6 +193,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     for key in ("by_project", "by_pmid", "by_name"):
         n = int(in_cohort[key].str.len().gt(0).sum())
         print(f"  reached by {key:<11}: {n} genomes")
+    if oc is not None:
+        demoted = int((table.n_global.eq(0) & table.n_out_of_cohort_global.gt(0)).sum())
+        demoted_v = int((table.n_global.eq(0) & table.n_out_of_cohort_global.eq(0)
+                         & table.n_validation.eq(0) & table.n_out_of_cohort_validation.gt(0)).sum())
+        print(f"\nout-of-cohort genomes moved {demoted} STs into ardap_global and {demoted_v} into "
+              f"ardap_validation that the cohort's own genomes alone would have left clean")
     print("\nper stratum:")
     print(table.groupby("stratum").agg(n_sts=("st_key", "size"), n_genomes=("n_genomes", "sum")).to_string())
     print(f"\nwrote {out}")
