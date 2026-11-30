@@ -3632,6 +3632,41 @@ silently comparing different sets.
     becomes the v2 supervisor** (`exec`, so there is one task and one captured log). Without that the v2 jobs
     would have run a single 12 h segment and stopped unfinished — the same failure the v1 supervisor exists to
     prevent, which was easy to miss because v1's supervisor was started by hand.
+- **The *Acinetobacter* genome build — the train-only genomes of the Pseudomonadales arm** (2026-11-29/30;
+  verified 2026-11-30 against the artifacts named, at worktree `acineto-f32bc48`). Cohort
+  `$AMR/processed/pseudomonadales_cabbage_v2/cohort.csv` (7,522 BioSamples; why this cohort, and the two label
+  questions, in the header of `apps/pa/scripts/build_acinetobacter_genomes.sh`). Wrappers:
+  `build_acinetobacter_genomes.sh` → `annotate_acinetobacter_genomes.sh` → `build_acinetobacter_embeddings.sh`.
+  - **Contigs + QC — done.** `genomes/genome_manifest.csv`: 7,508 to build (3,956 ATB · 3,348 NCBI GenBank ·
+    204 shovill), 14 dropped (8 below min depth, 6 single-end only); 7,506 built, 2 failed. `genomes/genome_qc.csv`
+    (md5 `e955374e…`): **7,423 pass** ATB's HQ rules (fails: contamination 70, contigs 22, completeness 12, build 2,
+    N50 1) → `genomes/embedding_input_unfiltered.csv` (md5 `dbd205e7…`, 7,423 rows). Collate ran in **report**
+    mode, so no genome is dropped on species and `embedding_input.csv` is deliberately not written.
+  - **Species — reported, not filtered.** skani against a **DRAFT panel for David**,
+    `apps/pa/acinetobacter_species_reference_panel.tsv`: one NCBI reference genome per species the cohort names
+    (24). It replaced Enterobacterales' panel, which held no *Acinetobacter* reference; the shared engine's
+    panel-equality check now applies only to a cohort that reuses a built genome (this one reuses none).
+    `genomes/species_crosstab.csv` (md5 `cc3bb0ec…`): of 7,141 built genomes labelled *A. baumannii*, 7,061 are
+    called *A. baumannii*, 29 *A. pittii*, 25 *A. nosocomialis*, 19 `unknown` (9 with no skani hit at all, i.e.
+    below ~80 % ANI to every *Acinetobacter* reference), and 7 as five other species. Every row with its ANI quantiles is in
+    the file. **What to do with these is David's** — they are in the embedding input as things stand.
+  - **MLST** `abaumannii_2` (Pasteur): ST typed for 7,172 of the 7,423 passing genomes (`-` for 251: 129 called
+    *A. baumannii*, 122 other species, which the scheme is not for).
+  - **Annotation — in flight.** BakRep's GFF3 ingested for 3,664 genomes, 20 refused (contigs renamed) →
+    `genomes/bakta/ingest_status.tsv`. Our Bakta (the §3.6 fingerprint) on the other 3,822
+    (`v2-acineto-bakta-planned`, job `42211256`, 956 tasks of 4, ~34 min each, the queue runs ~30–45 at once) and the
+    20 refused (`42215015`). Started on every built genome before QC existed; 38 of the 3,822 then failed QC (read against
+    `genome_qc.csv`).
+  - **ESM-C — in flight, in rounds.** As v2's Enterobacterales (David, 2026-11-22): genomes whose annotation has
+    finished are embedded while the rest annotate. Round 1: `genomes/preqc_annotated.csv` (3,927) →
+    `bakta_annotation_preqc_annotated.csv` → proteins (11 min) → check-proteins → `v2-acineto-esm-embeddings`
+    job `42222627` (14 tasks of ≤281, ampere, 4 h wall). 45 of those 3,927 fail QC and are embedded anyway; the final cohort table leaves them out. Shared flat stores `$AMR/processed/{protein_sequences,esm}`.
+  - **Next.** Further rounds as Bakta finishes (`annotated` with `ANNOTATED_FROM`, collate, proteins,
+    check-proteins, submit — a round can start only after the previous ESM array is done); then the final
+    `collate` of `embedding_input_unfiltered.csv` → `bakta_annotation_embedding_input_unfiltered.csv` (the
+    embedding wrapper's default) and `check`. **Training needs labels, and the labels need David** — EUCAST v15
+    has no *Acinetobacter* breakpoint at any rank: (1) the origin of the log₂-MIC interval tables, (2) whether
+    bare R/S calls are kept (asserting a breakpoint) or dropped (−11,303 of *A. baumannii*'s 22,972 labels).
 
 **Numbers of record — two resume defects, found before any job started, fixed at `7c366ba`.** Every
 cross-species drug needs two to four wall segments, so resume is on the critical path rather than a contingency.
