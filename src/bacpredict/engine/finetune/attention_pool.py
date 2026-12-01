@@ -428,8 +428,10 @@ class BacformerAttnPoolForGenomeClassification(nn.Module):
         num_labels, freeze_backbone, attn_dim, dropout, panel_mode, panel_dim, pool_type, num_heads
             Forwarded to :meth:`__init__`.
         **load_kwargs
-            Passed through to ``from_pretrained`` (e.g. ``dtype="auto"`` so a
-            CPU smoke stays fp32 while GPU runs in bf16).
+            Passed through to ``from_pretrained``. ⛔ Always pass an explicit ``dtype``
+            (``torch.bfloat16`` for every deployed arm) — never ``dtype="auto"``, which reads
+            ``config.torch_dtype`` and resolves to **fp32** for Bacformer-large. The "CPU smoke
+            stays fp32, GPU runs bf16" behaviour this once documented never existed.
 
         Returns
         -------
@@ -458,8 +460,10 @@ class BacformerAttnPoolForGenomeClassification(nn.Module):
             num_heads=num_heads,
             config=full.config,
         )
-        # Match the freshly-built modules to the backbone dtype (dtype="auto" ⇒ bf16
-        # on GPU), so the pooled bf16 hidden states feed dtype-compatible Linears.
+        # Match the freshly-built modules to whatever dtype the backbone actually loaded in, so the
+        # pooled hidden states feed dtype-compatible Linears. (This comment used to claim
+        # `dtype="auto"` gives bf16 on GPU. It does not — it reads config.torch_dtype, which is fp32.
+        # The caller now states the dtype outright; this line only propagates it.)
         backbone_dtype = next(backbone.parameters()).dtype
         model.pool.to(dtype=backbone_dtype)
         model.norm.to(dtype=backbone_dtype)

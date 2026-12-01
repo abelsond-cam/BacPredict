@@ -314,18 +314,24 @@ def run(
         print(f"WARNING: Could not inspect sample: {e}")
 
     # Master-weight precision — mirrors bacpredict.engine.finetune.finetune_amr. bf16 (default) is the
-    # deployed AST setting, where it beat fp32 by ~7pp AUROC on TB rifampin in a controlled A/B. fp32
-    # keeps the native from_pretrained weights, which is what dtype="auto" resolved to for this model —
+    # deployed AST setting, where it beat fp32 by **7.4 pp of holdout AUROC** on TB rifampicin in a
+    # three-arm controlled A/B (0.9672 vs 0.8929; PROJECT_STATE.md §3.1). fp32 keeps native weights —
     # the underperforming pre-b047ed8 / CSD3 condition that produced every 2026-05 iso-source result.
     # The bf16 AMP autocast on GPU (TrainingArguments "bf16") is unchanged either way, so fp32-vs-bf16
     # isolates exactly the master-weight cast (fp32 also re-enables CPU Stage-A smokes).
+    #
+    # ⛔ The dtype is STATED, never `dtype="auto"`. "auto" reads config.torch_dtype, which is fp32 for
+    # Bacformer-large, so it loaded the losing precision and was rescued only by the cast below — a
+    # load-bearing accident. The cast stays as a guard for the freshly-initialised head.
+    load_dtype = torch.bfloat16 if precision == "bf16" else torch.float32
+    print(f"Load dtype (explicit, from --precision {precision}): {load_dtype}")
     bacformer_model = AutoModelForSequenceClassification.from_pretrained(
         model_name_or_path,
         num_labels=1,
         problem_type="binary_classification",
         return_dict=True,
         trust_remote_code=True,
-        dtype="auto",
+        dtype=load_dtype,
     )
     if precision == "bf16":
         bacformer_model = bacformer_model.to(torch.bfloat16)

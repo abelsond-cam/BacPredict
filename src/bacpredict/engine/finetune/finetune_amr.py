@@ -930,14 +930,23 @@ def run(
         print(f"WARNING: Could not inspect sample: {e}")
 
     # Load model (AutoModelForSequenceClassification loads BacformerLargeForGenomeClassification via auto_map).
-    # The model is cast to bf16 master weights below — the proven, gold-standard setting for the deployed
-    # AST models (Kp finetune AUROC 0.99); both organisms train identically. (bf16 weights mean CPU Stage-A
+    # The model LOADS in bf16 master weights — the proven, gold-standard setting for the deployed AST
+    # models (Kp finetune AUROC 0.99); both organisms train identically. (bf16 weights mean CPU Stage-A
     # smokes don't run — do Stage A on GPU.)
     # On resume, load weights from the checkpoint directly (avoids a wasted base-model pull
     # before the trainer would overwrite them anyway).
     load_from = resume_from_checkpoint or model_name_or_path
     if resume_from_checkpoint:
         print(f"Resume mode: loading model weights from {resume_from_checkpoint}")
+
+    # ⛔ ALWAYS state the load dtype. Never `dtype="auto"`, and never leave it unstated for the cast
+    # below to repair. "auto" reads config.torch_dtype, which is fp32 for Bacformer-large, so it loads
+    # the precision measured at 7.4 pp of holdout AUROC worse on TB rifampicin (PROJECT_STATE.md §3.1).
+    # Both branches were correct only because the cast below happened to follow them — and the attention
+    # branch's own comment asserted the opposite ("auto => bf16 on GPU"), so the belief had already
+    # drifted from the behaviour. Stating it makes the dtype a decision rather than a side effect.
+    load_dtype = torch.bfloat16 if precision == "bf16" else torch.float32
+    print(f"Load dtype (explicit, from --precision {precision}): {load_dtype}")
 
     if pooling == "attention":
         # Reuse the pretrained BacformerLarge backbone (contig-aware embeddings +
@@ -952,7 +961,7 @@ def run(
             attn_dim=attn_dim,
             panel_mode=panel_mode,
             panel_dim=panel_dim if use_panel else 9,
-            dtype="auto",
+            dtype=load_dtype,
         )
     else:
         print("Pooling: mask-normalised mean (stock genome head)")
@@ -971,17 +980,23 @@ def run(
             problem_type="binary_classification",
             return_dict=True,
             trust_remote_code=True,
+            dtype=load_dtype,
             **hub_kwargs,
         )
         if freeze_encoder:
             for param in bacformer_model.bacformer.parameters():
                 param.requires_grad = False
 
-    # Master-weight precision. bf16 (default, the deployed AST setting) casts here — applied uniformly to
-    # the stock head and the attention-pool wrapper. fp32 keeps the native fp32 weights from_pretrained,
-    # matching the pre-b047ed8 / CSD3 dtype="auto" condition; the bf16 AMP autocast on GPU
-    # (TrainingArguments "bf16") is unchanged either way, so fp32-vs-bf16 isolates exactly that one commit
-    # (fp32 also re-enables CPU Stage-A smokes).
+    # Master-weight precision. The load above already materialises `load_dtype`, so this cast is now a
+    # no-op kept deliberately as a belt-and-braces guard: it also catches the freshly-initialised
+    # classifier head and, on the attention branch, the pool/norm/out_proj built after the backbone.
+    # fp32 keeps native fp32 weights, matching the pre-b047ed8 / CSD3 condition; the bf16 AMP autocast on
+    # GPU (TrainingArguments "bf16") is unchanged either way, so fp32-vs-bf16 isolates exactly that one
+    # commit (fp32 also re-enables CPU Stage-A smokes). Stating the dtype at load is bitwise identical to
+    # the load-then-cast path it replaces for every tensor read FROM the checkpoint (verified through the
+    # real from_pretrained path; fp32→bf16 is round-to-nearest either way). The classifier head is freshly
+    # initialised rather than read, so it is random under both — nothing downstream depends on it, but a
+    # new run is not bit-comparable to one from before this change.
     if precision == "bf16":
         bacformer_model = bacformer_model.to(torch.bfloat16)
 
