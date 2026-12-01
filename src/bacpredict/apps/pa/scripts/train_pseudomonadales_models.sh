@@ -286,25 +286,33 @@ submit)
     md5=$(md5sum < "$SPLITS/split_manifest.json" | cut -d' ' -f1)
     sha=$(git -C "$array_repo" rev-parse HEAD)
     # ⚠ ONE WALL FOR TEN DRUGS IS THE WORST OF BOTH (bacpredict-43, 2026-12-01, who owns the comparator arms):
-    # too long for the eight small-ratio drugs to schedule well, too short for the one that genuinely needs the
-    # time. This arm's train set is 1.35x (aztreonam) to 2.67x (imipenem) the comparator's -- read off the written
-    # tables, because each drug has its own cohort -- so the drugs are banded and each band is its own array.
+    # too long for the small drugs to schedule well, too short for the big ones. So each band is its own array.
     #
-    # The basis, measured, with its limits stated. sacct on the ONLY timed runs (42045861/42045862, five drugs,
-    # random split, mic_only arms): all ten COMPLETED under 12 h, slowest 11:34:55, a steady 4.7-5.1 s/step.
-    # Scaling that linearly gives aztreonam ~15.7 h and imipenem ~31.0 h. THREE REASONS IT IS NOT A PREDICTION:
-    # those runs covered five drugs and imipenem -- the worst ratio -- was not among them, so its band is an
-    # extrapolation onto a drug with no baseline; they ran on the random split, not this one; and they trained
-    # mic_only cells while this arm keeps the bare R/S calls, 14-26% more cells per epoch. It is an UPPER bound in
-    # one direction only: more data often converges in fewer EPOCHS, and patience counts evaluations, not steps.
-    # Hence bands with real margin on the drugs that have none, rather than one number applied to everything.
+    # ⚠ BAND BY ABSOLUTE TRAIN SIZE, NOT BY THE RATIO TO THE COMPARATOR. An earlier version of this script banded
+    # on the ratio, which is wrong: runtime is steps x s/step, steps_per_epoch tracks the ABSOLUTE number of
+    # training genomes, and the ratio says only how much bigger this arm is than the one it is compared against.
+    # Levofloxacin is the counter-example that makes it concrete -- ratio 2.27, which put it in the top band, but
+    # only 6,153 training genomes, one of the SMALLEST here, because its PsA-only cohort is small (2,710).
+    #
+    # The basis, measured on this arm's own hardware and config: the Stage A smoke ran 200 steps in 1,000 s =
+    # 5.0 s/step, inside bacpredict-43's independently measured 4.7-5.1 s/step on the comparator. s/step is
+    # therefore NOT the uncertainty; total STEPS is, since that is steps_per_epoch x epochs-to-early-stop.
+    # Anchor: their timed runs (42045861/42045862) used 5,750-8,250 steps and all ten COMPLETED under a 12 h wall,
+    # slowest 11:34:55, on PsA-only cohorts of ~3,500-4,900 training genomes. Taking the SLOWEST of those against
+    # its own train size gives ~8.4 s per training genome for a whole run; a further 1.25x covers this arm keeping
+    # the bare R/S calls (more cells per epoch than their mic_only arms). That projects, per drug:
+    #   MEM 10,718 -> ~31 h | IPM 9,765 -> ~29 h | CIP 9,617 -> ~28 h | AMK 9,402 -> ~27 h | CAZ 9,139 -> ~27 h
+    #   FEP 6,811 -> ~20 h  | TZP 6,537 -> ~19 h | LVX 6,153 -> ~18 h | TOB 5,902 -> ~17 h | ATM 4,603 -> ~13 h
+    # It is a conservative UPPER bound in one direction only -- more data often converges in fewer EPOCHS, and
+    # patience counts evaluations, not steps -- so the bands sit above it rather than on it.
     #
     # There is NO wall-aware graceful stop: a TIMEOUT writes no results.json at all and needs a manual
     # --resume-from-checkpoint plus another full queue wait. mem 250G = 32 cores x 8,000 MB, ampere's one-GPU ceiling
     declare -A WALL=(
-        [aztreonam]=20:00:00 [tobramycin]=20:00:00 [piperacillin-tazobactam]=20:00:00   # ratio <= 1.75
-        [cefepime]=26:00:00 [ceftazidime]=26:00:00 [ciprofloxacin]=26:00:00 [meropenem]=26:00:00  # 1.75-2.25
-        [levofloxacin]=33:00:00 [amikacin]=33:00:00 [imipenem]=33:00:00)                # > 2.25
+        [aztreonam]=20:00:00 [tobramycin]=20:00:00                                        # < 6,000 train genomes
+        [levofloxacin]=24:00:00 [piperacillin-tazobactam]=24:00:00 [cefepime]=24:00:00    # 6,000-9,000
+        [ceftazidime]=33:00:00 [amikacin]=33:00:00 [ciprofloxacin]=33:00:00               # >= 9,000
+        [imipenem]=33:00:00 [meropenem]=33:00:00)
     [[ -z ${TRAIN_TIME:-} ]] || for d in "${DRUGS_ALL[@]}"; do WALL[$d]=$TRAIN_TIME; done
     bands=$(for d in "${DRUGS_ALL[@]}"; do echo "${WALL[$d]:?no wall band for $d}"; done | sort -u)
     for wall in $bands; do
