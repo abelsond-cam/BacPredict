@@ -108,8 +108,9 @@ smoke)
     out=$OUT/smoke/ciprofloxacin_ig_fp32; claim "$out" "$(git -C "$ar" rev-parse HEAD)"
     # time: TB measured 162 s/genome at ~4,000 proteins; PsA genomes run to ~6,400, so ~4-7 min each, four of them,
     # plus the model load: ~35 min, ×1.5. mem: as run_gene_attribution.sh (the model sits on the GPU).
-    submit "GPU x1" --account=FLOTO-SL2-GPU --partition=ampere --gres=gpu:1 --cpus-per-task=8 --mem=32G \
-        --time=00:50:00 --job-name=pa-attr-smoke --chdir="$out" \
+    # --nodes=1 --ntasks=1 are required: CSD3's site filter refuses a sub-node GPU job that leaves the node count open.
+    submit "GPU x1" --account=FLOTO-SL2-GPU --partition=ampere --nodes=1 --ntasks=1 --gres=gpu:1 --cpus-per-task=8 \
+        --mem=32G --time=00:50:00 --job-name=pa-attr-smoke --chdir="$out" \
         --output="$LOGS/%x-%j.out" --error="$LOGS/%x-%j.out" \
         --export="$(common "$ar"),MODE=ig,DRUG=ciprofloxacin,CHECKPOINT=$MODELS/ciprofloxacin,OUT_DIR=$out,LIMIT=${PA_SMOKE_N:-4}" \
         "$ar/$TASK"
@@ -124,8 +125,8 @@ submit)
     done
     for d in $sel; do
         out=$OUT/${d}_ig_fp32; claim "$out" "$(git -C "$ar" rev-parse HEAD)"
-        submit "GPU x1" --account=FLOTO-SL2-GPU --partition=ampere --gres=gpu:1 --cpus-per-task=8 --mem=32G \
-            --time="$PA_ATTR_TIME" --array=0-$((SHARDS - 1)) --job-name="pa-attr-$d" --chdir="$out" \
+        submit "GPU x1" --account=FLOTO-SL2-GPU --partition=ampere --nodes=1 --ntasks=1 --gres=gpu:1 --cpus-per-task=8 \
+            --mem=32G --time="$PA_ATTR_TIME" --array=0-$((SHARDS - 1)) --job-name="pa-attr-$d" --chdir="$out" \
             --output="$LOGS/%x-%A_%a.out" --error="$LOGS/%x-%A_%a.out" \
             --export="$(common "$ar"),MODE=ig,DRUG=$d,CHECKPOINT=$MODELS/$d,OUT_DIR=$out,N_SHARDS=$SHARDS" \
             "$ar/$TASK"
