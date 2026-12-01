@@ -39,6 +39,9 @@ MIN_DEPTH=10
 SCHEME=paeruginosa
 cd "$REPO"
 mkdir -p "$T" "$STORE"
+# --no-sync: a detached worktree cannot resolve the relative editable deps, and must not re-solve the
+# shared venv anyway (other agents run against it)
+PY="uv run --no-sync python"
 
 submit() {  # sbatch, then print the resource line the global rules require, read back from SLURM
     local id job; id=$(sbatch --parsable "$@"); id=${id%%;*}
@@ -46,13 +49,13 @@ submit() {  # sbatch, then print the resource line the global rules require, rea
     echo "JOB $id $(grep -m1 -oE 'JobName=[^ ]+' <<<"$job") | CPU | $(grep -m1 -oE 'ReqTRES=[^ ]+' <<<"$job")" \
          "| $(grep -m1 -oE 'TimeLimit=[^ ]+' <<<"$job") | $(grep -m1 -oE 'Partition=[^ ]+' <<<"$job")"
 }
-chunks() { uv run python -m bacpredict.engine.genomes.build_genomes --manifest "$M" --sources "$1" --chunk-size "$2" --count-chunks; }
+chunks() { $PY -m bacpredict.engine.genomes.build_genomes --manifest "$M" --sources "$1" --chunk-size "$2" --count-chunks; }
 tools_bin() { echo "$(cd "$REPO/src/bacpredict/engine/genomes" && pixi run -- printenv CONDA_PREFIX)/bin"; }
 array_sha() { git -C "$ARRAY_REPO" rev-parse HEAD; }
 
 case "${1:-}" in
 cohort)
-    uv run python -I - "$SEEN" "$T/cohort.csv" <<'PY'
+    $PY -I - "$SEEN" "$T/cohort.csv" <<'PY'
 import sys
 import pandas as pd
 
@@ -76,14 +79,14 @@ print(f"  ARDaP global / validation: {(cohort.ardap_global == 'True').sum()} / "
 PY
     ;;
 plan)
-    uv run python -m bacpredict.engine.genomes.plan_genome_sources \
+    $PY -m bacpredict.engine.genomes.plan_genome_sources \
         --cohort "$T/cohort.csv" --atb-index "$ATB_INDEX"/*.csv.gz \
         --genome-size "$GENOME_SIZE" --min-depth "$MIN_DEPTH" \
         --fallback-read-platforms DNBSEQ,BGISEQ \
         --ncbi-fallback --ncbi-cache "$T/ncbi_assembly_dirs.tsv" \
         --ena-cache "$T/ena_filereport_cache.tsv" --out "$M"
     # no --prefer-reads: an ATB assembly types as well as a shovill one and costs a download instead of an hour
-    uv run python -I -c "
+    $PY -I -c "
 import pandas as pd, sys
 m = pd.read_csv(sys.argv[1], dtype=str)
 print(m.groupby('source').size().to_string())
@@ -91,7 +94,7 @@ d = m[m.source.eq('drop')]
 print(f'\n{len(d)} will not be typed:'); print(d.groupby('drop_reason').size().to_string() if len(d) else '')" "$M"
     ;;
 smoke)
-    uv run python -I -c "
+    $PY -I -c "
 import pandas as pd, sys
 m = pd.read_csv(sys.argv[1], dtype=str)
 m[m.source.ne('drop')].groupby('source').head(2).to_csv(sys.argv[2], index=False)" "$M" "$T/genome_manifest_smoke.csv"
@@ -117,7 +120,7 @@ submit)
     fi
     ;;
 status)
-    uv run python -I -c "
+    $PY -I -c "
 import pandas as pd, sys, pathlib
 sh = sorted(pathlib.Path(sys.argv[1]).glob('*.tsv'))
 m = pd.read_csv(sys.argv[2], dtype=str)
@@ -129,7 +132,7 @@ print(f'{len(sh)} shard file(s), {len(d)} of {want} genomes')
 print(d.status.str.split(':').str[0].value_counts().to_string())" "$T/shards" "$M"
     ;;
 collate)
-    uv run python -I - "$T/shards" "$M" "$T/cohort.csv" "$T" <<'PY'
+    $PY -I - "$T/shards" "$M" "$T/cohort.csv" "$T" <<'PY'
 import pathlib
 import sys
 
