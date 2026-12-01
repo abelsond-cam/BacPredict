@@ -1,8 +1,16 @@
 # BacPredict — project state
 
-> **Last verified: 2026-12-01 @ `c35e022`** (`main`).
+> **Last verified: 2026-12-01 @ `1fcbd63`** (`main`).
 >
-> **Verification scope, this pass (2026-12-01): §3.10's determinant landscape only.** The per-ST cohort,
+> **Verification scope, this pass (2026-12-01): §3.9's CLSI relabel and CP-A decisions only.** The CLSI M100-Ed32
+> label build of the PsA v2 tests, its flips against the EUCAST labels of record, and ARDaP's calls scored under each
+> standard (`paeruginosa_cabbage_v2/labels_clsi_m100_ed32/{,comparison/}`). Today's code rebuilt the EUCAST labels of
+> record cell for cell, and an independent `verifier` (fresh code from the rule's definition, raw test columns; it
+> sourced the breakpoints itself from WHONET) **matched every number** in §3.9's table. Descriptive, every split; no
+> held-out or fitted number. Also corrected §3.9's claim that CAZ's two breakpoints "coincide". Nothing else was
+> re-verified.
+>
+> **Previous pass (2026-12-01 @ `c35e022`): §3.10's determinant landscape only.** The per-ST cohort,
 > resistance and CARD-determinant tables, and the catalogue-coverage and explained-fraction tables, were built
 > by `apps/pa/determinant_landscape` into `paeruginosa_cabbage_v2/determinant_landscape/` and are read by
 > [`apps/pa/RESISTANCE_DETERMINANTS.md`](src/bacpredict/apps/pa/RESISTANCE_DETERMINANTS.md). Descriptive and
@@ -4879,8 +4887,11 @@ comparison number yet.
   the main thread with fresh code (match).
   - **MEM's false R calls sit at the breakpoint.** MEM-S genomes by their highest MIC (mg/L, `ast_tests_called`):
     **MIC 8: 480 / 836 called R; MIC 4: 289 / 597; ≤ 2: 205 / 2,395**. Rung 2 labels by EUCAST v15 (R > 8) with "I"
-    counted S; under CLSI (what ARDaP was built against) 8 is R and 4 is I. CAZ, whose two breakpoints coincide, shows
-    no such gradient. *Hypothesis:* much of MEM's P(call R | S) = 0.237 is a breakpoint difference, not a calling error.
+    counted S; under CLSI (what ARDaP was built against) 8 is R and 4 is I. CAZ shows no such gradient: its EUCAST R
+    breakpoint (> 8) equals CLSI's S breakpoint (≤ 8), so no EUCAST-S CAZ genome is CLSI I or R. (Corrected
+    2026-12-01: this line had said CAZ's "two breakpoints coincide". CLSI's CAZ R is ≥ 32, so they do not, and under
+    CLSI with I counted S, MIC 16 moves R → S — see *CLSI relabel* below.) *Hypothesis:* much of MEM's
+    P(call R | S) = 0.237 is a breakpoint difference, not a calling error.
   - **The `portal_gff` excess (CAZ, IPM, TZP) is one clone.** Of `portal_gff` S genomes called R: CAZ 110 / 139, IPM
     34 / 43, TZP 84 / 93 are **ST621**, almost all from PMID 41159557 (NCBI antibiogram / puffin, USA 2012–17); without
     ST621, `portal_gff` runs 0.19 / 0.17 / 0.16, like the other sources. ST621 from other sources is called R as often.
@@ -4907,13 +4918,64 @@ comparison number yet.
     (TOB R; AMK S). Assembly-only coverage losses (pctB, PA0262, tpx) fall on short contigs, contig ends and collapsed
     paralogues (pctA/pctB); *hypothesis:* ART's 500-bp fragments under-sample them. ARDaP's read-mode depth is not
     recorded; one MiSeq genome had only 546 k read pairs (~12×), below the 1 M-pair subsample.
+- **CP-A passed (David, 2026-12-01; §6).** The calls are fit to use as ARDaP's arm. ARDaP's I call is scored as S
+  ("that is standard"). The comparison is scored under both EUCAST v15 (the labels of record) and CLSI M100-Ed32, and
+  it is reported if ARDaP does substantially better under one. ST621 is reported as its own group as well as in the
+  whole; its pattern above is noted, not pursued.
+- **CLSI relabel — a sensitivity label set (2026-12-01, `main` @ `bd9c8d3`).** Artifacts:
+  `$AMR/processed/paeruginosa_cabbage_v2/labels_clsi_m100_ed32/` (the full label build) and `…/comparison/`
+  (`label_flips.csv`, `flips_by_mic.csv`, `ardap_by_standard.csv`, `rebuild_check.csv`); code
+  `apps/pa/scripts/build_pa_ast_labels_clsi.sh`, `apps/pa/compare_label_standards.py`.
+  - **The breakpoints:** CLSI M100-Ed32 Table 2B-1, in `apps/pa/clsi_m100_ed32_paeruginosa_breakpoints.csv` (S ≤ / R ≥,
+    mg/L): AMK 16/64, TOB 4/16, CIP 0.5/2, MEM 2/8, IPM 2/8, TZP 16/128, CAZ 8/32, FEP 8/32. Read from the AMR R package's
+    WHONET-derived table. Ed32 is the edition the ARDaP paper names ("CLSI M100S-Ed32:2022"). TOB and TZP changed in
+    Ed33 (2023) to 1/4 and 16/64, and amikacin became UTI-only.
+  - **The rule:** the build is the labels of record's (`build_binary_ast_labels`, same inputs by md5, same flags) with
+    only `--breakpoints` changed. R iff MIC ≥ R is encoded as MIC > R/2, which is the same on the doubling ladder and
+    rounds an E-test half-step up first; 11 split-table genomes carry such a half-step between R/2 and R. CLSI I counts
+    S. Tests with no MIC keep the source's call under both standards.
+  - **The direction is not uniform.** With I counted S, CLSI's R boundary is *later* than EUCAST's on six drugs, the
+    same on IPM, and earlier only on MEM.
+  - **Today's code rebuilds the EUCAST labels of record cell for cell** (`rebuild_check.csv`: 0 differences, all 8 drugs).
+  - **Numbers of record** — rung 2's split-table genomes, every split, labelled under both standards (`label_flips.csv`,
+    `ardap_by_standard.csv`). Each row gives n; R share under EUCAST → CLSI; the flips; and ARDaP's balanced accuracy
+    under EUCAST → CLSI, with P(call R | R) / P(call R | S) under CLSI:
 
-**Next.** The ESM-C array for the new store (31 tasks, queued) → `check` → P4 (rung-2 checkpoints scored on it).
-**CP-A: David reviews the calls** (the report and the probes above) before anything reads them — then A2 (the one-hot
-arm) and E.
-D2 (the baseline over the 1,225, from `esm_with_pseudogenes/`) waits for that store's `check`; D3 (GPU smoke) after it.
-**For David:** how to stage the read-mode run (cost above); whether to MLST-type the 722 ARDaP-seen genomes outside our
-cohort; and whether the D1 attribution cohorts move from rung 2's random holdout to the ST-disjoint one.
+    | drug | n | R share | flips (ARDaP calls R) | ARDaP bACC | under CLSI: P(R \| R) / P(R \| S) |
+    |---|---|---|---|---|---|
+    | AMK | 6,302 | 0.214 → 0.168 | 288 R→S (0.34) | 0.774 → 0.800 | 0.659 / 0.060 |
+    | TOB | 5,624 | 0.347 → 0.292 | 310 R→S (0.33) | 0.866 → 0.894 | 0.842 / 0.053 |
+    | CIP | 7,182 | 0.622 → 0.538 | 602 R→S (0.24) | 0.856 → 0.883 | 0.865 / 0.100 |
+    | MEM | 7,739 | 0.432 → 0.541 | 836 S→R (0.57) | 0.790 → 0.805 | 0.768 / 0.158 |
+    | IPM | 5,797 | 0.637 → 0.637 | none | 0.816 → 0.816 | 0.745 / 0.113 |
+    | TZP | 6,041 | 0.520 → 0.334 | 1,123 R→S (0.42) | 0.697 → 0.700 | 0.635 / 0.235 |
+    | CAZ | 7,490 | 0.474 → 0.379 | 715 R→S (0.30) | 0.720 → 0.741 | 0.639 / 0.156 |
+    | FEP | 5,318 | 0.482 → 0.315 | 891 R→S (0.22) | 0.714 → 0.767 | 0.637 / 0.104 |
+
+    Labels lost under CLSI (undecided censored MICs, or conflicting tests): TZP 126, FEP 47, TOB 27, AMK 12, CAZ 2,
+    CIP 1. All 835 MEM S→R genomes but one have a highest MIC of exactly 8; the other is an E-test 6.
+  - **Independent recompute** (`verifier`, fresh code from the rule's definition over `ast_tests_called.parquet`'s raw
+    columns, the split tables and `ardap_calls.parquet`; it read none of the code or outputs): **matches every number
+    above**. Its own EUCAST labels equal the split tables' `ast_label` with 0 mismatches. It read the breakpoints itself
+    from WHONET's `Breakpoints.txt` (`WHONET-Development/AMRIE` @ `2800795`, CLSI 2022, *pae*, Table 2B-1), and they
+    agree; Schuetz et al. 2025 (*J Clin Microbiol*, PMC12421849) independently places the TOB/TZP/AMK changes in Ed33.
+  - **Descriptive only:** every split is read, and A1 is the only arm here. *Hypothesis:* ARDaP's `r` tags sit closer
+    to CLSI's R category than to EUCAST's. EUCAST-R/CLSI-I genomes are called R only 22–42 % of the time, so moving
+    them to S raises sensitivity on six drugs and costs some specificity. The gain is 0–5.3 pp bACC, largest for FEP.
+- **Step E code (2026-12-01):** `apps/pa/ardap_determinant_lr.py` (A1 rule; A2 = hits tagged r/i/s for the drug,
+  one-hot, through `score_onehot_frame` like the CARD ceiling), `apps/pa/compare_ardap_to_finetune.py` (paired with a
+  fine-tune's `eval_scores*.npz`, bootstrap CI on ΔAUROC; groups: all, ST621, ARDaP-seen strata, R genomes by the
+  mechanism behind ARDaP's call against all S), `apps/pa/scripts/score_ardap_arms.sh` (both label sets for one split
+  design). AUROC needs no threshold, so a fine-tune trained on EUCAST labels is read against CLSI labels without
+  retraining; for the MIC arm (arm B, §3.8) the score is monotone in the predicted MIC, so its ranking is the same at
+  either breakpoint.
+
+**Next.** E's read of record waits for the ARDaP-steered ST-disjoint split and its arm 0 / arm B models (§3.8, the
+holdout's agent); then `score_ardap_arms.sh` on that design, with the final ST→stratum table. The pseudogene store's
+ESM-C array finished (31/31); its `check` is queued → P4 (rung-2 checkpoints scored on it) → D2 (the baseline over the
+1,225) → D3 (GPU smoke).
+**For David:** how to stage the read-mode run (cost above); whether the D1 attribution cohorts move from rung 2's random
+holdout to the ST-disjoint one. (The 722 out-of-cohort ARDaP genomes are being typed by the holdout's agent.)
 
 **Caveats.**
 - **⚠ ARDaP's 102 "external" validation isolates are not external to us** (checked 2026-11-29 on CSD3). CABBAGE v2
@@ -4946,8 +5008,11 @@ cohort; and whether the D1 attribution cohorts move from rung 2's random holdout
 **Owns.** `apps/pa/scripts/{install_ardap.sh,build_pa_embeddings_with_pseudogenes.sh,run_ardap_catalogue_calls.sh,
 ardap_batch_task.sh}`; `apps/pa/ardap_calls.py`; `apps/pa/ardap_calls_report.py`; `apps/pa/stage_ena_reads.py`;
 `apps/pa/attribution_cohorts/`; `apps/pa/scripts/{run_pa_attribution.sh,pa_attribution_task.sh}`;
+`apps/pa/{ardap_determinant_lr,compare_ardap_to_finetune,compare_label_standards}.py`;
+`apps/pa/scripts/{score_ardap_arms.sh,build_pa_ast_labels_clsi.sh}`; `apps/pa/clsi_m100_ed32_paeruginosa_breakpoints.csv`;
 `engine/embedding/compare_protein_stores.py`; `$AMR/tools/ardap/`;
-`$AMR/processed/{protein_sequences,esm}_with_pseudogenes/` (PsA rows); `$AMR/processed/paeruginosa_cabbage_v2/{ardap,attribution}/`.
+`$AMR/processed/{protein_sequences,esm}_with_pseudogenes/` (PsA rows);
+`$AMR/processed/paeruginosa_cabbage_v2/{ardap,attribution,labels_clsi_m100_ed32}/`.
 
 ---
 
@@ -5278,6 +5343,9 @@ directory was consolidated. Several of these existed nowhere else.
 | 2026-11-29 | **ARDaP's calls of record re-derive its published rule on stripped tags** (David: "a) is fine for now"). R if any hit carries the drug's `r` tag, else I if any carries `i`, else S, with each tag matched after stripping the leading space the catalogue writes after a comma, as the 2024 code's substring match did. ARDaP master's own table, which drops every tag after the first, is kept beside it with `agrees_with_ardap`. §3.9. |
 | 2026-11-29 | **ARDaP runs on reads wherever a genome has them** (David: "we should do with reads where possible"). ARDaP is a read pipeline and its README recommends raw Illumina reads, especially for gene loss and upregulation; assembly mode synthesises reads with ART. Assembly mode is used only for genomes with no usable reads, and those are reported as their own stratum. §3.9. |
 | 2026-11-29 | **ARDaP's 102 validation isolates are not built as an external set; the comparison uses our own holdouts, in STs entirely absent from ARDaP's data** (David: "I doubt the paper actually 'never saw those' anyway. We need to use our own real holdouts … It will be important to know that it is FULLY held out ST's from ARDaP too."). ARDaP's data = its Global Dataset (13 BioProjects) plus its validation set (PRJNA761496). How the ST-disjoint holdout (2026-11-29, §3.8) meets this is open: §3.9. |
+| 2026-12-01 | **ARDaP's calls of record are fit to use as its prediction arm (CP-A passed)**, and **its I call is scored as S** (David: "Count I as S - that is standard"). §3.9. |
+| 2026-12-01 | **The ARDaP comparison is scored under EUCAST v15 and CLSI M100-Ed32, and it is reported if ARDaP does substantially better under one** (David). The CLSI labels are a sensitivity set built from the same tests with only the breakpoint table changed, with CLSI I counted S; **the labels of record stay EUCAST v15** and nothing trains on the CLSI set. ARDaP's catalogue was built against Ed32. §3.9. |
+| 2026-12-01 | **ST621 is reported as its own group in the ARDaP comparison, as well as inside the whole** (David). It carries most `portal_gff` CAZ/IPM/TZP false-R calls; the pattern is noted, not pursued. §3.9. |
 
 ### Invasion / lab collection
 
