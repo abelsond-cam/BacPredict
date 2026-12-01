@@ -1,5 +1,7 @@
-# DRAFT — Acinetobacter skani species-reference panel, for build_acinetobacter_genomes.sh. David decides the panel;
-# nothing here is a decision of record. Columns and method are apps/entero/species_reference_panel.tsv's.
+# Acinetobacter skani species-reference panel, for build_acinetobacter_genomes.sh. ACCEPTED AS A REPORT (David,
+# 2026-12-01). The build runs SPECIES_MODE=report, so the call this panel produces is written to
+# species_crosstab.csv and NOTHING is filtered on it; no training input depends on it. Columns and method are
+# apps/entero/species_reference_panel.tsv's.
 #
 # Columns: species (the name the species call reports), NCBI assembly accession, the NCBI species taxid the accession
 # must descend from, why the accession was chosen, strain, assembly level. The build script reads columns 1-2 only.
@@ -10,7 +12,7 @@
 # Verified per row with apps/entero/species_reference_panel.tsv's loop: every row printed current and "reference
 # genome", and no TAXON line.
 #
-# For David:
+# Caveats, if the crosstab is ever read closely:
 # - The cohort's 59 "Acinetobacter sp." and 21 bare "Acinetobacter" genomes have no label species to match, so the
 #   crosstab is the only species call they get.
 # - Nine references are scaffold- or contig-level (beijerinckii, calcoaceticus, colistiniresistens, gyllenbergii,

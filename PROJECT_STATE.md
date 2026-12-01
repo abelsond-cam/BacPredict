@@ -3727,9 +3727,9 @@ silently comparing different sets.
     (md5 `e955374e…`): **7,423 pass** ATB's HQ rules (fails: contamination 70, contigs 22, completeness 12, build 2,
     N50 1) → `genomes/embedding_input_unfiltered.csv` (md5 `dbd205e7…`, 7,423 rows). Collate ran in **report**
     mode, so no genome is dropped on species and `embedding_input.csv` is deliberately not written.
-  - **Species — reported, not filtered.** skani against a **DRAFT panel for David**,
+  - **Species — reported, not filtered; the panel is ACCEPTED AS A REPORT** (David, 2026-12-01). skani against
     `apps/pa/acinetobacter_species_reference_panel.tsv`: one NCBI reference genome per species the cohort names
-    (24). It replaced Enterobacterales' panel, which held no *Acinetobacter* reference; the shared engine's
+    (24). Nothing is filtered on the call and no training input reads it. It replaced Enterobacterales' panel, which held no *Acinetobacter* reference; the shared engine's
     panel-equality check now applies only to a cohort that reuses a built genome (this one reuses none).
     `genomes/species_crosstab.csv` (md5 `cc3bb0ec…`): of 7,141 built genomes labelled *A. baumannii*, 7,061 are
     called *A. baumannii*, 29 *A. pittii*, 25 *A. nosocomialis*, 19 `unknown` (9 with no skani hit at all, i.e.
@@ -3806,9 +3806,7 @@ silently comparing different sets.
   - **Next.** Stage A smoke (`42330614`) → Stage B overfit → submit, banded by wall (20 h × 3 drugs, 26 h × 4,
     33 h × 3) with the low band first, so this arm's own s/step is measured on its own split before the long band
     is sized. ⚠ ampere was **450 pending against 88 running** at 21:35 on 2026-12-01 and the comparator's own two
-    arrays had no start estimate after 90 min. The DRAFT `apps/pa/acinetobacter_species_reference_panel.tsv` is
-    still David's to confirm, and a per-stratum (ARDaP-clean vs seen) breakdown of the comparison is offered but
-    not built.
+    arrays had no start estimate after 90 min.
 
 **Numbers of record — two resume defects, found before any job started, fixed at `7c366ba`.** Every
 cross-species drug needs two to four wall segments, so resume is on the critical path rather than a contingency.

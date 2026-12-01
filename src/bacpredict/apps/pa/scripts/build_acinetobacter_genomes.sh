@@ -34,7 +34,7 @@
 # not, PsA's own for aztreonam, which neither standard covers -- so every MIC is called and bare R/S calls are kept
 # as intervals at that breakpoint. That script's header has the table and its source.
 #
-# ⚠ SPECIES QC. REFS is apps/pa/acinetobacter_species_reference_panel.tsv (a DRAFT: one NCBI reference genome per
+# ⚠ SPECIES QC. REFS is apps/pa/acinetobacter_species_reference_panel.tsv (one NCBI reference genome per
 #   species the cohort names, 24), fetched by the `refs` stage below. It replaced Enterobacterales' panel, which held
 #   no Acinetobacter reference and so could only have reported "unknown". The cohort reuses no built genome, so
 #   collate does not hold it to an owner's panel (reuse_built_genomes.collate_inputs). SPECIES_MODE=report: the
@@ -76,7 +76,7 @@ export SCHEME_BY_SPECIES=""
 export GENOME_SIZE=3.9e6
 export GENOME_SIZES=Acinetobacter=3.9e6
 export GENOME_SIZES_BY_SPECIES=""
-# the skani species panel: species<TAB>reference path, from the DRAFT panel's first two columns
+# the skani species panel: species<TAB>reference path, from the panel's first two columns
 REFDIR=$ROOT/raw/reference_genomes  # shared with Enterobacterales' and PsA's references, one <accession>.fna.gz each
 PANEL=$REPO/src/bacpredict/apps/pa/acinetobacter_species_reference_panel.tsv
 panel() { grep -v '^#' "$PANEL" | tail -n +2 | cut -f1,2; }
