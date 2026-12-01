@@ -279,6 +279,22 @@ st-disjoint-splits)
         echo "$SPLITS/split_manifest.json exists: every model trained on it is invalidated by a rebuild."
         echo "move it aside first if that is really what you mean"; exit 1; }
     for f in "$PA_LABELS" "$PA_ELIGIBLE" "$PA_QC"; do [[ -s $f ]] || { echo "no $f"; exit 1; }; done
+    # Steer the holdout toward the STs ARDaP's own data never touched, so our models and the ARDaP catalogue
+    # can be compared on genomes it was not tuned on (David, 2026-11-30). This only reorders units WITHIN each
+    # size band, so the clone-size profile — the thing the stratification protects — is unchanged, and a
+    # barred ST stays usable in validate and train. Both lists come from apps/pa/ardap_st_strata.
+    # ARDAP_STS=none builds a plain ST-disjoint split with no preference at all.
+    PREFER=${PREFER_HOLDOUT_STS:-$HERE/src/bacpredict/apps/pa/ardap/ardap_clean_sts.tsv}
+    BAR=${NO_HOLDOUT_STS:-$HERE/src/bacpredict/apps/pa/ardap/ardap_validation_sts.tsv}
+    ardap_args=()
+    if [[ ${ARDAP_STS:-} == none ]]; then
+        echo "ARDAP_STS=none: no ARDaP preference — the holdout will NOT be steered toward ARDaP-clear STs"
+    else
+        for f in "$PREFER" "$BAR"; do [[ -s $f ]] || {
+            echo "no $f — run apps/pa/ardap_st_strata first, or set ARDAP_STS=none to build without it"; exit 1; }
+        done
+        ardap_args=(--prefer-holdout-sts "paeruginosa=$PREFER" --no-holdout-sts "paeruginosa=$BAR")
+    fi
     mkdir -p "$SPLITS"
     # light: pandas over ~9k genomes and a label sheet. Login-node work.
     uv run --no-sync python -m bacpredict.engine.splits.build_amr_holdout_splits \
@@ -287,6 +303,7 @@ st-disjoint-splits)
         --exclude "$HERE/src/bacpredict/apps/pa/excluded_genomes.tsv" \
         --exclude "$HERE/src/bacpredict/apps/pa/excluded_genomes_cabbage_v2.tsv" \
         --groups "$HERE/src/bacpredict/apps/pa/duplicate_isolate_groups.csv" \
+        "${ardap_args[@]}" \
         --drugs "${PA_DRUGS[@]}" --seed "${SPLIT_SEED:-1}" --out-dir "$SPLITS"
     ;;
 check-st-disjoint)
