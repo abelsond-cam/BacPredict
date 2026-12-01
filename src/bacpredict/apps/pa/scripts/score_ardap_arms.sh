@@ -10,7 +10,7 @@
 #   MODELS=$AMR/processed/cross_species_psaonly_v2/models bash …/score_ardap_arms.sh
 #
 # Writes $ARDAP/arms_$DESIGN/{eucast,clsi}/ (arms + per-genome scores) and comparison_{eucast,clsi}.csv beside them.
-# STRATA (an ST→stratum table, default the ARDaP-seen preview) adds stratum:* groups; ST621 is always its own group.
+# STRATA (an ST→stratum table; default the checked-in apps/pa/ardap/ardap_st_strata.tsv) adds stratum:* groups; ST621 is always its own group.
 # Light (8 drugs × 2 label sets of small logistic fits) — inline on a CSD3 login node.
 set -euo pipefail
 
@@ -19,11 +19,12 @@ ROOT=${BACPREDICT_AMR_ROOT:-$HOME/rds/rds-floto-bacterial-4k08a2yyQLw/david/amr_
 V2=$ROOT/processed/paeruginosa_cabbage_v2
 ARDAP=$V2/ardap/db_8f113a9
 CLSI=$V2/labels_clsi_m100_ed32
-STRATA=${STRATA:-$V2/ardap/ardap_out_of_cohort/strata_preview/ardap_st_strata.tsv}
 OUT=$ARDAP/arms_$DESIGN
 
 REPO=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 cd "$REPO"
+# the strata the holdout was drawn against, checked in by apps/pa/ardap_st_strata (STRATA=none: no strata groups)
+STRATA=${STRATA:-$REPO/src/bacpredict/apps/pa/ardap/ardap_st_strata.tsv}
 export PYTHONPATH=$REPO/src${PYTHONPATH:+:$PYTHONPATH} UV_NO_SYNC=1
 where=$(uv run --no-sync python -c "import bacpredict; print(bacpredict.__file__)")
 [[ $where == "$REPO/src/"* ]] || { echo "bacpredict imports from $where, not $REPO/src"; exit 1; }
