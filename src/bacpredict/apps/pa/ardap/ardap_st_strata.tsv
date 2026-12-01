@@ -1,0 +1,1073 @@
+st_key	n_genomes	n_global	n_validation	n_unattributable	studies	n_out_of_cohort	n_out_of_cohort_global	n_out_of_cohort_validation	stratum
+paeruginosa:235	722	131	3	12	Buhl 2019;CDC & FDA AR Isolate Bank;Cortes-Lara 2021;Del Barrio-Tofino 2017;Khaledi 2020	37	37	0	ardap_global
+paeruginosa:-	404	59	3	3	CDC & FDA AR Isolate Bank;Cortes-Lara 2021;Del Barrio-Tofino 2017;Khaledi 2020;Sherrard 2017	0	0	0	ardap_global
+paeruginosa:111	336	60	0	5	Buhl 2019;CDC & FDA AR Isolate Bank;Cortes-Lara 2021;Del Barrio-Tofino 2017;Khaledi 2020	30	30	0	ardap_global
+paeruginosa:621	272	3	0	1		1	1	0	ardap_global
+paeruginosa:17	245	24	1	2	CDC & FDA AR Isolate Bank;Cortes-Lara 2021;Khaledi 2020	11	11	0	ardap_global
+paeruginosa:244	241	53	3	4	Cortes-Lara 2021;Del Barrio-Tofino 2017;Khaledi 2020;Sun 2023	12	12	0	ardap_global
+paeruginosa:253	227	41	0	2	CDC & FDA AR Isolate Bank;Cortes-Lara 2021;Del Barrio-Tofino 2017;Khaledi 2020	11	11	0	ardap_global
+paeruginosa:155	225	14	0	1	Cortes-Lara 2021;Khaledi 2020	6	6	0	ardap_global
+paeruginosa:175	217	100	0	0	CDC & FDA AR Isolate Bank;Cortes-Lara 2021;Del Barrio-Tofino 2017;Khaledi 2020	19	19	0	ardap_global
+paeruginosa:274	214	29	4	2	Cortes-Lara 2021;Del Barrio-Tofino 2017;Khaledi 2020	10	10	0	ardap_global
+paeruginosa:179	196	19	1	1	CDC & FDA AR Isolate Bank;Cortes-Lara 2021;Khaledi 2020	9	9	0	ardap_global
+paeruginosa:308	189	26	0	2	Cortes-Lara 2021;Khaledi 2020	5	5	0	ardap_global
+paeruginosa:313	120	24	0	0	CDC & FDA AR Isolate Bank;Cortes-Lara 2021;Del Barrio-Tofino 2017;Khaledi 2020	3	3	0	ardap_global
+paeruginosa:463	119	4	0	1	Cortes-Lara 2021	2	2	0	ardap_global
+paeruginosa:395	118	37	3	1	Cortes-Lara 2021;Del Barrio-Tofino 2017;Khaledi 2020	8	8	0	ardap_global
+paeruginosa:773	118	3	0	2		0	0	0	ardap_global
+paeruginosa:446	114	15	0	1	CDC & FDA AR Isolate Bank;Cortes-Lara 2021;Khaledi 2020	8	8	0	ardap_global
+paeruginosa:357	112	10	0	2	CDC & FDA AR Isolate Bank;Khaledi 2020	9	9	0	ardap_global
+paeruginosa:277	105	10	1	1	Cortes-Lara 2021;Khaledi 2020	7	7	0	ardap_global
+paeruginosa:309	98	13	2	11	CDC & FDA AR Isolate Bank;Cortes-Lara 2021;Khaledi 2020	1	1	0	ardap_global
+paeruginosa:27	94	20	0	1	CDC & FDA AR Isolate Bank;Cortes-Lara 2021;Khaledi 2020	9	9	0	ardap_global
+paeruginosa:233	86	48	0	1	Buhl 2019;CDC & FDA AR Isolate Bank;Khaledi 2020	2	2	0	ardap_global
+paeruginosa:549	84	2	0	0	Cortes-Lara 2021;Wardell 2019	41	41	0	ardap_global
+paeruginosa:298	74	12	2	0	Khaledi 2020	7	7	0	ardap_global
+paeruginosa:348	74	11	2	2	Khaledi 2020	15	15	0	ardap_global
+paeruginosa:262	71	3	1	0	Cortes-Lara 2021	2	2	0	ardap_global
+paeruginosa:316	70	29	0	2	CDC & FDA AR Isolate Bank;Cortes-Lara 2021;Khaledi 2020;Sun 2023	129	129	0	ardap_global
+paeruginosa:260	63	6	0	1	Cortes-Lara 2021;Khaledi 2020;Sun 2023	5	5	0	ardap_global
+paeruginosa:381	60	4	0	2	Cortes-Lara 2021	7	7	0	ardap_global
+paeruginosa:508	55	2	0	0	Buhl 2019	3	3	0	ardap_global
+paeruginosa:639	54	1	0	0		0	0	0	ardap_global
+paeruginosa:654	54	7	0	2	Cortes-Lara 2021;Khaledi 2020	0	0	0	ardap_global
+paeruginosa:207	53	1	1	1	Cortes-Lara 2021	1	1	0	ardap_global
+paeruginosa:667	50	0	0	0		3	3	0	ardap_global
+paeruginosa:245	47	6	0	0	Cortes-Lara 2021;Khaledi 2020	2	2	0	ardap_global
+paeruginosa:649	47	2	6	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:633	45	3	0	1		0	0	0	ardap_global
+paeruginosa:108	44	1	0	1		0	0	0	ardap_global
+paeruginosa:282	42	7	0	1	CDC & FDA AR Isolate Bank;Cortes-Lara 2021;Khaledi 2020	1	1	0	ardap_global
+paeruginosa:389	42	5	0	0	CDC & FDA AR Isolate Bank;Khaledi 2020	2	2	0	ardap_global
+paeruginosa:390	42	3	0	1	Cortes-Lara 2021;Khaledi 2020	1	1	0	ardap_global
+paeruginosa:252	40	9	1	1	CDC & FDA AR Isolate Bank;Cortes-Lara 2021;Khaledi 2020	1	1	0	ardap_global
+paeruginosa:242	39	7	0	0	Cortes-Lara 2021;Sun 2023	1	1	0	ardap_global
+paeruginosa:270	38	2	0	0	Cortes-Lara 2021	1	1	0	ardap_global
+paeruginosa:532	32	3	1	1	Cortes-Lara 2021	7	7	0	ardap_global
+paeruginosa:146	30	1	0	0		0	0	0	ardap_global
+paeruginosa:865	30	1	1	1		0	0	0	ardap_global
+paeruginosa:319	29	7	0	0	Cortes-Lara 2021	2	2	0	ardap_global
+paeruginosa:560	29	12	0	0	Cortes-Lara 2021;Khaledi 2020	0	0	0	ardap_global
+paeruginosa:406	28	1	0	0		0	0	0	ardap_global
+paeruginosa:170	27	5	0	0	Cortes-Lara 2021;Khaledi 2020	1	1	0	ardap_global
+paeruginosa:360	26	7	0	0	CDC & FDA AR Isolate Bank;Cortes-Lara 2021	1	1	0	ardap_global
+paeruginosa:485	25	0	0	0		3	3	0	ardap_global
+paeruginosa:4588	24	1	0	0	CDC & FDA AR Isolate Bank	0	0	0	ardap_global
+paeruginosa:499	24	5	0	0	Cortes-Lara 2021;Khaledi 2020	0	0	0	ardap_global
+paeruginosa:1203	23	0	0	1		1	1	0	ardap_global
+paeruginosa:241	21	2	0	1	Sun 2023	0	0	0	ardap_global
+paeruginosa:385	21	2	2	0	Cortes-Lara 2021	1	1	0	ardap_global
+paeruginosa:664	21	4	0	0	Cortes-Lara 2021	2	2	0	ardap_global
+paeruginosa:782	21	4	1	0		1	1	0	ardap_global
+paeruginosa:845	21	3	0	1	Cortes-Lara 2021;Khaledi 2020	1	1	0	ardap_global
+paeruginosa:186	20	0	0	0		1	1	0	ardap_global
+paeruginosa:198	20	7	0	0	Cortes-Lara 2021;Khaledi 2020	4	4	0	ardap_global
+paeruginosa:1076	19	5	0	0		1	1	0	ardap_global
+paeruginosa:132	19	6	0	0	Khaledi 2020	1	1	0	ardap_global
+paeruginosa:267	18	6	2	0	Cortes-Lara 2021;Khaledi 2020	3	3	0	ardap_global
+paeruginosa:569	18	4	0	0	Cortes-Lara 2021;Khaledi 2020	1	1	0	ardap_global
+paeruginosa:620	18	4	0	0	Khaledi 2020	2	2	0	ardap_global
+paeruginosa:164	17	1	0	1	Khaledi 2020	2	2	0	ardap_global
+paeruginosa:275	16	2	2	0	Khaledi 2020	1	1	0	ardap_global
+paeruginosa:299	16	2	0	0	Cortes-Lara 2021;Khaledi 2020	2	2	0	ardap_global
+paeruginosa:379	16	0	0	0		2	2	0	ardap_global
+paeruginosa:775	16	4	2	0	Sherrard 2017	4	3	1	ardap_global
+paeruginosa:1971	15	0	0	0		1	1	0	ardap_global
+paeruginosa:266	15	1	0	0		0	0	0	ardap_global
+paeruginosa:447	15	1	0	0		1	1	0	ardap_global
+paeruginosa:645	15	1	0	0		2	2	0	ardap_global
+paeruginosa:16	14	1	0	0		0	0	0	ardap_global
+paeruginosa:699	14	6	0	1	Cortes-Lara 2021	2	2	0	ardap_global
+paeruginosa:1051	13	0	0	0		1	1	0	ardap_global
+paeruginosa:296	13	4	0	0	Cortes-Lara 2021;Khaledi 2020	1	1	0	ardap_global
+paeruginosa:606	13	3	0	0	Khaledi 2020	1	1	0	ardap_global
+paeruginosa:671	13	4	0	0	Cortes-Lara 2021;Khaledi 2020	2	2	0	ardap_global
+paeruginosa:261	12	3	0	0	Khaledi 2020	2	2	0	ardap_global
+paeruginosa:973	12	1	0	0		0	0	0	ardap_global
+paeruginosa:162	11	2	0	0	Sun 2023	0	0	0	ardap_global
+paeruginosa:231	11	1	0	0		0	0	0	ardap_global
+paeruginosa:273	11	4	0	0	Buhl 2019;Khaledi 2020	0	0	0	ardap_global
+paeruginosa:500	11	3	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:527	11	5	0	0	Cortes-Lara 2021;Khaledi 2020	0	0	0	ardap_global
+paeruginosa:640	11	3	0	0	Cortes-Lara 2021	1	1	0	ardap_global
+paeruginosa:859	11	1	0	1	Buhl 2019	0	0	0	ardap_global
+paeruginosa:959	11	2	0	0	Cortes-Lara 2021;Khaledi 2020	1	1	0	ardap_global
+paeruginosa:966	11	6	0	0	CDC & FDA AR Isolate Bank	1	1	0	ardap_global
+paeruginosa:167	10	2	0	0		0	0	0	ardap_global
+paeruginosa:234	10	1	0	0		2	2	0	ardap_global
+paeruginosa:281	10	2	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:365	10	2	0	0		0	0	0	ardap_global
+paeruginosa:377	10	2	0	0	Del Barrio-Tofino 2017	1	1	0	ardap_global
+paeruginosa:564	10	4	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:823	10	2	0	0		0	0	0	ardap_global
+paeruginosa:1129	9	3	0	1	Khaledi 2020	3	3	0	ardap_global
+paeruginosa:1239	9	1	0	0		0	0	0	ardap_global
+paeruginosa:1284	9	2	0	0		0	0	0	ardap_global
+paeruginosa:254	9	1	0	0	Cortes-Lara 2021	1	1	0	ardap_global
+paeruginosa:293	9	2	0	0		0	0	0	ardap_global
+paeruginosa:553	9	0	0	0		1	1	0	ardap_global
+paeruginosa:611	9	2	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:644	9	1	0	0		1	1	0	ardap_global
+paeruginosa:646	9	3	0	1	Cortes-Lara 2021	1	1	0	ardap_global
+paeruginosa:815	9	3	1	0	Cortes-Lara 2021	1	1	0	ardap_global
+paeruginosa:116	8	4	0	0		0	0	0	ardap_global
+paeruginosa:1197	8	1	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:1248	8	1	0	0		0	0	0	ardap_global
+paeruginosa:2123	8	2	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:386	8	1	0	0		1	1	0	ardap_global
+paeruginosa:412	8	0	0	0		1	1	0	ardap_global
+paeruginosa:439	8	1	0	0		1	1	0	ardap_global
+paeruginosa:612	8	0	0	0		2	2	0	ardap_global
+paeruginosa:697	8	4	0	0	Khaledi 2020;Sun 2023	0	0	0	ardap_global
+paeruginosa:701	8	3	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:1247	7	2	0	0	Khaledi 2020	1	1	0	ardap_global
+paeruginosa:2223	7	6	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:2475	7	2	0	0	Cortes-Lara 2021;Sun 2023	1	1	0	ardap_global
+paeruginosa:257	7	1	0	0		0	0	0	ardap_global
+paeruginosa:291	7	1	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:980	7	1	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:1158	6	1	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:1182	6	2	0	0	Cortes-Lara 2021;Khaledi 2020	2	2	0	ardap_global
+paeruginosa:12	6	1	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:1621	6	1	0	0	Cortes-Lara 2021	1	1	0	ardap_global
+paeruginosa:1684	6	2	0	1		0	0	0	ardap_global
+paeruginosa:1743	6	1	0	0		0	0	0	ardap_global
+paeruginosa:2615	6	3	0	0	Cortes-Lara 2021;Khaledi 2020	0	0	0	ardap_global
+paeruginosa:292	6	1	0	2		1	1	0	ardap_global
+paeruginosa:455	6	2	0	0	Cortes-Lara 2021;Del Barrio-Tofino 2017	0	0	0	ardap_global
+paeruginosa:555	6	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:1031	5	1	0	1	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:1033	5	1	0	0		0	0	0	ardap_global
+paeruginosa:1149	5	1	0	0		0	0	0	ardap_global
+paeruginosa:1320	5	4	0	0	Buhl 2019;Khaledi 2020	2	2	0	ardap_global
+paeruginosa:1337	5	1	0	1	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:1560	5	1	0	0		0	0	0	ardap_global
+paeruginosa:1600	5	3	0	0	CDC & FDA AR Isolate Bank;Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:1754	5	1	0	0		0	0	0	ardap_global
+paeruginosa:1800	5	2	0	0		0	0	0	ardap_global
+paeruginosa:1816	5	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:217	5	3	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:238	5	4	0	0	Cortes-Lara 2021;Khaledi 2020	0	0	0	ardap_global
+paeruginosa:2450	5	1	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:2683	5	1	0	0	Cortes-Lara 2021	1	1	0	ardap_global
+paeruginosa:369	5	1	0	0		0	0	0	ardap_global
+paeruginosa:663	5	1	0	1		1	1	0	ardap_global
+paeruginosa:709	5	2	0	0	Cortes-Lara 2021	1	1	0	ardap_global
+paeruginosa:794	5	1	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:821	5	0	0	0		1	1	0	ardap_global
+paeruginosa:871	5	2	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:885	5	1	0	0		0	0	0	ardap_global
+paeruginosa:9	5	1	0	0		0	0	0	ardap_global
+paeruginosa:1068	4	3	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:1086	4	2	0	1	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:1189	4	1	1	0		0	0	0	ardap_global
+paeruginosa:1437	4	2	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:1527	4	1	0	0	Khaledi 2020	1	1	0	ardap_global
+paeruginosa:168	4	1	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:1710	4	0	0	0		1	1	0	ardap_global
+paeruginosa:1750	4	3	0	1	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:1756	4	2	0	0	Khaledi 2020	1	1	0	ardap_global
+paeruginosa:189	4	1	0	0		0	0	0	ardap_global
+paeruginosa:2033	4	0	0	0		1	1	0	ardap_global
+paeruginosa:2069	4	2	0	0		0	0	0	ardap_global
+paeruginosa:2171	4	2	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:2548	4	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:2572	4	1	0	1		0	0	0	ardap_global
+paeruginosa:2592	4	2	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:2731	4	1	0	1		0	0	0	ardap_global
+paeruginosa:285	4	1	0	0		0	0	0	ardap_global
+paeruginosa:4694	4	1	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:498	4	4	0	0	Khaledi 2020	1	1	0	ardap_global
+paeruginosa:550	4	2	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:557	4	2	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:575	4	0	0	0		2	2	0	ardap_global
+paeruginosa:591	4	1	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:641	4	1	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:655	4	1	0	0		0	0	0	ardap_global
+paeruginosa:676	4	0	0	0		2	2	0	ardap_global
+paeruginosa:683	4	2	2	0	Cortes-Lara 2021	2	2	0	ardap_global
+paeruginosa:769	4	1	0	0		0	0	0	ardap_global
+paeruginosa:836	4	1	0	0	Khaledi 2020	1	1	0	ardap_global
+paeruginosa:856	4	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:1007	3	1	0	0		0	0	0	ardap_global
+paeruginosa:1009	3	0	0	0		1	1	0	ardap_global
+paeruginosa:1109	3	2	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:1141	3	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:1295	3	1	0	0		0	0	0	ardap_global
+paeruginosa:1400	3	1	0	0		0	0	0	ardap_global
+paeruginosa:1420	3	1	0	0		0	0	0	ardap_global
+paeruginosa:1455	3	1	0	0	Khaledi 2020	1	1	0	ardap_global
+paeruginosa:1641	3	1	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:1858	3	1	0	0		0	0	0	ardap_global
+paeruginosa:190	3	1	0	0		0	0	0	ardap_global
+paeruginosa:2021	3	1	0	0		1	1	0	ardap_global
+paeruginosa:2024	3	0	0	0		1	1	0	ardap_global
+paeruginosa:2049	3	2	0	0	Cortes-Lara 2021	1	1	0	ardap_global
+paeruginosa:2136	3	1	0	0		0	0	0	ardap_global
+paeruginosa:2238	3	1	0	0		1	1	0	ardap_global
+paeruginosa:2331	3	1	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:2469	3	2	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:2533	3	2	0	0	Del Barrio-Tofino 2017;Khaledi 2020	0	0	0	ardap_global
+paeruginosa:2618	3	1	0	0	Khaledi 2020	1	1	0	ardap_global
+paeruginosa:2625	3	1	0	0		0	0	0	ardap_global
+paeruginosa:2708	3	3	0	0		0	0	0	ardap_global
+paeruginosa:2726	3	1	0	0		0	0	0	ardap_global
+paeruginosa:3119	3	3	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:312	3	2	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:3370	3	3	0	0	Cortes-Lara 2021;Khaledi 2020	0	0	0	ardap_global
+paeruginosa:362	3	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:4638	3	0	0	0		1	1	0	ardap_global
+paeruginosa:554	3	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:698	3	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:712	3	2	0	0	Cortes-Lara 2021	2	2	0	ardap_global
+paeruginosa:792	3	2	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:827	3	1	0	1	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:830	3	0	0	0		1	1	0	ardap_global
+paeruginosa:850	3	2	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:882	3	2	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:883	3	1	0	0		0	0	0	ardap_global
+paeruginosa:926	3	1	0	0		0	0	0	ardap_global
+paeruginosa:1035	2	2	0	0	Cortes-Lara 2021;Khaledi 2020	0	0	0	ardap_global
+paeruginosa:1090	2	2	0	0		0	0	0	ardap_global
+paeruginosa:1101	2	1	0	0		0	0	0	ardap_global
+paeruginosa:1108	2	2	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:1144	2	1	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:1159	2	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:1227	2	1	0	0		0	0	0	ardap_global
+paeruginosa:1244	2	1	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:1249	2	0	0	0		1	1	0	ardap_global
+paeruginosa:1262	2	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:1336	2	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:1339	2	1	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:1398	2	1	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:1405	2	1	0	0		0	0	0	ardap_global
+paeruginosa:1419	2	1	0	1	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:1486	2	0	0	0		1	1	0	ardap_global
+paeruginosa:149	2	0	0	0		1	1	0	ardap_global
+paeruginosa:1567	2	1	0	0		1	1	0	ardap_global
+paeruginosa:1605	2	2	0	0		0	0	0	ardap_global
+paeruginosa:1613	2	2	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:1637	2	2	0	0	Cortes-Lara 2021;Khaledi 2020	0	0	0	ardap_global
+paeruginosa:1648	2	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:1682	2	0	0	0		1	1	0	ardap_global
+paeruginosa:1689	2	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:1721	2	1	0	0		0	0	0	ardap_global
+paeruginosa:1960	2	1	0	0		0	0	0	ardap_global
+paeruginosa:2012	2	1	0	0	CDC & FDA AR Isolate Bank	0	0	0	ardap_global
+paeruginosa:2053	2	0	0	0		1	1	0	ardap_global
+paeruginosa:2061	2	0	0	0		1	1	0	ardap_global
+paeruginosa:2140	2	1	0	0		0	0	0	ardap_global
+paeruginosa:2148	2	0	0	0		1	1	0	ardap_global
+paeruginosa:2332	2	1	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:2410	2	2	0	0		0	0	0	ardap_global
+paeruginosa:2437	2	0	0	0		1	1	0	ardap_global
+paeruginosa:2476	2	1	0	0		0	0	0	ardap_global
+paeruginosa:2707	2	1	0	0		0	0	0	ardap_global
+paeruginosa:2711	2	1	0	0		0	0	0	ardap_global
+paeruginosa:2721	2	1	0	0		1	1	0	ardap_global
+paeruginosa:3118	2	1	0	0	Sun 2023	0	0	0	ardap_global
+paeruginosa:3134	2	1	1	0		1	0	1	ardap_global
+paeruginosa:3151	2	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:3153	2	2	0	0		0	0	0	ardap_global
+paeruginosa:3155	2	2	0	0		0	0	0	ardap_global
+paeruginosa:3170	2	1	0	0		0	0	0	ardap_global
+paeruginosa:3218	2	2	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:3223	2	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:3235	2	2	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:3346	2	2	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:3369	2	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:387	2	1	0	0		0	0	0	ardap_global
+paeruginosa:4097	2	0	0	0		1	1	0	ardap_global
+paeruginosa:4199	2	2	0	0		0	0	0	ardap_global
+paeruginosa:4254	2	2	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:4848	2	1	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:505	2	1	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:617	2	0	0	0		1	1	0	ardap_global
+paeruginosa:635	2	1	0	0		0	0	0	ardap_global
+paeruginosa:795	2	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:804	2	1	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:847	2	1	1	0		0	0	0	ardap_global
+paeruginosa:908	2	1	0	0		0	0	0	ardap_global
+paeruginosa:938	2	1	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:982	2	1	0	0		0	0	0	ardap_global
+paeruginosa:1011	1	1	0	0		0	0	0	ardap_global
+paeruginosa:1025	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:1053	1	1	0	0		0	0	0	ardap_global
+paeruginosa:1072	1	1	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:1079	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:1122	1	1	0	0		0	0	0	ardap_global
+paeruginosa:1184	1	1	0	0		0	0	0	ardap_global
+paeruginosa:1204	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:1283	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:1619	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:1632	1	1	0	0		0	0	0	ardap_global
+paeruginosa:1717	1	0	0	0		1	1	0	ardap_global
+paeruginosa:2032	1	0	0	0		1	1	0	ardap_global
+paeruginosa:2038	1	0	0	0		1	1	0	ardap_global
+paeruginosa:2041	1	0	0	0		1	1	0	ardap_global
+paeruginosa:2042	1	0	0	0		1	1	0	ardap_global
+paeruginosa:2044	1	0	0	0		1	1	0	ardap_global
+paeruginosa:2048	1	0	0	0		1	1	0	ardap_global
+paeruginosa:2055	1	1	0	0		0	0	0	ardap_global
+paeruginosa:2057	1	0	0	0		1	1	0	ardap_global
+paeruginosa:2125	1	1	0	0		0	0	0	ardap_global
+paeruginosa:2128	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:2235	1	1	0	0		0	0	0	ardap_global
+paeruginosa:2241	1	1	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:2535	1	1	0	0	Del Barrio-Tofino 2017	0	0	0	ardap_global
+paeruginosa:2554	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:259	1	1	0	0		0	0	0	ardap_global
+paeruginosa:2702	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:2705	1	1	0	0		0	0	0	ardap_global
+paeruginosa:2706	1	1	0	0		0	0	0	ardap_global
+paeruginosa:2712	1	1	0	0		0	0	0	ardap_global
+paeruginosa:2714	1	1	0	0		0	0	0	ardap_global
+paeruginosa:2715	1	1	0	0		0	0	0	ardap_global
+paeruginosa:2717	1	1	0	0		0	0	0	ardap_global
+paeruginosa:2718	1	1	0	0		0	0	0	ardap_global
+paeruginosa:2719	1	1	0	0		0	0	0	ardap_global
+paeruginosa:2720	1	1	0	0		0	0	0	ardap_global
+paeruginosa:2722	1	1	0	0		0	0	0	ardap_global
+paeruginosa:2723	1	1	0	0		0	0	0	ardap_global
+paeruginosa:2724	1	1	0	0		0	0	0	ardap_global
+paeruginosa:2725	1	1	0	0		0	0	0	ardap_global
+paeruginosa:2727	1	1	0	0		0	0	0	ardap_global
+paeruginosa:279	1	1	0	0	Khaledi 2020	2	2	0	ardap_global
+paeruginosa:2875	1	1	0	0		0	0	0	ardap_global
+paeruginosa:2935	1	1	0	0		0	0	0	ardap_global
+paeruginosa:2956	1	1	0	0		0	0	0	ardap_global
+paeruginosa:3063	1	1	0	0		0	0	0	ardap_global
+paeruginosa:3146	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:3154	1	1	0	0		0	0	0	ardap_global
+paeruginosa:3194	1	1	0	0		0	0	0	ardap_global
+paeruginosa:3196	1	1	0	0		0	0	0	ardap_global
+paeruginosa:3216	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:3219	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:3221	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:3222	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:3224	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:3236	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:3292	1	1	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:3338	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:3339	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:3341	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:3342	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:3343	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:3344	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:3347	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:3352	1	1	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:3353	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:3365	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:3366	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:3368	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:3371	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:3374	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:3375	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:3436	1	1	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:3470	1	1	0	0		0	0	0	ardap_global
+paeruginosa:3471	1	1	0	0		0	0	0	ardap_global
+paeruginosa:3689	1	1	0	0	Khaledi 2020	0	0	0	ardap_global
+paeruginosa:388	1	0	0	0		1	1	0	ardap_global
+paeruginosa:3897	1	1	0	0		0	0	0	ardap_global
+paeruginosa:4021	1	0	0	0		1	1	0	ardap_global
+paeruginosa:4138	1	1	0	0		0	0	0	ardap_global
+paeruginosa:4183	1	1	0	0		0	0	0	ardap_global
+paeruginosa:4184	1	1	0	0		0	0	0	ardap_global
+paeruginosa:4185	1	1	0	0		0	0	0	ardap_global
+paeruginosa:4186	1	1	0	0		0	0	0	ardap_global
+paeruginosa:4187	1	1	0	0		0	0	0	ardap_global
+paeruginosa:4188	1	1	0	0		0	0	0	ardap_global
+paeruginosa:4190	1	1	0	0		0	0	0	ardap_global
+paeruginosa:4191	1	1	0	0		0	0	0	ardap_global
+paeruginosa:4192	1	1	0	0		0	0	0	ardap_global
+paeruginosa:4193	1	1	0	0		0	0	0	ardap_global
+paeruginosa:4194	1	1	0	0		0	0	0	ardap_global
+paeruginosa:4197	1	1	0	0		0	0	0	ardap_global
+paeruginosa:4202	1	1	0	0		0	0	0	ardap_global
+paeruginosa:4821	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:5177	1	1	0	0	CDC & FDA AR Isolate Bank	0	0	0	ardap_global
+paeruginosa:675	1	0	0	0		2	2	0	ardap_global
+paeruginosa:767	1	1	0	0		0	0	0	ardap_global
+paeruginosa:809	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:879	1	1	0	0		0	0	0	ardap_global
+paeruginosa:898	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:910	1	1	0	0	Cortes-Lara 2021	0	0	0	ardap_global
+paeruginosa:915	1	1	0	0		0	0	0	ardap_global
+paeruginosa:968	1	1	0	0		0	0	0	ardap_global
+paeruginosa:992	1	1	0	0		0	0	0	ardap_global
+paeruginosa:801	25	0	22	0		1	0	1	ardap_validation
+paeruginosa:471	23	0	2	0		0	0	0	ardap_validation
+paeruginosa:571	16	0	1	0		0	0	0	ardap_validation
+paeruginosa:708	9	0	1	0		0	0	0	ardap_validation
+paeruginosa:408	6	0	1	0		0	0	0	ardap_validation
+paeruginosa:3323	5	0	2	0		1	0	1	ardap_validation
+paeruginosa:4	4	0	2	0		0	0	0	ardap_validation
+paeruginosa:3828	3	0	3	0		0	0	0	ardap_validation
+paeruginosa:147	2	0	1	0		0	0	0	ardap_validation
+paeruginosa:3069	2	0	1	0		0	0	0	ardap_validation
+paeruginosa:3804	2	0	1	0		0	0	0	ardap_validation
+paeruginosa:888	2	0	2	0		0	0	0	ardap_validation
+paeruginosa:2601	1	0	1	0		0	0	0	ardap_validation
+paeruginosa:3829	1	0	1	0		0	0	0	ardap_validation
+paeruginosa:3830	1	0	1	0		0	0	0	ardap_validation
+paeruginosa:3831	1	0	1	0		0	0	0	ardap_validation
+paeruginosa:3843	1	0	1	0		0	0	0	ardap_validation
+paeruginosa:3864	1	0	1	0		0	0	0	ardap_validation
+paeruginosa:3865	1	0	1	0		0	0	0	ardap_validation
+paeruginosa:4005	1	0	1	0		0	0	0	ardap_validation
+paeruginosa:909	1	0	1	0		0	0	0	ardap_validation
+paeruginosa:4143	33	0	0	0		0	0	0	clean
+paeruginosa:3357	25	0	0	0		0	0	0	clean
+paeruginosa:1047	24	0	0	0		0	0	0	clean
+paeruginosa:232	20	0	0	0		0	0	0	clean
+paeruginosa:378	17	0	0	0		0	0	0	clean
+paeruginosa:1212	15	0	0	0		0	0	0	clean
+paeruginosa:788	15	0	0	0		0	0	0	clean
+paeruginosa:1976	14	0	0	0		0	0	0	clean
+paeruginosa:1205	13	0	0	0		0	0	0	clean
+paeruginosa:480	11	0	0	0		0	0	0	clean
+paeruginosa:3227	10	0	0	0		0	0	0	clean
+paeruginosa:487	10	0	0	0		0	0	0	clean
+paeruginosa:4104	9	0	0	0		0	0	0	clean
+paeruginosa:514	9	0	0	0		0	0	0	clean
+paeruginosa:1226	8	0	0	0		0	0	0	clean
+paeruginosa:1480	8	0	0	0		0	0	0	clean
+paeruginosa:209	8	0	0	0		0	0	0	clean
+paeruginosa:3449	8	0	0	0		0	0	0	clean
+paeruginosa:970	8	0	0	0		0	0	0	clean
+paeruginosa:1123	7	0	0	0		0	0	0	clean
+paeruginosa:1596	7	0	0	0		0	0	0	clean
+paeruginosa:2455	7	0	0	0		0	0	0	clean
+paeruginosa:2555	7	0	0	0		0	0	0	clean
+paeruginosa:1027	6	0	0	0		0	0	0	clean
+paeruginosa:1094	6	0	0	0		0	0	0	clean
+paeruginosa:110	6	0	0	0		0	0	0	clean
+paeruginosa:1225	6	0	0	0		0	0	0	clean
+paeruginosa:1238	6	0	0	0		0	0	0	clean
+paeruginosa:1652	6	0	0	0		0	0	0	clean
+paeruginosa:1763	6	0	0	0		0	0	0	clean
+paeruginosa:1801	6	0	0	0		0	0	0	clean
+paeruginosa:258	6	0	0	0		0	0	0	clean
+paeruginosa:760	6	0	0	0		0	0	0	clean
+paeruginosa:1128	5	0	0	0		0	0	0	clean
+paeruginosa:1712	5	0	0	0		0	0	0	clean
+paeruginosa:181	5	0	0	0		0	0	0	clean
+paeruginosa:1864	5	0	0	0		0	0	0	clean
+paeruginosa:2326	5	0	0	0		0	0	0	clean
+paeruginosa:2333	5	0	0	0		0	0	0	clean
+paeruginosa:3321	5	0	0	0		0	0	0	clean
+paeruginosa:4386	5	0	0	0		0	0	0	clean
+paeruginosa:483	5	0	0	0		0	0	0	clean
+paeruginosa:491	5	0	0	0		0	0	0	clean
+paeruginosa:1058	4	0	0	0		0	0	0	clean
+paeruginosa:1228	4	0	0	0		0	0	0	clean
+paeruginosa:1285	4	0	0	0		0	0	0	clean
+paeruginosa:1338	4	0	0	0		0	0	0	clean
+paeruginosa:1667	4	0	0	0		0	0	0	clean
+paeruginosa:1769	4	0	0	0		0	0	0	clean
+paeruginosa:2167	4	0	0	0		0	0	0	clean
+paeruginosa:2406	4	0	0	0		0	0	0	clean
+paeruginosa:2427	4	0	0	0		0	0	0	clean
+paeruginosa:2483	4	0	0	0		0	0	0	clean
+paeruginosa:2547	4	0	0	0		0	0	0	clean
+paeruginosa:2629	4	0	0	0		0	0	0	clean
+paeruginosa:2685	4	0	0	0		0	0	0	clean
+paeruginosa:3050	4	0	0	0		0	0	0	clean
+paeruginosa:3078	4	0	0	0		0	0	0	clean
+paeruginosa:3079	4	0	0	0		0	0	0	clean
+paeruginosa:3090	4	0	0	0		0	0	0	clean
+paeruginosa:314	4	0	0	0		0	0	0	clean
+paeruginosa:3765	4	0	0	0		0	0	0	clean
+paeruginosa:3959	4	0	0	0		0	0	0	clean
+paeruginosa:41	4	0	0	0		0	0	0	clean
+paeruginosa:1021	3	0	0	0		0	0	0	clean
+paeruginosa:1028	3	0	0	0		0	0	0	clean
+paeruginosa:1050	3	0	0	0		0	0	0	clean
+paeruginosa:1121	3	0	0	0		0	0	0	clean
+paeruginosa:1145	3	0	0	0		0	0	0	clean
+paeruginosa:1194	3	0	0	0		0	0	0	clean
+paeruginosa:1394	3	0	0	0		0	0	0	clean
+paeruginosa:151	3	0	0	0		0	0	0	clean
+paeruginosa:1655	3	0	0	0		0	0	0	clean
+paeruginosa:1711	3	0	0	0		0	0	0	clean
+paeruginosa:1718	3	0	0	0		0	0	0	clean
+paeruginosa:1748	3	0	0	0		0	0	0	clean
+paeruginosa:1920	3	0	0	0		0	0	0	clean
+paeruginosa:1930	3	0	0	0		0	0	0	clean
+paeruginosa:1966	3	0	0	0		0	0	0	clean
+paeruginosa:2107	3	0	0	0		0	0	0	clean
+paeruginosa:2414	3	0	0	0		0	0	0	clean
+paeruginosa:2451	3	0	0	0		0	0	0	clean
+paeruginosa:2459	3	0	0	0		0	0	0	clean
+paeruginosa:2651	3	0	0	0		0	0	0	clean
+paeruginosa:2665	3	0	0	0		0	0	0	clean
+paeruginosa:287	3	0	0	0		0	0	0	clean
+paeruginosa:2920	3	0	0	0		0	0	0	clean
+paeruginosa:2966	3	0	0	0		0	0	0	clean
+paeruginosa:303	3	0	0	0		0	0	0	clean
+paeruginosa:3274	3	0	0	0		0	0	0	clean
+paeruginosa:3360	3	0	0	0		0	0	0	clean
+paeruginosa:3390	3	0	0	0		0	0	0	clean
+paeruginosa:3405	3	0	0	0		0	0	0	clean
+paeruginosa:3508	3	0	0	0		0	0	0	clean
+paeruginosa:3570	3	0	0	0		0	0	0	clean
+paeruginosa:3709	3	0	0	0		0	0	0	clean
+paeruginosa:399	3	0	0	0		0	0	0	clean
+paeruginosa:4100	3	0	0	0		0	0	0	clean
+paeruginosa:4749	3	0	0	0		0	0	0	clean
+paeruginosa:496	3	0	0	0		0	0	0	clean
+paeruginosa:5159	3	0	0	0		0	0	0	clean
+paeruginosa:598	3	0	0	0		0	0	0	clean
+paeruginosa:643	3	0	0	0		0	0	0	clean
+paeruginosa:647	3	0	0	0		0	0	0	clean
+paeruginosa:807	3	0	0	0		0	0	0	clean
+paeruginosa:840	3	0	0	0		0	0	0	clean
+paeruginosa:918	3	0	0	0		0	0	0	clean
+paeruginosa:1000	2	0	0	0		0	0	0	clean
+paeruginosa:1052	2	0	0	0		0	0	0	clean
+paeruginosa:1054	2	0	0	0		0	0	0	clean
+paeruginosa:1062	2	0	0	0		0	0	0	clean
+paeruginosa:1089	2	0	0	0		0	0	0	clean
+paeruginosa:1097	2	0	0	0		0	0	0	clean
+paeruginosa:1196	2	0	0	0		0	0	0	clean
+paeruginosa:1202	2	0	0	0		0	0	0	clean
+paeruginosa:1236	2	0	0	0		0	0	0	clean
+paeruginosa:1240	2	0	0	0		0	0	0	clean
+paeruginosa:1342	2	0	0	0		0	0	0	clean
+paeruginosa:1403	2	0	0	0		0	0	0	clean
+paeruginosa:1416	2	0	0	0		0	0	0	clean
+paeruginosa:1430	2	0	0	0		0	0	0	clean
+paeruginosa:1506	2	0	0	0		0	0	0	clean
+paeruginosa:160	2	0	0	0		0	0	0	clean
+paeruginosa:1623	2	0	0	0		0	0	0	clean
+paeruginosa:1631	2	0	0	0		0	0	0	clean
+paeruginosa:1635	2	0	0	0		0	0	0	clean
+paeruginosa:1693	2	0	0	0		0	0	0	clean
+paeruginosa:1705	2	0	0	0		0	0	0	clean
+paeruginosa:1734	2	0	0	0		0	0	0	clean
+paeruginosa:1744	2	0	0	0		0	0	0	clean
+paeruginosa:1811	2	0	0	0		0	0	0	clean
+paeruginosa:1874	2	0	0	0		0	0	0	clean
+paeruginosa:1884	2	0	0	0		0	0	0	clean
+paeruginosa:1923	2	0	0	0		0	0	0	clean
+paeruginosa:200	2	0	0	0		0	0	0	clean
+paeruginosa:2096	2	0	0	0		0	0	0	clean
+paeruginosa:2101	2	0	0	0		0	0	0	clean
+paeruginosa:2105	2	0	0	0		0	0	0	clean
+paeruginosa:212	2	0	0	0		0	0	0	clean
+paeruginosa:218	2	0	0	0		0	0	0	clean
+paeruginosa:2227	2	0	0	0		0	0	0	clean
+paeruginosa:2309	2	0	0	0		0	0	0	clean
+paeruginosa:2329	2	0	0	0		0	0	0	clean
+paeruginosa:2374	2	0	0	0		0	0	0	clean
+paeruginosa:2409	2	0	0	0		0	0	0	clean
+paeruginosa:2416	2	0	0	0		0	0	0	clean
+paeruginosa:2452	2	0	0	0		0	0	0	clean
+paeruginosa:2457	2	0	0	0		0	0	0	clean
+paeruginosa:2460	2	0	0	0		0	0	0	clean
+paeruginosa:2462	2	0	0	0		0	0	0	clean
+paeruginosa:2465	2	0	0	0		0	0	0	clean
+paeruginosa:2473	2	0	0	0		0	0	0	clean
+paeruginosa:2477	2	0	0	0		0	0	0	clean
+paeruginosa:251	2	0	0	0		0	0	0	clean
+paeruginosa:2596	2	0	0	0		0	0	0	clean
+paeruginosa:2620	2	0	0	0		0	0	0	clean
+paeruginosa:2632	2	0	0	0		0	0	0	clean
+paeruginosa:2633	2	0	0	0		0	0	0	clean
+paeruginosa:2636	2	0	0	0		0	0	0	clean
+paeruginosa:272	2	0	0	0		0	0	0	clean
+paeruginosa:2743	2	0	0	0		0	0	0	clean
+paeruginosa:2834	2	0	0	0		0	0	0	clean
+paeruginosa:2932	2	0	0	0		0	0	0	clean
+paeruginosa:2974	2	0	0	0		0	0	0	clean
+paeruginosa:3049	2	0	0	0		0	0	0	clean
+paeruginosa:3052	2	0	0	0		0	0	0	clean
+paeruginosa:3158	2	0	0	0		0	0	0	clean
+paeruginosa:3161	2	0	0	0		0	0	0	clean
+paeruginosa:3175	2	0	0	0		0	0	0	clean
+paeruginosa:3217	2	0	0	0		0	0	0	clean
+paeruginosa:3388	2	0	0	0		0	0	0	clean
+paeruginosa:3393	2	0	0	0		0	0	0	clean
+paeruginosa:3755	2	0	0	0		0	0	0	clean
+paeruginosa:3774	2	0	0	0		0	0	0	clean
+paeruginosa:3798	2	0	0	0		0	0	0	clean
+paeruginosa:3808	2	0	0	0		0	0	0	clean
+paeruginosa:3981	2	0	0	0		0	0	0	clean
+paeruginosa:3986	2	0	0	0		0	0	0	clean
+paeruginosa:4003	2	0	0	0		0	0	0	clean
+paeruginosa:4041	2	0	0	0		0	0	0	clean
+paeruginosa:4052	2	0	0	0		0	0	0	clean
+paeruginosa:4094	2	0	0	0		0	0	0	clean
+paeruginosa:4096	2	0	0	0		0	0	0	clean
+paeruginosa:4099	2	0	0	0		0	0	0	clean
+paeruginosa:4102	2	0	0	0		0	0	0	clean
+paeruginosa:4118	2	0	0	0		0	0	0	clean
+paeruginosa:4172	2	0	0	0		0	0	0	clean
+paeruginosa:4243	2	0	0	0		0	0	0	clean
+paeruginosa:4387	2	0	0	0		0	0	0	clean
+paeruginosa:4397	2	0	0	0		0	0	0	clean
+paeruginosa:4440	2	0	0	0		0	0	0	clean
+paeruginosa:4529	2	0	0	0		0	0	0	clean
+paeruginosa:4580	2	0	0	0		0	0	0	clean
+paeruginosa:4618	2	0	0	0		0	0	0	clean
+paeruginosa:4634	2	0	0	0		0	0	0	clean
+paeruginosa:4729	2	0	0	0		0	0	0	clean
+paeruginosa:4742	2	0	0	0		0	0	0	clean
+paeruginosa:4750	2	0	0	0		0	0	0	clean
+paeruginosa:4833	2	0	0	0		0	0	0	clean
+paeruginosa:4844	2	0	0	0		0	0	0	clean
+paeruginosa:4859	2	0	0	0		0	0	0	clean
+paeruginosa:492	2	0	0	0		0	0	0	clean
+paeruginosa:506	2	0	0	0		0	0	0	clean
+paeruginosa:5152	2	0	0	0		0	0	0	clean
+paeruginosa:558	2	0	0	0		0	0	0	clean
+paeruginosa:589	2	0	0	0		0	0	0	clean
+paeruginosa:609	2	0	0	0		0	0	0	clean
+paeruginosa:679	2	0	0	0		0	0	0	clean
+paeruginosa:689	2	0	0	0		0	0	0	clean
+paeruginosa:703	2	0	0	0		0	0	0	clean
+paeruginosa:798	2	0	0	0		0	0	0	clean
+paeruginosa:802	2	0	0	0		0	0	0	clean
+paeruginosa:803	2	0	0	0		0	0	0	clean
+paeruginosa:825	2	0	0	0		0	0	0	clean
+paeruginosa:853	2	0	0	0		0	0	0	clean
+paeruginosa:900	2	0	0	0		0	0	0	clean
+paeruginosa:901	2	0	0	0		0	0	0	clean
+paeruginosa:902	2	0	0	0		0	0	0	clean
+paeruginosa:903	2	0	0	0		0	0	0	clean
+paeruginosa:905	2	0	0	0		0	0	0	clean
+paeruginosa:919	2	0	0	0		0	0	0	clean
+paeruginosa:927	2	0	0	0		0	0	0	clean
+paeruginosa:941	2	0	0	0		0	0	0	clean
+paeruginosa:983	2	0	0	0		0	0	0	clean
+paeruginosa:988	2	0	0	0		0	0	0	clean
+paeruginosa:10	1	0	0	0		0	0	0	clean
+paeruginosa:1026	1	0	0	0		0	0	0	clean
+paeruginosa:1029	1	0	0	0		0	0	0	clean
+paeruginosa:1040	1	0	0	0		0	0	0	clean
+paeruginosa:1042	1	0	0	0		0	0	0	clean
+paeruginosa:1044	1	0	0	0		0	0	0	clean
+paeruginosa:1046	1	0	0	0		0	0	0	clean
+paeruginosa:1049	1	0	0	0		0	0	0	clean
+paeruginosa:1064	1	0	0	0		0	0	0	clean
+paeruginosa:1091	1	0	0	0		0	0	0	clean
+paeruginosa:1103	1	0	0	0		0	0	0	clean
+paeruginosa:1118	1	0	0	0		0	0	0	clean
+paeruginosa:1119	1	0	0	0		0	0	0	clean
+paeruginosa:1131	1	0	0	0		0	0	0	clean
+paeruginosa:1134	1	0	0	0		0	0	0	clean
+paeruginosa:1135	1	0	0	0		0	0	0	clean
+paeruginosa:1146	1	0	0	0		0	0	0	clean
+paeruginosa:1147	1	0	0	0		0	0	0	clean
+paeruginosa:115	1	0	0	0		0	0	0	clean
+paeruginosa:1171	1	0	0	0		0	0	0	clean
+paeruginosa:1201	1	0	0	0		0	0	0	clean
+paeruginosa:1207	1	0	0	0		0	0	0	clean
+paeruginosa:1211	1	0	0	0		0	0	0	clean
+paeruginosa:1215	1	0	0	0		0	0	0	clean
+paeruginosa:1230	1	0	0	0		0	0	0	clean
+paeruginosa:1231	1	0	0	0		0	0	0	clean
+paeruginosa:1232	1	0	0	0		0	0	0	clean
+paeruginosa:1233	1	0	0	0		0	0	0	clean
+paeruginosa:1251	1	0	0	0		0	0	0	clean
+paeruginosa:1280	1	0	0	0		0	0	0	clean
+paeruginosa:1312	1	0	0	0		0	0	0	clean
+paeruginosa:1315	1	0	0	0		0	0	0	clean
+paeruginosa:1325	1	0	0	0		0	0	0	clean
+paeruginosa:1329	1	0	0	0		0	0	0	clean
+paeruginosa:1330	1	0	0	0		0	0	0	clean
+paeruginosa:1395	1	0	0	0		0	0	0	clean
+paeruginosa:14	1	0	0	0		0	0	0	clean
+paeruginosa:1415	1	0	0	0		0	0	0	clean
+paeruginosa:1418	1	0	0	0		0	0	0	clean
+paeruginosa:1422	1	0	0	0		0	0	0	clean
+paeruginosa:1425	1	0	0	0		0	0	0	clean
+paeruginosa:1485	1	0	0	0		0	0	0	clean
+paeruginosa:15	1	0	0	0		0	0	0	clean
+paeruginosa:1538	1	0	0	0		0	0	0	clean
+paeruginosa:1565	1	0	0	0		0	0	0	clean
+paeruginosa:161	1	0	0	0		0	0	0	clean
+paeruginosa:1616	1	0	0	0		0	0	0	clean
+paeruginosa:1624	1	0	0	0		0	0	0	clean
+paeruginosa:1633	1	0	0	0		0	0	0	clean
+paeruginosa:1638	1	0	0	0		0	0	0	clean
+paeruginosa:1639	1	0	0	0		0	0	0	clean
+paeruginosa:1643	1	0	0	0		0	0	0	clean
+paeruginosa:1647	1	0	0	0		0	0	0	clean
+paeruginosa:1650	1	0	0	0		0	0	0	clean
+paeruginosa:1651	1	0	0	0		0	0	0	clean
+paeruginosa:1659	1	0	0	0		0	0	0	clean
+paeruginosa:1663	1	0	0	0		0	0	0	clean
+paeruginosa:1665	1	0	0	0		0	0	0	clean
+paeruginosa:1666	1	0	0	0		0	0	0	clean
+paeruginosa:1706	1	0	0	0		0	0	0	clean
+paeruginosa:1715	1	0	0	0		0	0	0	clean
+paeruginosa:172	1	0	0	0		0	0	0	clean
+paeruginosa:1720	1	0	0	0		0	0	0	clean
+paeruginosa:1823	1	0	0	0		0	0	0	clean
+paeruginosa:1863	1	0	0	0		0	0	0	clean
+paeruginosa:1876	1	0	0	0		0	0	0	clean
+paeruginosa:1894	1	0	0	0		0	0	0	clean
+paeruginosa:1904	1	0	0	0		0	0	0	clean
+paeruginosa:1907	1	0	0	0		0	0	0	clean
+paeruginosa:1908	1	0	0	0		0	0	0	clean
+paeruginosa:1909	1	0	0	0		0	0	0	clean
+paeruginosa:195	1	0	0	0		0	0	0	clean
+paeruginosa:1950	1	0	0	0		0	0	0	clean
+paeruginosa:1964	1	0	0	0		0	0	0	clean
+paeruginosa:1973	1	0	0	0		0	0	0	clean
+paeruginosa:1993	1	0	0	0		0	0	0	clean
+paeruginosa:2068	1	0	0	0		0	0	0	clean
+paeruginosa:2102	1	0	0	0		0	0	0	clean
+paeruginosa:2104	1	0	0	0		0	0	0	clean
+paeruginosa:2126	1	0	0	0		0	0	0	clean
+paeruginosa:2133	1	0	0	0		0	0	0	clean
+paeruginosa:2184	1	0	0	0		0	0	0	clean
+paeruginosa:2222	1	0	0	0		0	0	0	clean
+paeruginosa:2305	1	0	0	0		0	0	0	clean
+paeruginosa:2317	1	0	0	0		0	0	0	clean
+paeruginosa:2341	1	0	0	0		0	0	0	clean
+paeruginosa:2351	1	0	0	0		0	0	0	clean
+paeruginosa:236	1	0	0	0		0	0	0	clean
+paeruginosa:2363	1	0	0	0		0	0	0	clean
+paeruginosa:2407	1	0	0	0		0	0	0	clean
+paeruginosa:2408	1	0	0	0		0	0	0	clean
+paeruginosa:2438	1	0	0	0		0	0	0	clean
+paeruginosa:2447	1	0	0	0		0	0	0	clean
+paeruginosa:2449	1	0	0	0		0	0	0	clean
+paeruginosa:2453	1	0	0	0		0	0	0	clean
+paeruginosa:2456	1	0	0	0		0	0	0	clean
+paeruginosa:2458	1	0	0	0		0	0	0	clean
+paeruginosa:2461	1	0	0	0		0	0	0	clean
+paeruginosa:2464	1	0	0	0		0	0	0	clean
+paeruginosa:2467	1	0	0	0		0	0	0	clean
+paeruginosa:2470	1	0	0	0		0	0	0	clean
+paeruginosa:2471	1	0	0	0		0	0	0	clean
+paeruginosa:2472	1	0	0	0		0	0	0	clean
+paeruginosa:2498	1	0	0	0		0	0	0	clean
+paeruginosa:2552	1	0	0	0		0	0	0	clean
+paeruginosa:2556	1	0	0	0		0	0	0	clean
+paeruginosa:2569	1	0	0	0		0	0	0	clean
+paeruginosa:2570	1	0	0	0		0	0	0	clean
+paeruginosa:2589	1	0	0	0		0	0	0	clean
+paeruginosa:2604	1	0	0	0		0	0	0	clean
+paeruginosa:2621	1	0	0	0		0	0	0	clean
+paeruginosa:2623	1	0	0	0		0	0	0	clean
+paeruginosa:2627	1	0	0	0		0	0	0	clean
+paeruginosa:2631	1	0	0	0		0	0	0	clean
+paeruginosa:2670	1	0	0	0		0	0	0	clean
+paeruginosa:2676	1	0	0	0		0	0	0	clean
+paeruginosa:2689	1	0	0	0		0	0	0	clean
+paeruginosa:2698	1	0	0	0		0	0	0	clean
+paeruginosa:2699	1	0	0	0		0	0	0	clean
+paeruginosa:2728	1	0	0	0		0	0	0	clean
+paeruginosa:2735	1	0	0	0		0	0	0	clean
+paeruginosa:2744	1	0	0	0		0	0	0	clean
+paeruginosa:2828	1	0	0	0		0	0	0	clean
+paeruginosa:2832	1	0	0	0		0	0	0	clean
+paeruginosa:2850	1	0	0	0		0	0	0	clean
+paeruginosa:2852	1	0	0	0		0	0	0	clean
+paeruginosa:2871	1	0	0	0		0	0	0	clean
+paeruginosa:2877	1	0	0	0		0	0	0	clean
+paeruginosa:2903	1	0	0	0		0	0	0	clean
+paeruginosa:2909	1	0	0	0		0	0	0	clean
+paeruginosa:2924	1	0	0	0		0	0	0	clean
+paeruginosa:2926	1	0	0	0		0	0	0	clean
+paeruginosa:2933	1	0	0	0		0	0	0	clean
+paeruginosa:2940	1	0	0	0		0	0	0	clean
+paeruginosa:2941	1	0	0	0		0	0	0	clean
+paeruginosa:2944	1	0	0	0		0	0	0	clean
+paeruginosa:2957	1	0	0	0		0	0	0	clean
+paeruginosa:2998	1	0	0	0		0	0	0	clean
+paeruginosa:3016	1	0	0	0		0	0	0	clean
+paeruginosa:3024	1	0	0	0		0	0	0	clean
+paeruginosa:3044	1	0	0	0		0	0	0	clean
+paeruginosa:3048	1	0	0	0		0	0	0	clean
+paeruginosa:3051	1	0	0	0		0	0	0	clean
+paeruginosa:3053	1	0	0	0		0	0	0	clean
+paeruginosa:3070	1	0	0	0		0	0	0	clean
+paeruginosa:3083	1	0	0	0		0	0	0	clean
+paeruginosa:310	1	0	0	0		0	0	0	clean
+paeruginosa:3148	1	0	0	0		0	0	0	clean
+paeruginosa:3150	1	0	0	0		0	0	0	clean
+paeruginosa:3159	1	0	0	0		0	0	0	clean
+paeruginosa:3163	1	0	0	0		0	0	0	clean
+paeruginosa:3165	1	0	0	0		0	0	0	clean
+paeruginosa:3166	1	0	0	0		0	0	0	clean
+paeruginosa:3167	1	0	0	0		0	0	0	clean
+paeruginosa:3168	1	0	0	0		0	0	0	clean
+paeruginosa:3169	1	0	0	0		0	0	0	clean
+paeruginosa:3171	1	0	0	0		0	0	0	clean
+paeruginosa:3172	1	0	0	0		0	0	0	clean
+paeruginosa:3173	1	0	0	0		0	0	0	clean
+paeruginosa:3183	1	0	0	0		0	0	0	clean
+paeruginosa:3187	1	0	0	0		0	0	0	clean
+paeruginosa:3213	1	0	0	0		0	0	0	clean
+paeruginosa:3225	1	0	0	0		0	0	0	clean
+paeruginosa:3229	1	0	0	0		0	0	0	clean
+paeruginosa:3244	1	0	0	0		0	0	0	clean
+paeruginosa:3263	1	0	0	0		0	0	0	clean
+paeruginosa:3267	1	0	0	0		0	0	0	clean
+paeruginosa:3272	1	0	0	0		0	0	0	clean
+paeruginosa:3284	1	0	0	0		0	0	0	clean
+paeruginosa:3302	1	0	0	0		0	0	0	clean
+paeruginosa:3304	1	0	0	0		0	0	0	clean
+paeruginosa:3314	1	0	0	0		0	0	0	clean
+paeruginosa:3332	1	0	0	0		0	0	0	clean
+paeruginosa:3337	1	0	0	0		0	0	0	clean
+paeruginosa:3356	1	0	0	0		0	0	0	clean
+paeruginosa:3396	1	0	0	0		0	0	0	clean
+paeruginosa:3398	1	0	0	0		0	0	0	clean
+paeruginosa:3418	1	0	0	0		0	0	0	clean
+paeruginosa:3439	1	0	0	0		0	0	0	clean
+paeruginosa:3440	1	0	0	0		0	0	0	clean
+paeruginosa:3446	1	0	0	0		0	0	0	clean
+paeruginosa:3475	1	0	0	0		0	0	0	clean
+paeruginosa:3480	1	0	0	0		0	0	0	clean
+paeruginosa:3489	1	0	0	0		0	0	0	clean
+paeruginosa:3492	1	0	0	0		0	0	0	clean
+paeruginosa:3499	1	0	0	0		0	0	0	clean
+paeruginosa:3501	1	0	0	0		0	0	0	clean
+paeruginosa:3504	1	0	0	0		0	0	0	clean
+paeruginosa:3511	1	0	0	0		0	0	0	clean
+paeruginosa:3512	1	0	0	0		0	0	0	clean
+paeruginosa:3524	1	0	0	0		0	0	0	clean
+paeruginosa:3539	1	0	0	0		0	0	0	clean
+paeruginosa:3549	1	0	0	0		0	0	0	clean
+paeruginosa:3557	1	0	0	0		0	0	0	clean
+paeruginosa:3577	1	0	0	0		0	0	0	clean
+paeruginosa:358	1	0	0	0		0	0	0	clean
+paeruginosa:3580	1	0	0	0		0	0	0	clean
+paeruginosa:3597	1	0	0	0		0	0	0	clean
+paeruginosa:3600	1	0	0	0		0	0	0	clean
+paeruginosa:3610	1	0	0	0		0	0	0	clean
+paeruginosa:3615	1	0	0	0		0	0	0	clean
+paeruginosa:3618	1	0	0	0		0	0	0	clean
+paeruginosa:3632	1	0	0	0		0	0	0	clean
+paeruginosa:3654	1	0	0	0		0	0	0	clean
+paeruginosa:3683	1	0	0	0		0	0	0	clean
+paeruginosa:3690	1	0	0	0		0	0	0	clean
+paeruginosa:3691	1	0	0	0		0	0	0	clean
+paeruginosa:3700	1	0	0	0		0	0	0	clean
+paeruginosa:3703	1	0	0	0		0	0	0	clean
+paeruginosa:3719	1	0	0	0		0	0	0	clean
+paeruginosa:3724	1	0	0	0		0	0	0	clean
+paeruginosa:3737	1	0	0	0		0	0	0	clean
+paeruginosa:3744	1	0	0	0		0	0	0	clean
+paeruginosa:3754	1	0	0	0		0	0	0	clean
+paeruginosa:3760	1	0	0	0		0	0	0	clean
+paeruginosa:3763	1	0	0	0		0	0	0	clean
+paeruginosa:3764	1	0	0	0		0	0	0	clean
+paeruginosa:3784	1	0	0	0		0	0	0	clean
+paeruginosa:3833	1	0	0	0		0	0	0	clean
+paeruginosa:384	1	0	0	0		0	0	0	clean
+paeruginosa:3871	1	0	0	0		0	0	0	clean
+paeruginosa:3889	1	0	0	0		0	0	0	clean
+paeruginosa:3902	1	0	0	0		0	0	0	clean
+paeruginosa:3910	1	0	0	0		0	0	0	clean
+paeruginosa:3926	1	0	0	0		0	0	0	clean
+paeruginosa:3970	1	0	0	0		0	0	0	clean
+paeruginosa:3982	1	0	0	0		0	0	0	clean
+paeruginosa:3984	1	0	0	0		0	0	0	clean
+paeruginosa:4018	1	0	0	0		0	0	0	clean
+paeruginosa:4019	1	0	0	0		0	0	0	clean
+paeruginosa:4020	1	0	0	0		0	0	0	clean
+paeruginosa:4028	1	0	0	0		0	0	0	clean
+paeruginosa:409	1	0	0	0		0	0	0	clean
+paeruginosa:4091	1	0	0	0		0	0	0	clean
+paeruginosa:4092	1	0	0	0		0	0	0	clean
+paeruginosa:4095	1	0	0	0		0	0	0	clean
+paeruginosa:4101	1	0	0	0		0	0	0	clean
+paeruginosa:4105	1	0	0	0		0	0	0	clean
+paeruginosa:4106	1	0	0	0		0	0	0	clean
+paeruginosa:4108	1	0	0	0		0	0	0	clean
+paeruginosa:4110	1	0	0	0		0	0	0	clean
+paeruginosa:4116	1	0	0	0		0	0	0	clean
+paeruginosa:4119	1	0	0	0		0	0	0	clean
+paeruginosa:4120	1	0	0	0		0	0	0	clean
+paeruginosa:4122	1	0	0	0		0	0	0	clean
+paeruginosa:4123	1	0	0	0		0	0	0	clean
+paeruginosa:4125	1	0	0	0		0	0	0	clean
+paeruginosa:4132	1	0	0	0		0	0	0	clean
+paeruginosa:4134	1	0	0	0		0	0	0	clean
+paeruginosa:4139	1	0	0	0		0	0	0	clean
+paeruginosa:4173	1	0	0	0		0	0	0	clean
+paeruginosa:4230	1	0	0	0		0	0	0	clean
+paeruginosa:4265	1	0	0	0		0	0	0	clean
+paeruginosa:428	1	0	0	0		0	0	0	clean
+paeruginosa:4290	1	0	0	0		0	0	0	clean
+paeruginosa:4307	1	0	0	0		0	0	0	clean
+paeruginosa:4310	1	0	0	0		0	0	0	clean
+paeruginosa:4319	1	0	0	0		0	0	0	clean
+paeruginosa:4322	1	0	0	0		0	0	0	clean
+paeruginosa:4338	1	0	0	0		0	0	0	clean
+paeruginosa:4339	1	0	0	0		0	0	0	clean
+paeruginosa:4340	1	0	0	0		0	0	0	clean
+paeruginosa:4341	1	0	0	0		0	0	0	clean
+paeruginosa:4342	1	0	0	0		0	0	0	clean
+paeruginosa:4384	1	0	0	0		0	0	0	clean
+paeruginosa:4385	1	0	0	0		0	0	0	clean
+paeruginosa:4396	1	0	0	0		0	0	0	clean
+paeruginosa:4398	1	0	0	0		0	0	0	clean
+paeruginosa:4424	1	0	0	0		0	0	0	clean
+paeruginosa:4470	1	0	0	0		0	0	0	clean
+paeruginosa:4504	1	0	0	0		0	0	0	clean
+paeruginosa:4517	1	0	0	0		0	0	0	clean
+paeruginosa:4518	1	0	0	0		0	0	0	clean
+paeruginosa:4519	1	0	0	0		0	0	0	clean
+paeruginosa:4532	1	0	0	0		0	0	0	clean
+paeruginosa:4583	1	0	0	0		0	0	0	clean
+paeruginosa:460	1	0	0	0		0	0	0	clean
+paeruginosa:4616	1	0	0	0		0	0	0	clean
+paeruginosa:4646	1	0	0	0		0	0	0	clean
+paeruginosa:4647	1	0	0	0		0	0	0	clean
+paeruginosa:4651	1	0	0	0		0	0	0	clean
+paeruginosa:4654	1	0	0	0		0	0	0	clean
+paeruginosa:4655	1	0	0	0		0	0	0	clean
+paeruginosa:4691	1	0	0	0		0	0	0	clean
+paeruginosa:4693	1	0	0	0		0	0	0	clean
+paeruginosa:4708	1	0	0	0		0	0	0	clean
+paeruginosa:4709	1	0	0	0		0	0	0	clean
+paeruginosa:4719	1	0	0	0		0	0	0	clean
+paeruginosa:4720	1	0	0	0		0	0	0	clean
+paeruginosa:4721	1	0	0	0		0	0	0	clean
+paeruginosa:4722	1	0	0	0		0	0	0	clean
+paeruginosa:4727	1	0	0	0		0	0	0	clean
+paeruginosa:4734	1	0	0	0		0	0	0	clean
+paeruginosa:4735	1	0	0	0		0	0	0	clean
+paeruginosa:4736	1	0	0	0		0	0	0	clean
+paeruginosa:4743	1	0	0	0		0	0	0	clean
+paeruginosa:4745	1	0	0	0		0	0	0	clean
+paeruginosa:4746	1	0	0	0		0	0	0	clean
+paeruginosa:4747	1	0	0	0		0	0	0	clean
+paeruginosa:4753	1	0	0	0		0	0	0	clean
+paeruginosa:4755	1	0	0	0		0	0	0	clean
+paeruginosa:4756	1	0	0	0		0	0	0	clean
+paeruginosa:4757	1	0	0	0		0	0	0	clean
+paeruginosa:4758	1	0	0	0		0	0	0	clean
+paeruginosa:4802	1	0	0	0		0	0	0	clean
+paeruginosa:4803	1	0	0	0		0	0	0	clean
+paeruginosa:4805	1	0	0	0		0	0	0	clean
+paeruginosa:4806	1	0	0	0		0	0	0	clean
+paeruginosa:4807	1	0	0	0		0	0	0	clean
+paeruginosa:4808	1	0	0	0		0	0	0	clean
+paeruginosa:4809	1	0	0	0		0	0	0	clean
+paeruginosa:4831	1	0	0	0		0	0	0	clean
+paeruginosa:4847	1	0	0	0		0	0	0	clean
+paeruginosa:4850	1	0	0	0		0	0	0	clean
+paeruginosa:4855	1	0	0	0		0	0	0	clean
+paeruginosa:4962	1	0	0	0		0	0	0	clean
+paeruginosa:4977	1	0	0	0		0	0	0	clean
+paeruginosa:5000	1	0	0	0		0	0	0	clean
+paeruginosa:5021	1	0	0	0		0	0	0	clean
+paeruginosa:5049	1	0	0	0		0	0	0	clean
+paeruginosa:5060	1	0	0	0		0	0	0	clean
+paeruginosa:513	1	0	0	0		0	0	0	clean
+paeruginosa:5137	1	0	0	0		0	0	0	clean
+paeruginosa:5147	1	0	0	0		0	0	0	clean
+paeruginosa:5156	1	0	0	0		0	0	0	clean
+paeruginosa:5165	1	0	0	0		0	0	0	clean
+paeruginosa:5167	1	0	0	0		0	0	0	clean
+paeruginosa:524	1	0	0	0		0	0	0	clean
+paeruginosa:525	1	0	0	0		0	0	0	clean
+paeruginosa:556	1	0	0	0		0	0	0	clean
+paeruginosa:567	1	0	0	0		0	0	0	clean
+paeruginosa:605	1	0	0	0		0	0	0	clean
+paeruginosa:638	1	0	0	0		0	0	0	clean
+paeruginosa:672	1	0	0	0		0	0	0	clean
+paeruginosa:739	1	0	0	0		0	0	0	clean
+paeruginosa:779	1	0	0	0		0	0	0	clean
+paeruginosa:781	1	0	0	0		0	0	0	clean
+paeruginosa:791	1	0	0	0		0	0	0	clean
+paeruginosa:796	1	0	0	0		0	0	0	clean
+paeruginosa:797	1	0	0	0		0	0	0	clean
+paeruginosa:822	1	0	0	0		0	0	0	clean
+paeruginosa:832	1	0	0	0		0	0	0	clean
+paeruginosa:839	1	0	0	0		0	0	0	clean
+paeruginosa:841	1	0	0	0		0	0	0	clean
+paeruginosa:852	1	0	0	0		0	0	0	clean
+paeruginosa:870	1	0	0	0		0	0	0	clean
+paeruginosa:872	1	0	0	0		0	0	0	clean
+paeruginosa:876	1	0	0	0		0	0	0	clean
+paeruginosa:884	1	0	0	0		0	0	0	clean
+paeruginosa:891	1	0	0	0		0	0	0	clean
+paeruginosa:892	1	0	0	0		0	0	0	clean
+paeruginosa:897	1	0	0	0		0	0	0	clean
+paeruginosa:932	1	0	0	0		0	0	0	clean
+paeruginosa:964	1	0	0	0		0	0	0	clean
+paeruginosa:969	1	0	0	0		0	0	0	clean
+paeruginosa:974	1	0	0	0		0	0	0	clean
+paeruginosa:991	1	0	0	0		0	0	0	clean
+paeruginosa:1229	11	0	0	1		0	0	0	unattributed
+paeruginosa:1601	9	0	0	1		0	0	0	unattributed
+paeruginosa:829	6	0	0	1		0	0	0	unattributed
+paeruginosa:192	5	0	0	2		0	0	0	unattributed
+paeruginosa:3160	5	0	0	1		0	0	0	unattributed
+paeruginosa:497	5	0	0	1		0	0	0	unattributed
+paeruginosa:1020	3	0	0	1		0	0	0	unattributed
+paeruginosa:1074	3	0	0	1		0	0	0	unattributed
+paeruginosa:137	3	0	0	1		0	0	0	unattributed
+paeruginosa:2389	3	0	0	1		0	0	0	unattributed
+paeruginosa:2851	3	0	0	1		0	0	0	unattributed
+paeruginosa:3006	3	0	0	1		0	0	0	unattributed
+paeruginosa:4093	3	0	0	1		0	0	0	unattributed
+paeruginosa:677	3	0	0	1		0	0	0	unattributed
+paeruginosa:1417	2	0	0	2		0	0	0	unattributed
+paeruginosa:1685	2	0	0	1		0	0	0	unattributed
+paeruginosa:2344	2	0	0	1		0	0	0	unattributed
+paeruginosa:2387	2	0	0	1		0	0	0	unattributed
+paeruginosa:2865	2	0	0	1		0	0	0	unattributed
+paeruginosa:2952	2	0	0	1		0	0	0	unattributed
+paeruginosa:3005	2	0	0	1		0	0	0	unattributed
+paeruginosa:3010	2	0	0	1		0	0	0	unattributed
+paeruginosa:3011	2	0	0	1		0	0	0	unattributed
+paeruginosa:347	2	0	0	1		0	0	0	unattributed
+paeruginosa:3710	2	0	0	1		0	0	0	unattributed
+paeruginosa:3713	2	0	0	1		0	0	0	unattributed
+paeruginosa:3714	2	0	0	2		0	0	0	unattributed
+paeruginosa:875	2	0	0	1		0	0	0	unattributed
+paeruginosa:1105	1	0	0	1		0	0	0	unattributed
+paeruginosa:1246	1	0	0	1		0	0	0	unattributed
+paeruginosa:1414	1	0	0	1		0	0	0	unattributed
+paeruginosa:1503	1	0	0	1		0	0	0	unattributed
+paeruginosa:1654	1	0	0	1		0	0	0	unattributed
+paeruginosa:166	1	0	0	1		0	0	0	unattributed
+paeruginosa:2065	1	0	0	1		0	0	0	unattributed
+paeruginosa:211	1	0	0	1		0	0	0	unattributed
+paeruginosa:2132	1	0	0	1		0	0	0	unattributed
+paeruginosa:2142	1	0	0	1		0	0	0	unattributed
+paeruginosa:2855	1	0	0	1		0	0	0	unattributed
+paeruginosa:3002	1	0	0	1		0	0	0	unattributed
+paeruginosa:3003	1	0	0	1		0	0	0	unattributed
+paeruginosa:3004	1	0	0	1		0	0	0	unattributed
+paeruginosa:3007	1	0	0	1		0	0	0	unattributed
+paeruginosa:3008	1	0	0	1		0	0	0	unattributed
+paeruginosa:3009	1	0	0	1		0	0	0	unattributed
+paeruginosa:3012	1	0	0	1		0	0	0	unattributed
+paeruginosa:3013	1	0	0	1		0	0	0	unattributed
+paeruginosa:3014	1	0	0	1		0	0	0	unattributed
+paeruginosa:3015	1	0	0	1		0	0	0	unattributed
+paeruginosa:3030	1	0	0	1		0	0	0	unattributed
+paeruginosa:3031	1	0	0	1		0	0	0	unattributed
+paeruginosa:3032	1	0	0	1		0	0	0	unattributed
+paeruginosa:3033	1	0	0	1		0	0	0	unattributed
+paeruginosa:3034	1	0	0	1		0	0	0	unattributed
+paeruginosa:3035	1	0	0	1		0	0	0	unattributed
+paeruginosa:3036	1	0	0	1		0	0	0	unattributed
+paeruginosa:3037	1	0	0	1		0	0	0	unattributed
+paeruginosa:3038	1	0	0	1		0	0	0	unattributed
+paeruginosa:3039	1	0	0	1		0	0	0	unattributed
+paeruginosa:3040	1	0	0	1		0	0	0	unattributed
+paeruginosa:3041	1	0	0	1		0	0	0	unattributed
+paeruginosa:3042	1	0	0	1		0	0	0	unattributed
+paeruginosa:3045	1	0	0	1		0	0	0	unattributed
+paeruginosa:3569	1	0	0	1		0	0	0	unattributed
+paeruginosa:3711	1	0	0	1		0	0	0	unattributed
+paeruginosa:3712	1	0	0	1		0	0	0	unattributed
+paeruginosa:3715	1	0	0	1		0	0	0	unattributed
+paeruginosa:3716	1	0	0	1		0	0	0	unattributed
+paeruginosa:3717	1	0	0	1		0	0	0	unattributed
+paeruginosa:3728	1	0	0	1		0	0	0	unattributed
+paeruginosa:3729	1	0	0	1		0	0	0	unattributed
+paeruginosa:3730	1	0	0	1		0	0	0	unattributed
+paeruginosa:4796	1	0	0	1		0	0	0	unattributed
