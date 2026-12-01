@@ -3729,7 +3729,8 @@ silently comparing different sets.
     mode, so no genome is dropped on species and `embedding_input.csv` is deliberately not written.
   - **Species — reported, not filtered; the panel is ACCEPTED AS A REPORT** (David, 2026-12-01). skani against
     `apps/pa/acinetobacter_species_reference_panel.tsv`: one NCBI reference genome per species the cohort names
-    (24). Nothing is filtered on the call and no training input reads it. It replaced Enterobacterales' panel, which held no *Acinetobacter* reference; the shared engine's
+    (24). Nothing is filtered on the call and no training input reads it. It replaced Enterobacterales' panel,
+    which held no *Acinetobacter* reference; the shared engine's
     panel-equality check now applies only to a cohort that reuses a built genome (this one reuses none).
     `genomes/species_crosstab.csv` (md5 `cc3bb0ec…`): of 7,141 built genomes labelled *A. baumannii*, 7,061 are
     called *A. baumannii*, 29 *A. pittii*, 25 *A. nosocomialis*, 19 `unknown` (9 with no skani hit at all, i.e.
