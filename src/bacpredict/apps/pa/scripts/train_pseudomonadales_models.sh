@@ -207,7 +207,12 @@ import pandas as pd
 from bacpredict.engine.finetune.finetune_amr import missing_embeddings, resolve_split_table
 splits, esm, *drugs = sys.argv[1:]
 bad = 0
-print(f"{'drug':<24}{'train':>8}{'of which Ac':>13}{'valid':>7}{'hold':>7}{'hold %R':>9}  missing .pt")
+# stat each sample ONCE, not once per drug: the 7,423 Acinetobacter genomes are in all ten tables, so the naive
+# loop makes ~74k redundant cold stats on Lustre (~28 ms each) and takes tens of minutes. The engine is not at
+# fault -- missing_embeddings is called once per training run there (finetune_amr.py:752, read); it takes a
+# sample_ids list, so the union across drugs is exactly one call
+needed = set()
+print(f"{'drug':<24}{'train':>8}{'of which Ac':>13}{'valid':>7}{'hold':>7}{'hold %R':>9}")
 for d in drugs:
     t = pd.read_csv(f"{splits}/{d}_split.csv", dtype=str)
     ac = t[t["species"] == "acinetobacter"]
@@ -222,10 +227,11 @@ for d in drugs:
         bad += 1
     s = resolve_split_table(f"{splits}/{d}_split.csv")
     pct = 100 * sum(s.label_map[i] for i in s.holdout) / len(s.holdout) if s.holdout else float("nan")
-    miss = missing_embeddings(s.train + s.validate + s.holdout, esm)
-    bad += bool(miss)
-    print(f"{d:<24}{len(s.train):>8}{len(ac):>13}{len(s.validate):>7}{len(s.holdout):>7}{pct:>9.1f}"
-          f"  {len(miss)} {miss[:3]}")
+    needed.update(s.train + s.validate + s.holdout)
+    print(f"{d:<24}{len(s.train):>8}{len(ac):>13}{len(s.validate):>7}{len(s.holdout):>7}{pct:>9.1f}")
+miss = missing_embeddings(sorted(needed), esm)
+bad += bool(miss)
+print(f"\nembeddings: {len(needed)} distinct genomes across the ten tables, {len(miss)} without a .pt {miss[:5]}")
 print("check-splits: PASS" if not bad else "check-splits: FAIL")
 sys.exit(1 if bad else 0)
 EOF
