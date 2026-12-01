@@ -1,8 +1,17 @@
 # BacPredict — project state
 
-> **Last verified: 2026-12-01 @ `573dd99`** (`main`).
+> **Last verified: 2026-12-01 @ `c35e022`** (`main`).
 >
-> **Verification scope, this pass (2026-12-01): §3.1's precision ablation only.** The three arms' holdout numbers
+> **Verification scope, this pass (2026-12-01): §3.10's determinant landscape only.** The per-ST cohort,
+> resistance and CARD-determinant tables, and the catalogue-coverage and explained-fraction tables, were built
+> by `apps/pa/determinant_landscape` into `paeruginosa_cabbage_v2/determinant_landscape/` and are read by
+> [`apps/pa/RESISTANCE_DETERMINANTS.md`](src/bacpredict/apps/pa/RESISTANCE_DETERMINANTS.md). Descriptive and
+> whole-cohort — nothing is fitted or held out, so nothing here is a performance claim. Every prevalence quoted
+> in that file was read back against `determinant_prevalence_by_st.csv`. The pass also **corrected a wrong
+> claim** in §3.10: that CARD "can see" `oprD` in PsA. It holds a PsA `oprD` model and emitted **0 calls**.
+> No fitted number was re-verified this pass.
+>
+> **Previous pass (2026-12-01 @ `573dd99`): §3.1's precision ablation only.** The three arms' holdout numbers
 > were read from each run's own `precision_arms/<arm>/rifampin/results.json` (never a panel), and **every AUROC,
 > confusion matrix, sensitivity and specificity was independently recomputed in fresh code from the raw
 > `eval_scores.npz`** — AUROC from the Mann-Whitney rank identity rather than any library call. All three AUROCs
@@ -4962,11 +4971,16 @@ models.
   (probabilities rounded to 12 d.p.). On CSD3's OpenBLAS, identical one-hot rows came back one ULP apart, and AUROC
   ordered them arbitrarily: up to 0.0046 in 10 of 160 cells before the fix (`00c94bf`). ⚠ The shared
   `score_onehot_frame` still scores untied, so the Kp CARD ceilings of record may carry the same error; not checked.
-- **What CARD can and cannot see in PsA.**
-  - Can see: acquired genes, and the curated variant/overexpression models (gyrA, parE, oprD, ampR, PhoPQ, MexR, MexZ,
-    MexT, nalC, nalD, NfxB, MexS).
-  - Cannot see: gene loss or truncation (oprD, ampD; there is no ampD model), the knockout models (PvrR, MvaT; RGI 6.0.8
-    does not run them), and dosage or upregulation.
+- **What CARD can and cannot see in PsA — the argument, the per-ST landscape and the coverage tables are in
+  [`apps/pa/RESISTANCE_DETERMINANTS.md`](src/bacpredict/apps/pa/RESISTANCE_DETERMINANTS.md)**, which is also where
+  ARDaP (§3.9) and the attributions will be compared with CARD on the same cohort. Headline, measured 2026-12-01
+  from `determinant_landscape/catalogue_coverage.csv` and `explained_fraction.csv`: **`ampD` has no CARD model at
+  all, no `parC` model is *P. aeruginosa*-specific, and the PsA `oprD` variant model emitted 0 calls in 553,707
+  hits** (why is unresolved — `gyrA`, `parE` and `ampR` variant models all fire). At a < 50 % prevalence cut,
+  the share of resistant genomes carrying no drug-relevant determinant is **ATM 75.9 %, IPM 62.9 %, MEM 54.0 %,
+  CAZ/FEP/TZP 44–45 %, AMK 35.6 %, TOB 28.5 %, CIP 23.0 %, LVX 20.4 %**.
+  ⛔ An earlier version of this bullet listed `oprD` among what CARD "can see" in PsA. That was wrong: a model
+  existing in the catalogue is not a call being emitted, and the two had not been checked against each other.
 
 **Numbers of record.** Read from `$AMR/processed/paeruginosa_cabbage_v2/card_ceiling_psaonly_v2/ft_vs_card_ceiling.csv`
 (md5 `39c226d5cd41a65309928dadad2e7a33`; `manifest.json` git `00c94bf`, `rgi_calls.parquet` md5
@@ -5037,11 +5051,15 @@ models.
     or regulation, which CARD cannot see.
   - The tobramycin ST155 inversion is allele identities acting as lineage markers.
 - Not checked: whether the Kp CARD ceilings of record carry the untied-ULP error (see the estimator bullet).
+- Open, raised 2026-12-01: why the PsA `oprD` variant model emits no call. One RGI run against a genome with a
+  known `oprD` truncation would say whether it is the model, our Perfect+Strict flags, or protein-level BLAST
+  missing a truncation. It bears directly on the (a)/(b) choice above.
 
 **Owns.**
 - `engine/ref_catalogues/{card_rgi,card_rgi_ceiling}.py`
 - `engine/ref_catalogues/pixi.toml`
-- `apps/pa/compare_card_ceiling_to_ft.py`
+- `apps/pa/{compare_card_ceiling_to_ft,determinant_landscape}.py`
+- `apps/pa/RESISTANCE_DETERMINANTS.md` — the cross-catalogue write-up (CARD now; ARDaP and attribution to follow)
 - `apps/pa/scripts/card_rgi_pa.sh`
 
 ---
@@ -5091,6 +5109,7 @@ correct.**
 | `$AMR/processed/card_rgi/v<release>/<Sample>.rgi.{txt.gz,run.json}` (keyed by BioSample, shared across organisms) | `engine/ref_catalogues/card_rgi` (`card_rgi_pa.sh submit`) | `card_rgi collate` | That genome's row of `rgi_calls.parquet`; a run is redone only if its contigs md5, CARD or RGI version or flags change |
 | `$AMR/processed/paeruginosa_cabbage_v2/card_rgi/rgi_calls.parquet` (+ `rgi_genomes.csv`, `manifest.json`) | `card_rgi collate` | `engine/ref_catalogues/card_rgi_ceiling` (§3.10) | Every PsA CARD ceiling. Label-free: a new split does **not** invalidate it |
 | `$AMR/processed/paeruginosa_cabbage_v2/card_ceiling_psaonly_v2/` (`<drug>/card_determinant_lr_*`, `card_ceiling_scores_*`, `card_ceiling_summary.csv`, `ft_vs_card_ceiling.csv`) | `card_rgi_pa.sh ceiling` (`card_rgi_ceiling` → `apps/pa/compare_card_ceiling_to_ft`) | §3.10's numbers | Every §3.10 number. **Superseded whenever `cross_species_psaonly_v2/splits` or its models change** — rerun `card_rgi_pa.sh ceiling` |
+| `$AMR/processed/paeruginosa_cabbage_v2/determinant_landscape/` (6 CSVs + `manifest.json`) | `apps/pa/determinant_landscape` | `apps/pa/RESISTANCE_DETERMINANTS.md` (§3.10) | Its tables only. **Label-free except `resistance_by_st.csv`**, so a new holdout does not invalidate it — a relabel does |
 | `$AMR/processed/psaonly_mic/intervals/<drug>_mic_intervals.csv` (+ `mic_interval_summary.csv`, `mic_interval_conflicts.csv`) | `engine/ast_labels/mic_intervals` over `paeruginosa_cabbage_v2/ast_tests_called.parquet` + `cross_species_psaonly_v2/splits` | `finetune_amr --mic-table` (arms 0′, A, B) and `apps/pa/collect_mic_arms` | Every MIC arm. ⚠ Its cohort is the split tables': rebuild those and this is stale. Pinned per run by the md5 printed in each task's log |
 | `$AMR/processed/psaonly_mic/arm0_validate/<drug>_validate_scores.npz` | `engine/finetune/score_split` via `train_pa_mic_models.sh arm0-validate` (inference only over the incumbent's surviving `checkpoint-<step>`) | `apps/pa/collect_mic_arms --validate-scores`, to fit arm 0's logit temperature | — (calibration only). Without it arm 0's tempered calibration is NaN, never its raw number |
 | `$AMR/processed/psaonly_mic/models/<arm>/<drug>/{results.json,eval_scores*.npz,mic_sigma.json}` | `apps/pa/scripts/train_pa_mic_models.sh submit` → `finetune_amr --mic-objective` | `apps/pa/collect_mic_arms` → `models/mic_arm_metrics.csv` | — (results). The npz carries `mu`, `lo`, `hi` and `sigma` beside the usual `y_true`/`y_prob`, so existing readers work unchanged |
