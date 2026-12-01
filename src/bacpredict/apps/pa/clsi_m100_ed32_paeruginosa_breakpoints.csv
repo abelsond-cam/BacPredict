@@ -1,0 +1,9 @@
+table,taxon_rank,taxon,drug,s_le_mg_l,r_gt_mg_l,clsi_r_ge_mg_l,source_row
+CLSI M100-Ed32 Table 2B-1,species,Pseudomonas aeruginosa,amikacin,16,32,64,CLSI 2022|B_PSDMN_AERG|MIC|AMK
+CLSI M100-Ed32 Table 2B-1,species,Pseudomonas aeruginosa,tobramycin,4,8,16,CLSI 2022|B_PSDMN_AERG|MIC|TOB
+CLSI M100-Ed32 Table 2B-1,species,Pseudomonas aeruginosa,ciprofloxacin,0.5,1,2,CLSI 2022|B_PSDMN_AERG|MIC|CIP
+CLSI M100-Ed32 Table 2B-1,species,Pseudomonas aeruginosa,meropenem,2,4,8,CLSI 2022|B_PSDMN_AERG|MIC|MEM
+CLSI M100-Ed32 Table 2B-1,species,Pseudomonas aeruginosa,imipenem,2,4,8,CLSI 2022|B_PSDMN_AERG|MIC|IPM
+CLSI M100-Ed32 Table 2B-1,species,Pseudomonas aeruginosa,piperacillin-tazobactam,16,64,128,CLSI 2022|B_PSDMN_AERG|MIC|TZP
+CLSI M100-Ed32 Table 2B-1,species,Pseudomonas aeruginosa,ceftazidime,8,16,32,CLSI 2022|B_PSDMN_AERG|MIC|CAZ
+CLSI M100-Ed32 Table 2B-1,species,Pseudomonas aeruginosa,cefepime,8,16,32,CLSI 2022|B_PSDMN_AERG|Parenteral|MIC|FEP

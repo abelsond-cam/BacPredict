@@ -192,7 +192,9 @@ def build_binary_ast_labels(
     manifest = {
         "git_sha": _git_sha(),
         "species": species, "genera": genera, "drugs": drugs,
-        "rule": "EUCAST v15 from MIC (R iff MIC > R breakpoint; censored straddlers undecided); "
+        # named from the table actually used, so a build against another standard (apps/pa's CLSI table) is not
+        # described as EUCAST
+        "rule": f"{Path(breakpoints_path).name} from MIC (R iff MIC > r_gt_mg_l; censored straddlers undecided); "
                 "source's own R/S where there is no MIC; per-(genome, drug) mean, fractional = conflict",
         "unitless_mic_as_mg_l": unitless_mic_as_mg_l,
         "n_tests_mic_units_missing": int(called["mic_units_missing"].sum()),
