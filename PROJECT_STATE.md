@@ -4769,6 +4769,16 @@ should be read with that in mind.
 re-measurement of the design's variance** — the caveat above still governs, and it is not evidence that
 steering reduces draw variance.
 
+**Open, and about to be answered for free — is time-to-best-checkpoint step-like or epoch-like?** It decides
+how every later cross-species wall is sized, and it cannot be settled from a step rate. Early stopping is
+provably step-like (patience 15 × `eval_steps` 250 = a 3,750-step budget with no epoch term, read from the
+run's own log), but the time to *reach* the best checkpoint may scale with passes over the data instead.
+The Pseudomonadales arm (§3.8 *In flight*) is the natural experiment: it runs ~2.2× this arm's steps/epoch on
+**byte-identical validate rows**, so comparing where each arm's best checkpoint lands answers it directly —
+best step roughly equal across the arms means step-like, best step scaling with steps/epoch means epoch-like.
+`best_global_step` is in each run's `trainer_state.json`, so the datum survives regardless; **record it at
+collect time rather than the metric alone** (proposed by the Pseudomonadales arm's agent, 2026-12-01).
+
 **Caveat — a preferred ST can still turn out dirty, and that is not a re-split.** If a late-typed genome
 demotes an ST already drawn into the holdout, the split stays valid — the ST is still ST-disjoint and the model
 still never saw it — and the clear stratum is simply **subtracted at report time**. The one open case closed
