@@ -60,8 +60,9 @@
 #
 # Settings: SMOKE_DRUG (default ciprofloxacin), ONLY (comma-separated subset for submit/collect/compare),
 # BASELINE_MODELS (what compare reads as the PsA-only arm), ARRAY_CONCURRENT (a %N throttle),
-# SMOKE_TIME / TRAIN_TIME (walls), OVERWRITE=1 (let the builder replace tables whose content differs: every model
-# trained on the old tables is then invalid).
+# SMOKE_TIME (the smoke's wall), TRAIN_TIME (one wall for every drug, overriding the per-drug bands in `submit` --
+# the bands exist because a single wall is wrong for a 1.35x drug and a 2.67x one alike), OVERWRITE=1 (let the
+# builder replace tables whose content differs: every model trained on the old tables is then invalid).
 set -euo pipefail
 
 # What the array reads from the environment (sbatch --export=ALL) must come from this driver, not a stale login shell
@@ -278,24 +279,37 @@ submit)
     done
     md5=$(md5sum < "$SPLITS/split_manifest.json" | cut -d' ' -f1)
     sha=$(git -C "$array_repo" rev-parse HEAD)
-    drugs=$(IFS=:; echo "${DRUGS_ALL[*]}")
-    # ⚠ THE WALL IS A REAL TRADE-OFF HERE, not a "when in doubt, more". Three measured facts set it:
-    #   * this arm's train set is 1.35x (aztreonam) to 2.67x (imipenem) the PsA-only arm's, median ~2.05x, read off
-    #     the written tables -- NOT the 1.8x a genome-count ratio suggests, because each drug has its own cohort
-    #   * the PsA-only arm it is compared against asks 18 h for 1x (bacpredict-43, arrays 42329767/42329768)
-    #   * ampere has a scheduling cliff: on 2026-11-24 four jobs asking 35 h were given start estimates a day out,
-    #     while the same jobs at 12 h started within five minutes (train_pa_mic_models.sh, submit)
-    # and one property of the trainer: there is NO wall-aware graceful stop. A TIMEOUT writes no results.json at
-    # all and needs a manual --resume-from-checkpoint plus another full queue wait -- so a wall that is too short
-    # costs more than one that is slightly too long, but a wall past the cliff costs a day before the run starts.
-    # 24 h is the compromise: ~1.3x the comparator's 18 h for ~2x its work, well under the 36 h QOS cap, and short
-    # of the 35 h that stalled. Size it against the comparator's OBSERVED epoch time before submitting, not against
-    # this note. mem 250G = 32 cores x 8,000 MB, ampere's one-GPU ceiling
-    submit --array=0-$((${#DRUGS_ALL[@]} - 1))${ARRAY_CONCURRENT:+%$ARRAY_CONCURRENT} \
-        --time="${TRAIN_TIME:-24:00:00}" --job-name=pseudo-finetune \
-        --export="ALL,REPO=$array_repo,EXPECT_SHA=$sha,TASK=pa_ast,DRUGS=$drugs,SPLIT_DIR=$SPLITS,SPLIT_MANIFEST_MD5=$md5,EMBEDDINGS_DIR=$ESM,OUT_ROOT=$MODELS" \
-        "$array_repo/$ARRAY"
-    echo "drugs (array index order): ${DRUGS_ALL[*]}"
+    # ⚠ ONE WALL FOR TEN DRUGS IS THE WORST OF BOTH (bacpredict-43, 2026-12-01, who owns the comparator arms):
+    # too long for the eight small-ratio drugs to schedule well, too short for the one that genuinely needs the
+    # time. This arm's train set is 1.35x (aztreonam) to 2.67x (imipenem) the comparator's -- read off the written
+    # tables, because each drug has its own cohort -- so the drugs are banded and each band is its own array.
+    #
+    # The basis, measured, with its limits stated. sacct on the ONLY timed runs (42045861/42045862, five drugs,
+    # random split, mic_only arms): all ten COMPLETED under 12 h, slowest 11:34:55, a steady 4.7-5.1 s/step.
+    # Scaling that linearly gives aztreonam ~15.7 h and imipenem ~31.0 h. THREE REASONS IT IS NOT A PREDICTION:
+    # those runs covered five drugs and imipenem -- the worst ratio -- was not among them, so its band is an
+    # extrapolation onto a drug with no baseline; they ran on the random split, not this one; and they trained
+    # mic_only cells while this arm keeps the bare R/S calls, 14-26% more cells per epoch. It is an UPPER bound in
+    # one direction only: more data often converges in fewer EPOCHS, and patience counts evaluations, not steps.
+    # Hence bands with real margin on the drugs that have none, rather than one number applied to everything.
+    #
+    # There is NO wall-aware graceful stop: a TIMEOUT writes no results.json at all and needs a manual
+    # --resume-from-checkpoint plus another full queue wait. mem 250G = 32 cores x 8,000 MB, ampere's one-GPU ceiling
+    declare -A WALL=(
+        [aztreonam]=20:00:00 [tobramycin]=20:00:00 [piperacillin-tazobactam]=20:00:00   # ratio <= 1.75
+        [cefepime]=26:00:00 [ceftazidime]=26:00:00 [ciprofloxacin]=26:00:00 [meropenem]=26:00:00  # 1.75-2.25
+        [levofloxacin]=33:00:00 [amikacin]=33:00:00 [imipenem]=33:00:00)                # > 2.25
+    [[ -z ${TRAIN_TIME:-} ]] || for d in "${DRUGS_ALL[@]}"; do WALL[$d]=$TRAIN_TIME; done
+    bands=$(for d in "${DRUGS_ALL[@]}"; do echo "${WALL[$d]:?no wall band for $d}"; done | sort -u)
+    for wall in $bands; do
+        band=(); for d in "${DRUGS_ALL[@]}"; do [[ ${WALL[$d]} == "$wall" ]] && band+=("$d"); done
+        drugs=$(IFS=:; echo "${band[*]}")
+        submit --array=0-$((${#band[@]} - 1))${ARRAY_CONCURRENT:+%$ARRAY_CONCURRENT} \
+            --time="$wall" --job-name=pseudo-finetune \
+            --export="ALL,REPO=$array_repo,EXPECT_SHA=$sha,TASK=pa_ast,DRUGS=$drugs,SPLIT_DIR=$SPLITS,SPLIT_MANIFEST_MD5=$md5,EMBEDDINGS_DIR=$ESM,OUT_ROOT=$MODELS" \
+            "$array_repo/$ARRAY"
+        echo "  wall $wall, drugs (array index order): ${band[*]}"
+    done
     echo "models: $MODELS/<drug>/ (split tables md5-pinned: split_manifest.json $md5)"
     ;;
 collect)
