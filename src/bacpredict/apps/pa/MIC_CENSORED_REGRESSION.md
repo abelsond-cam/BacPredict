@@ -330,8 +330,17 @@ and never by the label**: prevalence tracks clone size, so bands control that co
 matching prevalence directly would select the evaluation set on an aggregate of the outcome. No clone may be
 more than a third of holdout or validate, which is what keeps ST235 in train. One ST partition serves all ten
 drugs. **Arms 0 and B only**, the two that train on identical cells and differ only in the loss. The seed is
-this project's default, fixed in advance. Tables at `psa_st_disjoint/splits/`: holdout 1,887 genomes over 238
-STs, validate 1,453 over 194, train 5,677, no ST in two splits on any drug and no `holdout_st`.
+this project's default, fixed in advance.
+
+> ### ⛔ The tables this section describes are SUPERSEDED
+>
+> `psa_st_disjoint/splits/` was the first, **un-steered** draw. The arms actually run against
+> **`psa_st_disjoint_ardap/splits/`**, re-drawn so the holdout is also usable against the ARDaP catalogue —
+> same design, same cap, same seed, steered within each clone-size band only. Several models now share it.
+>
+> **The contract for that holdout — where it is, what is held out, what is not, and how to bring another
+> model to it — is [`PSA_ST_DISJOINT_HOLDOUT.md`](PSA_ST_DISJOINT_HOLDOUT.md).** Its counts are in
+> `PROJECT_STATE.md` §3.8. Do not pin to the directory named above.
 
 ⚠ **An ST-disjoint holdout is statistically far smaller than its genome count.** Resistance is clonal, so the
 holdout's resistant share is settled by a couple of hundred clone-level draws; over eight seeds it sits a mean
@@ -362,7 +371,8 @@ mutations. Whether the determinant definition includes a loss-of-function channe
 |---|---|
 | interval tables | `psaonly_mic/intervals/<drug>_mic_intervals.csv` |
 | split tables (carry `st_key`) | `cross_species_psaonly_v2/splits/<drug>_split.csv` |
-| ST-disjoint split tables (§9.1) | `psa_st_disjoint/splits/<drug>_split.csv` + `draw_variability.csv` |
+| **ST-disjoint split tables — THE ONES IN USE** | `psa_st_disjoint_ardap/splits/<drug>_split.csv` — contract in [`PSA_ST_DISJOINT_HOLDOUT.md`](PSA_ST_DISJOINT_HOLDOUT.md) |
+| ST-disjoint, the superseded un-steered draw (§9.1) | `psa_st_disjoint/splits/<drug>_split.csv` + `draw_variability.csv` |
 | arm outputs | `psaonly_mic/models/<arm>/<drug>/{results.json,eval_scores*.npz,mic_sigma.json}` |
 | σ sweep | `psaonly_mic/models/mic_arm_metrics_sigma_sweep.csv` |
 | the five newer drugs | `psaonly_mic/models/mic_arm_metrics_newdrugs.csv` |

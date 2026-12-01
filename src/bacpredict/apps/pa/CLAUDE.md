@@ -8,6 +8,11 @@ The pipeline itself is the engine. This folder holds only what is PsA-specific: 
 AMR-GNN supplement and the run scripts.
 
 > **The MIC-vs-call experiment has its own write-up:**
+> [`PSA_ST_DISJOINT_HOLDOUT.md`](PSA_ST_DISJOINT_HOLDOUT.md) — **the shared ST-disjoint, ARDaP-steered
+> holdout several models are now scored on: where it is, what is held out and what is not, the one
+> reader, and what to do before bringing another model to it. Read it before training or scoring on
+> `psa_st_disjoint_ardap/`.**
+>
 > [`MIC_CENSORED_REGRESSION.md`](MIC_CENSORED_REGRESSION.md) — why an MIC is an interval and not a number,
 > why σ is measured and fixed rather than learned, what the censored arm buys over a binary and a point
 > model, what it does *not* buy, and the one confound (a lineage-specific MIC offset) that an ST-disjoint

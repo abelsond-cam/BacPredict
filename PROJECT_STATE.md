@@ -4608,6 +4608,11 @@ variance for a composition bias, and 1/3 is the best of the five tested.
 
 **THE ARDaP-STEERED RE-DRAW — the holdout the §3.9 comparison is scored on** (David, 2026-12-01).
 
+⛔ **Several models are now scored on this holdout. The contract for it — where the tables are, what is held
+out and what is not, the one reader, the ARDaP strata, and what to do before bringing another model to it —
+is [`apps/pa/PSA_ST_DISJOINT_HOLDOUT.md`](src/bacpredict/apps/pa/PSA_ST_DISJOINT_HOLDOUT.md).** That document
+carries no numbers; the numbers are here.
+
 **Status.** Split tables **built, and verified ST-disjoint on all ten drugs**; the MIC interval tables were
 rebuilt against them (61,453 cells, 1 conflict). This **supersedes `psa_st_disjoint` above** for arms 0 and B:
 the experiment now runs against `$AMR/processed/psa_st_disjoint_ardap/`. Stage A **PASS** and Stage B **PASS**
