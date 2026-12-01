@@ -98,7 +98,10 @@ T=$P/pseudomonadales_st_disjoint_ardap
 SPLITS=$T/splits
 AC_ELIGIBLE=$SPLITS/eligible_acinetobacter.csv
 MODELS=$T/models
-BASELINE_MODELS=${BASELINE_MODELS:-$P/psa_st_disjoint_ardap/models}
+# the PsA-only comparator. Note the ARM level: the arms differ in their LOSS (bce_all_cells vs
+# censored_interval), so comparing across it would confound the loss with the extra species. This arm trains with
+# the array's default BCE, so bce_all_cells is the one to read (PSA_ST_DISJOINT_HOLDOUT.md §5.4)
+BASELINE_MODELS=${BASELINE_MODELS:-$P/psa_st_disjoint_ardap/models/bce_all_cells}
 DRUGS_ALL=(amikacin cefepime ceftazidime ciprofloxacin meropenem tobramycin imipenem levofloxacin
            piperacillin-tazobactam aztreonam)
 if [[ -n ${ONLY:-} ]]; then IFS=, read -r -a DRUGS_ALL <<<"$ONLY"; fi
@@ -276,12 +279,20 @@ submit)
     md5=$(md5sum < "$SPLITS/split_manifest.json" | cut -d' ' -f1)
     sha=$(git -C "$array_repo" rev-parse HEAD)
     drugs=$(IFS=:; echo "${DRUGS_ALL[*]}")
-    # the train set is ~1.8x the PsA-only arm's, so an epoch is ~1.8x its ~16 min; the 40-epoch cap and the
-    # validation passes then sit under ~25 h. 35 h stays under FLOTO-SL2-GPU's 36 h QOS cap and leaves the margin a
-    # long run needs -- a wall kill here costs the whole run and another full queue wait.
-    # mem 250G = 32 cores x 8,000 MB, ampere's one-GPU ceiling
+    # ⚠ THE WALL IS A REAL TRADE-OFF HERE, not a "when in doubt, more". Three measured facts set it:
+    #   * this arm's train set is 1.35x (aztreonam) to 2.67x (imipenem) the PsA-only arm's, median ~2.05x, read off
+    #     the written tables -- NOT the 1.8x a genome-count ratio suggests, because each drug has its own cohort
+    #   * the PsA-only arm it is compared against asks 18 h for 1x (bacpredict-43, arrays 42329767/42329768)
+    #   * ampere has a scheduling cliff: on 2026-11-24 four jobs asking 35 h were given start estimates a day out,
+    #     while the same jobs at 12 h started within five minutes (train_pa_mic_models.sh, submit)
+    # and one property of the trainer: there is NO wall-aware graceful stop. A TIMEOUT writes no results.json at
+    # all and needs a manual --resume-from-checkpoint plus another full queue wait -- so a wall that is too short
+    # costs more than one that is slightly too long, but a wall past the cliff costs a day before the run starts.
+    # 24 h is the compromise: ~1.3x the comparator's 18 h for ~2x its work, well under the 36 h QOS cap, and short
+    # of the 35 h that stalled. Size it against the comparator's OBSERVED epoch time before submitting, not against
+    # this note. mem 250G = 32 cores x 8,000 MB, ampere's one-GPU ceiling
     submit --array=0-$((${#DRUGS_ALL[@]} - 1))${ARRAY_CONCURRENT:+%$ARRAY_CONCURRENT} \
-        --time="${TRAIN_TIME:-35:00:00}" --job-name=pseudo-finetune \
+        --time="${TRAIN_TIME:-24:00:00}" --job-name=pseudo-finetune \
         --export="ALL,REPO=$array_repo,EXPECT_SHA=$sha,TASK=pa_ast,DRUGS=$drugs,SPLIT_DIR=$SPLITS,SPLIT_MANIFEST_MD5=$md5,EMBEDDINGS_DIR=$ESM,OUT_ROOT=$MODELS" \
         "$array_repo/$ARRAY"
     echo "drugs (array index order): ${DRUGS_ALL[*]}"
