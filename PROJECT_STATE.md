@@ -10,6 +10,14 @@
 > held-out or fitted number. Also corrected §3.9's claim that CAZ's two breakpoints "coincide". Nothing else was
 > re-verified.
 >
+> **Verification scope, this pass (2026-12-01, second): §3.8's ARDaP ST strata only.** The four strata
+> and their genome counts recomputed today from the raw table
+> `src/bacpredict/apps/pa/ardap/ardap_st_strata.tsv` (1,072 STs, 9,044 genomes; md5 `e79e0306…`) with
+> fresh code written from the stratum rule rather than from the builder — **0 mismatches** against the
+> written `stratum` column, and the recount corrects "40 STs demoted" to **39**. The realised
+> `psa_st_disjoint_ardap` split manifest was **not** re-read (CSD3 authentication was down), and its
+> counts are deliberately absent below. Nothing else was re-verified this pass.
+>
 > **Previous pass (2026-12-01 @ `c35e022`): §3.10's determinant landscape only.** The per-ST cohort,
 > resistance and CARD-determinant tables, and the catalogue-coverage and explained-fraction tables, were built
 > by `apps/pa/determinant_landscape` into `paeruginosa_cabbage_v2/determinant_landscape/` and are read by
@@ -4594,6 +4602,67 @@ clones as well, leaving a holdout built from small clones, which are systematica
 |gap| rises from **4.7** at 1/3 to **6.1** at 0.10 and **10.5** at 0.03 (same CSV). The cap trades clone-draw
 variance for a composition bias, and 1/3 is the best of the five tested.
 
+**THE ARDaP-STEERED RE-DRAW — the holdout the §3.9 comparison is scored on** (David, 2026-12-01).
+
+**Status.** Split tables **built, and verified ST-disjoint on all ten drugs**; the MIC interval tables were
+rebuilt against them (61,453 cells, 1 conflict). This **supersedes `psa_st_disjoint` above** for arms 0 and B:
+the experiment now runs against `$AMR/processed/psa_st_disjoint_ardap/`. Training is **not yet released** —
+Stage A smoke was submitted and CSD3 authentication failed before its result could be read.
+
+**Why re-draw.** §3.9 needs ARDaP's calls scored on genomes whose ST ARDaP never saw (decision of record,
+2026-11-29). The un-steered draw above was blind to ARDaP, so how much of its holdout was usable for that
+comparison was whatever chance gave. The re-draw steers named STs into and out of the holdout **within each
+size band**, so the clone-size composition — the thing this whole design is built around — is unchanged.
+`--prefer-holdout-sts` / `--no-holdout-sts` only reorder candidates inside a band: they never change a band's
+target, never move a barred clone, and never look at a label.
+
+**David's three calls (2026-12-01).** (1) **The holdout stays at 20 %** — *"I don't think we should sacrifice
+our experiment and power by prioritising ARDaP — just try and get cleanest comparison we can."* Capacity was
+measured before drawing: at 20 % the holdout is ~1,728 genomes of which **at most ~634 (37 %)** can be
+ARDaP-clear, and widening to 25/30/35 % raises the clear *count* (752/822/892) while lowering its *share*
+(35/32/29 %) — more genomes, not a cleaner comparison. **No ST with ≥ 100 cohort genomes is ARDaP-clear**:
+ARDaP's thirteen studies cover every large clone. (2) **6-of-7-locus near-misses are unknown**, not the
+nearest ST. (3) **The residual untypeable genomes are not chased.**
+
+**The out-of-cohort typing — what it bought.** ARDaP's data names 722 BioSamples outside our cohort, so
+"ARDaP-seen" was a *lower* bound and `clean` an *upper* bound. Driving those 722 through the same
+`engine/genomes` pipeline — so the ST keys match the cohort's exactly — typed **617**. Sources planned:
+AllTheBacteria 632, shovill-from-reads 29, NCBI GCA 4, undrawable 57. ATB built all 632 and typed 605
+(95.7 %); all 4 GCA typed; shovill typed only 8 of 27 (median assembly 4.38 Mb against the expected 6.6, one
+contaminated at 16.28 Mb). **~94 genomes stay of unknown lineage** — 57 never plannable (no paired Illumina
+run and no GenBank assembly), 35 assembled too poorly to type, 1 prodigal failure, 1 still running. Of the 46
+untyped, **11 carry all seven exact alleles and are simply novel STs**, which is harmless: our own cohort
+would key them `paeruginosa:-` too, and untyped genomes are forced to train.
+
+**Numbers of record — the ST strata.** Recomputed 2026-12-01 from the raw table
+`src/bacpredict/apps/pa/ardap/ardap_st_strata.tsv` (1,072 STs, 9,044 genomes = the 9,017 eligible + 27
+excluded), with fresh code written from the stratum rule rather than from the builder: **0 mismatches**
+against the written `stratum` column.
+
+| stratum | STs | genomes | what it asserts |
+|---|--:|--:|---|
+| `ardap_global` | 396 | 7,589 | an ST ARDaP's Global Dataset saw |
+| `ardap_validation` | 21 | 108 | seen only in ARDaP's validation set (PRJNA761496) |
+| `unattributed` | 73 | 138 | ARDaP-linked genomes we cannot attribute to a study — an honest *don't know*, **never** folded into clean |
+| **`clean`** | **582** | **1,209** | every genome attributable, and none of it to ARDaP |
+
+**139 STs carry at least one out-of-cohort ARDaP genome**, and their only possible effect is to shrink the
+positive claim: on cohort evidence alone `clean` would read **621 STs / 1,437 genomes**, so the out-of-cohort
+typing **demoted 39 STs carrying 228 genomes** (−15.9 % of clean genomes) out of `clean`, plus one ST out of
+`unattributed`. The three tables (`apps/pa/ardap/ardap_{st_strata,clean_sts,validation_sts}.tsv`) are checked
+into the repo because the splitter reads two of them at draw time — the split is reproducible only if they are.
+
+**⚠ Not yet of record — the realised split.** `$AMR/processed/psa_st_disjoint_ardap/splits/` (the manifest and
+the ten `<drug>_split.csv`) was read once at build time and **not re-read in this pass**, because CSD3
+authentication was down. `check-st-disjoint` passed on all ten drugs at build time — no ST in two splits, no
+`holdout_st` rows. Its per-split genome / unit / ST counts and its per-drug ARDaP-clear fractions are stamped
+in the next pass; **do not quote them from a conversation.**
+
+**Caveat — a preferred ST can still turn out dirty, and that is not a re-split.** If a late-typed genome
+demotes an ST already drawn into the holdout, the split stays valid — the ST is still ST-disjoint and the model
+still never saw it — and the clear stratum is simply **subtracted at report time**. One shovill genome
+(`SAMN26631666`) was still assembling when the draw was made and is the open case.
+
 **Owns.** `engine/ast_labels/mic_intervals` (the interval table) · `engine/finetune/censored_mic_loss` (the
 likelihood and the MIC read-outs) · `engine/finetune/mic_trainer` (the objectives and σ) ·
 `finetune_amr --mic-objective/--mic-table/--mic-cells` · `apps/pa/scripts/train_pa_mic_models.sh` ·
@@ -5367,6 +5436,7 @@ directory was consolidated. Several of these existed nowhere else.
 | 2026-12-01 | **ARDaP's calls of record are fit to use as its prediction arm (CP-A passed)**, and **its I call is scored as S** (David: "Count I as S - that is standard"). §3.9. |
 | 2026-12-01 | **The ARDaP comparison is scored under EUCAST v15 and CLSI M100-Ed32, and it is reported if ARDaP does substantially better under one** (David). The CLSI labels are a sensitivity set built from the same tests with only the breakpoint table changed, with CLSI I counted S; **the labels of record stay EUCAST v15** and nothing trains on the CLSI set. ARDaP's catalogue was built against Ed32. §3.9. |
 | 2026-12-01 | **ST621 is reported as its own group in the ARDaP comparison, as well as inside the whole** (David). It carries most `portal_gff` CAZ/IPM/TZP false-R calls; the pattern is noted, not pursued. §3.9. |
+| 2026-12-01 | **The ST-disjoint holdout stays at 20 %, and ARDaP-cleanliness is steered for within size bands rather than maximised** (David: *"I don't think we should sacrifice our experiment and power by prioritising ARDaP — just try and get cleanest comparison we can … It doesn't need be perfect. Just clean enough for an assessment."*). Measured first: at a 20 % holdout at most ~37 % of it can be ARDaP-clear, and widening the holdout raises the clear count while *lowering* its share, because no ST with ≥ 100 cohort genomes is ARDaP-clear. Steering therefore reorders candidates **inside each clone-size band** — it never changes a band's target, moves a barred clone, or looks at a label — so the clone-size composition the design rests on is untouched. Two subsidiary calls: a **6-of-7-locus MLST near-miss is unknown**, not the nearest ST; and the ~94 genomes that stay untypeable are **not chased**. |
 
 ### Invasion / lab collection
 
