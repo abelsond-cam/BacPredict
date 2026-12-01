@@ -55,9 +55,39 @@ array_sha() { git -C "$ARRAY_REPO" rev-parse HEAD; }
 
 case "${1:-}" in
 cohort)
-    $PY -I - "$SEEN" "$T/cohort.csv" <<'PY'
+    $PY -I - "$SEEN" "$T/cohort.csv" "$T/gca_versions.tsv" <<'PY'
+import json
+import pathlib
+import re
+import subprocess
 import sys
+
 import pandas as pd
+
+NCBI = "https://api.ncbi.nlm.nih.gov/datasets/v2alpha/genome/accession/{acc}/dataset_report"
+
+
+def versioned(accessions: list[str], cache_path) -> dict[str, str]:
+    """Unversioned ``GCA_000791105`` -> the accession NCBI actually serves, ``GCA_000791105.1``.
+
+    ARDaP's tables carry a few assembly accessions with no version. plan_genome_sources refuses them
+    (the FTP path is built from the versioned accession), and they are exactly the genomes with no ATB
+    assembly and no usable reads, so dropping them would silently leave their STs out of the answer.
+    curl, not urllib: the uv-managed CPython on CSD3 has no CA bundle.
+    """
+    cache = pathlib.Path(cache_path)
+    known = dict(line.split("\t") for line in cache.read_text().splitlines() if "\t" in line) if cache.exists() \
+        else {}
+    for acc in accessions:
+        if acc in known:
+            continue
+        out = subprocess.run(["curl", "-sS", "-A", "bacpredict-research-client", "--max-time", "60", "--retry", "3",
+                              NCBI.format(acc=acc)], capture_output=True, text=True, check=True).stdout
+        reports = json.loads(out).get("reports", []) if out.strip() else []
+        known[acc] = reports[0]["accession"] if reports else ""
+        print(f"  {acc} -> {known[acc] or 'NOT FOUND at NCBI'}")
+    cache.write_text("".join(f"{k}\t{v}\n" for k, v in sorted(known.items())))
+    return known
 
 seen = pd.read_csv(sys.argv[1], dtype=str, keep_default_na=False)
 out = seen[seen["in_cohort"] != "True"].copy()
@@ -71,6 +101,13 @@ cohort = pd.DataFrame({
     "ardap_global": out["global"], "ardap_validation": out["validation"],
 }).sort_values("Sample")
 assert cohort["Sample"].is_unique, "a BioSample is listed twice"
+
+acc = cohort["assembly_phenotype"]
+unversioned = sorted({a for a in acc if a.startswith("GCA_") and not re.search(r"\.\d+$", a)})
+if unversioned:
+    print(f"resolving {len(unversioned)} unversioned GenBank accession(s) at NCBI:")
+    resolved = versioned(unversioned, sys.argv[3])
+    cohort["assembly_phenotype"] = [resolved.get(a, a) for a in acc]
 cohort.to_csv(sys.argv[2], index=False)
 print(f"{len(cohort)} out-of-cohort ARDaP BioSamples -> {sys.argv[2]}")
 print(f"  with a GenBank assembly: {(cohort.assembly_phenotype != '').sum()}")
