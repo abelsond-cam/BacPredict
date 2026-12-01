@@ -42,6 +42,11 @@ REPRO=${REPRO_DIR:-/rds/user/$USER/hpc-work/tmp/pa_labels_eucast_reproduced}
 
 REPO=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 cd "$REPO"
+# Run THIS checkout's code. A CSD3 worktree's .venv is the shared checkout's, whose editable install points at
+# ~/workspace/BacPredict/src — without this the labels would be built by whatever that checkout holds.
+export PYTHONPATH=$REPO/src${PYTHONPATH:+:$PYTHONPATH} UV_NO_SYNC=1
+where=$(uv run --no-sync python -c "import bacpredict; print(bacpredict.__file__)")
+[[ $where == "$REPO/src/"* ]] || { echo "bacpredict imports from $where, not $REPO/src"; exit 1; }
 CLSI_TABLE=$REPO/src/bacpredict/apps/pa/clsi_m100_ed32_paeruginosa_breakpoints.csv
 EUCAST_TABLE=$REPO/src/bacpredict/engine/ast_labels/eucast_v15_breakpoints.csv
 for f in "$V2" "$OUT/amr_gnn_tests.csv" "$PORTAL/genotype.parquet"; do
