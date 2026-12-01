@@ -1,0 +1,11 @@
+table,taxon_rank,taxon,drug,s_le_mg_l,r_gt_mg_l,published_r,basis,source_row
+EUCAST v15 Acinetobacter spp.,genus,Acinetobacter,imipenem,2,4,R > 4,eucast_v15,EUCAST 2025|B_ACNTB|MIC|IPM
+EUCAST v15 Acinetobacter spp.,genus,Acinetobacter,meropenem,2,8,R > 8,eucast_v15,EUCAST 2025|B_ACNTB|Non-meningitis|MIC|MEM
+EUCAST v15 Acinetobacter spp.,genus,Acinetobacter,ciprofloxacin,0.001,1,R > 1,eucast_v15,EUCAST 2025|B_ACNTB|MIC|CIP
+EUCAST v15 Acinetobacter spp.,genus,Acinetobacter,levofloxacin,0.5,1,R > 1,eucast_v15,EUCAST 2025|B_ACNTB|MIC|LVX
+EUCAST v15 Acinetobacter spp.,genus,Acinetobacter,amikacin,8,8,R > 8,eucast_v15,EUCAST 2025|B_ACNTB|Infections originating from the urinary tract|MIC|AMK
+EUCAST v15 Acinetobacter spp.,genus,Acinetobacter,tobramycin,4,4,R > 4,eucast_v15,EUCAST 2025|B_ACNTB|Infections originating from the urinary tract|MIC|TOB
+CLSI M100-Ed35 Table 2B-2 Acinetobacter spp.,genus,Acinetobacter,piperacillin-tazobactam,16,64,R >= 128,clsi_m100_ed35,CLSI 2025|B_ACNTB|MIC|TZP
+CLSI M100-Ed35 Table 2B-2 Acinetobacter spp.,genus,Acinetobacter,ceftazidime,8,16,R >= 32,clsi_m100_ed35,CLSI 2025|B_ACNTB|Parenteral|MIC|CAZ
+CLSI M100-Ed35 Table 2B-2 Acinetobacter spp.,genus,Acinetobacter,cefepime,8,16,R >= 32,clsi_m100_ed35,CLSI 2025|B_ACNTB|Parenteral|MIC|FEP
+EUCAST v15 Pseudomonas (no Acinetobacter breakpoint in EUCAST v15 or CLSI M100-Ed35),genus,Acinetobacter,aztreonam,0.001,16,R > 16,pseudomonas_eucast_v15,EUCAST 2025|B_PSDMN|MIC|ATM

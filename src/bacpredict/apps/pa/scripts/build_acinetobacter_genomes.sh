@@ -25,22 +25,14 @@
 # 6,215 with an assembly accession and 1,307 reads-only; none with neither route.
 #
 # ⚠ DELIBERATELY NOT BUILT FROM LABELS. The usual path runs build_binary_ast_labels first and takes its
-# cohort.csv, but that needs a breakpoint, and EUCAST v15 has NO Acinetobacter row at any rank -- not species,
-# genus, family or order -- so resolve_r_gt returns NaN and every Acinetobacter test would be dropped before
-# the cohort existed. Genomes, contigs, annotation and embeddings do not depend on any of that, so they are
-# built first and the labelling question is settled separately. See PROJECT_STATE §3.8.
+# cohort.csv, but that needs a breakpoint, and the engine's EUCAST v15 table holds no Acinetobacter row, so every
+# Acinetobacter test would have been dropped before the cohort existed. Genomes, contigs, annotation and embeddings
+# do not depend on any of that, so they were built first.
 #
-# ⚠ TWO THINGS THAT STILL NEED A DECISION before the labels/intervals can be built:
-#   1. THE ORIGIN. The interval tables express log2 MIC in dilutions FROM the R breakpoint, so 0 is the
-#      breakpoint and P(R) = Phi(mu/sigma). With no Acinetobacter breakpoint there is no origin. The proposed
-#      fix is to separate the two ideas the code currently conflates: the ORIGIN is a modelling convention and
-#      should be per-DRUG and shared (use Pseudomonas's), while the BREAKPOINT is a clinical fact and stays
-#      per-species. PsA's own numbers are then unchanged and mu > 0 simply stops meaning "resistant" for the
-#      added species -- which costs nothing, because R/S is only ever evaluated on PsA.
-#   2. THE BARE CALLS. A bare R/S has no MIC, so it can only become an interval if a breakpoint is ASSERTED
-#      for Acinetobacter -- a clinical claim EUCAST declines to make for ceftazidime, cefepime, aztreonam and
-#      piperacillin-tazobactam. Dropping them costs 11,303 of A. baumannii's 22,972 labels (49.2%); keeping
-#      the MIC-bearing 11,669 costs no claim at all.
+# THE LABELS (decided by David, 2026-12-01) are built separately by build_acinetobacter_ast_labels.sh into
+# labels/: a published Acinetobacter breakpoint per drug -- EUCAST v15 where it gives one, CLSI M100 where it does
+# not, PsA's own for aztreonam, which neither standard covers -- so every MIC is called and bare R/S calls are kept
+# as intervals at that breakpoint. That script's header has the table and its source.
 #
 # ⚠ SPECIES QC. REFS is apps/pa/acinetobacter_species_reference_panel.tsv (a DRAFT: one NCBI reference genome per
 #   species the cohort names, 24), fetched by the `refs` stage below. It replaced Enterobacterales' panel, which held
@@ -48,10 +40,8 @@
 #   collate does not hold it to an owner's panel (reuse_built_genomes.collate_inputs). SPECIES_MODE=report: the
 #   crosstab is a report, no genome is dropped on species, and the pass set is embedding_input_unfiltered.csv.
 #
-# ⚠ A KNOWN GAP IN THIS SCRIPT'S SETTINGS, safe to fix later but not silent:
-#   * SCHEME_BY_GENUS uses the PASTEUR MLST scheme (abaumannii_2), not Oxford (abaumannii). Pasteur is the
-#     one used for international-clone epidemiology and avoids Oxford's known gdhB paralogue problem. ST is
-#     not needed to embed a genome; it is needed for any held-out-lineage split, so check this before one.
+# MLST uses the PASTEUR scheme (abaumannii_2). Not a gap: no Acinetobacter genome is held out (David, 2026-12-01),
+# so no split needs an Acinetobacter ST.
 set -euo pipefail
 
 ROOT=${BACPREDICT_AMR_ROOT:-$HOME/rds/rds-floto-bacterial-4k08a2yyQLw/david/amr_prediction}
