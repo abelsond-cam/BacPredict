@@ -45,8 +45,9 @@ pipeline/feasibility test — **the >1% cutoff is the important test** (the head
 Beyond the embedding ladder for the gene blocks — **B1 frozen ESM-C → B2 frozen Bacformer → Bacformer-FT**
 (swap "Bacformer instead of ESM" and FT embeddings are explicit planned tests, not just follow-ups) — keep
 Axis C (⊕ FT genome-mean) in view. **Why group lasso at all:** the parked attention-head attempt
-([`../bacpredict/engine/finetune/attention_pool.py`](../engine/finetune/attention_pool.py), gated-attention MIL pool) *lost* to the
-mean (~0.905 → ~0.868) because it treats the genome as an unordered bag of millions of dims with no
+(a gated-attention MIL pool, deleted 2026-12-01 — recover it from git if ever wanted) *lost* to the
+mean (~0.905 → ~0.868 — **both arms fp32**, measured before bf16 master weights existed in this repo,
+and neither pooling was ever retested in bf16) because it treats the genome as an unordered bag of millions of dims with no
 ortholog/synteny structure. The structured group lasso exists precisely to impose that known per-gene
 grouping — this is the motivation of record.
 

@@ -35,7 +35,7 @@ import numpy as np
 import pandas as pd
 import torch
 import transformers
-from bacformer.modeling.trainer import BacformerLargeTrainer, _extract_loss_and_logits
+from bacformer.modeling.trainer import BacformerLargeTrainer
 from tap import Tap
 from torch.nn.utils.rnn import pad_sequence
 from transformers import (
@@ -45,7 +45,6 @@ from transformers import (
 )
 
 from bacpredict.engine.config import organism
-from bacpredict.engine.finetune.attention_pool import BacformerAttnPoolForGenomeClassification
 from bacpredict.engine.finetune.censored_mic_loss import (
     ASSAY_SIGMA_DILUTIONS,
     calibration_scores,
@@ -58,7 +57,6 @@ from bacpredict.engine.finetune.checkpoints import tolerate_custom_problem_type
 from bacpredict.engine.finetune.datasets import (
     IntervalInjectingFileDataset,
     LabelInjectingFileDataset,
-    PanelInjectingFileDataset,
 )
 from bacpredict.engine.finetune.metrics import (
     build_results_payload,
@@ -550,36 +548,6 @@ def write_mic_split_table_results(
 ############################################################## Panel-aware trainer ##############################################################
 
 
-class PanelBacformerLargeTrainer(BacformerLargeTrainer):
-    """:class:`BacformerLargeTrainer` that also forwards the per-protein surprisal ``panel``.
-
-    The stock ``compute_loss`` passes only protein_embeddings/labels/attention_mask/contig_ids
-    to the model, so a ``panel`` key in the batch would be silently dropped (and the
-    panel-mode model would error for the missing tensor). This override mirrors the stock
-    logic and additionally pops + forwards ``panel``. Used for both training and
-    ``trainer.predict`` (stock HF ``prediction_step`` routes through ``compute_loss`` when
-    labels are present).
-    """
-
-    def compute_loss(self, model, inputs, num_items_in_batch=None, return_outputs=False):  # noqa: D102
-        protein_embeddings = inputs.pop("protein_embeddings")
-        labels = inputs.pop("labels")
-        attention_mask = inputs.pop("attention_mask", None)
-        contig_ids = inputs.pop("contig_ids", inputs.pop("token_type_ids", None))
-        panel = inputs.pop("panel", None)
-        outputs = model(
-            protein_embeddings=protein_embeddings,
-            labels=labels,
-            attention_mask=attention_mask,
-            contig_ids=contig_ids,
-            panel=panel,
-        )
-        loss, logits = _extract_loss_and_logits(outputs)
-        if return_outputs:
-            return loss, {"logits": logits}
-        return loss
-
-
 def _refuse_mismatched_resume(checkpoint: str | Path, patience: int, threshold: float) -> None:
     """Refuse a resume whose requested early-stopping settings are not the ones the checkpoint was written with.
 
@@ -678,11 +646,6 @@ def run(
     precision: str = "bf16",
     model_revision: str | None = None,
     freeze_layernorm_gains: bool = False,
-    pooling: str = "mean",
-    attn_dim: int = 128,
-    panel_mode: str = "none",
-    panel_store: str | None = None,
-    panel_stats: str | None = None,
     logging_steps: int = 10,
     n_samples: int = 10000,
     seed: int = 1,
@@ -733,27 +696,8 @@ def run(
             stacklevel=2,
         )
 
-    if pooling not in ("mean", "attention"):
-        raise ValueError(f"--pooling must be 'mean' or 'attention', got {pooling!r}")
-
-    if panel_mode not in ("none", "att_head", "e2e"):
-        raise ValueError(f"--panel-mode must be 'none', 'att_head' or 'e2e', got {panel_mode!r}")
     if precision not in ("bf16", "fp32"):
         raise ValueError(f"--precision must be 'bf16' or 'fp32', got {precision!r}")
-    use_panel = panel_mode != "none"
-    panel_standardization = None
-    panel_dim = 0
-    if use_panel:
-        if pooling != "attention":
-            raise ValueError("--panel-mode requires --pooling attention.")
-        if not panel_store or not panel_stats:
-            raise ValueError("--panel-mode != none requires --panel-store and --panel-stats.")
-        if panel_mode == "e2e" and freeze_encoder:
-            raise ValueError("--panel-mode e2e fine-tunes the backbone end-to-end; do not set --freeze-encoder.")
-        panel_standardization = json.loads(Path(panel_stats).read_text())
-        panel_dim = len(panel_standardization["columns"])
-        print(f"Panel mode: {panel_mode} (panel_dim={panel_dim}, store={panel_store})")
-
     if split_table is not None and n_folds is not None:
         raise ValueError("--split-table fixes the splits itself; do not combine it with --n-folds.")
 
@@ -766,9 +710,6 @@ def run(
                          "(engine.ast_labels.mic_intervals)")
     if use_mic_table and split_table is None:
         raise ValueError("--mic-table restricts a split table's cells: pass --split-table too")
-    if use_mic_loss and use_panel:
-        raise ValueError("--mic-objective and --panel-mode are two different heads on one run: pick one")
-
     if n_folds is not None:
         output_dir = f"{output_dir}_fold{fold:02d}_seed{seed}"
 
@@ -910,10 +851,6 @@ def run(
         """Build a label dataset: the MIC interval 4-vector for a MIC-loss arm, else the 0/1 label."""
         if use_mic_loss:
             return IntervalInjectingFileDataset(ids, embeddings_path, intervals, drug)
-        if use_panel:
-            return PanelInjectingFileDataset(
-                ids, embeddings_path, label_map, drug, Path(panel_store), panel_standardization
-            )
         return LabelInjectingFileDataset(ids, embeddings_path, label_map, drug)
 
     train_dataset = make_dataset(train_ids)
@@ -948,48 +885,32 @@ def run(
     load_dtype = torch.bfloat16 if precision == "bf16" else torch.float32
     print(f"Load dtype (explicit, from --precision {precision}): {load_dtype}")
 
-    if pooling == "attention":
-        # Reuse the pretrained BacformerLarge backbone (contig-aware embeddings +
-        # encoder, unchanged) and swap the mask-mean genome head for a gated-attention
-        # MIL pool. Built from the base model id; on resume the Trainer restores the
-        # full wrapper state (backbone + pool + head) from the checkpoint at train() time.
-        print(f"Pooling: gated-attention MIL (attn_dim={attn_dim})")
-        bacformer_model = BacformerAttnPoolForGenomeClassification.from_pretrained_backbone(
-            model_name_or_path,
-            num_labels=1,
-            freeze_backbone=freeze_encoder,
-            attn_dim=attn_dim,
-            panel_mode=panel_mode,
-            panel_dim=panel_dim if use_panel else 9,
-            dtype=load_dtype,
-        )
-    else:
-        print("Pooling: mask-normalised mean (stock genome head)")
-        # --model-revision pins the hub revision. Nothing pinned it before, so a rerun silently took
-        # whatever refs/main pointed at: the complete-genomes repo has three revisions whose
-        # modeling_bacformer.py differ (aeb56c93 28 Apr, ab3a91a2 25 May, 84f85c37 11 Aug), and the
-        # Apr->May one MOVED norm1 from after the projection to before it. The weights blob is shared by
-        # all three, so only the code moves — which is exactly the kind of drift a comparison cannot
-        # absorb. Meaningless against a local checkpoint dir, so it is only passed on a hub load.
-        hub_kwargs = {"revision": model_revision} if (model_revision and not resume_from_checkpoint) else {}
-        if hub_kwargs:
-            print(f"Base revision pinned: {model_revision}")
-        bacformer_model = AutoModelForSequenceClassification.from_pretrained(
-            load_from,
-            num_labels=1,
-            problem_type="binary_classification",
-            return_dict=True,
-            trust_remote_code=True,
-            dtype=load_dtype,
-            **hub_kwargs,
-        )
-        if freeze_encoder:
-            for param in bacformer_model.bacformer.parameters():
-                param.requires_grad = False
+    print("Pooling: mask-normalised mean (stock genome head)")
+    # --model-revision pins the hub revision. Nothing pinned it before, so a rerun silently took
+    # whatever refs/main pointed at: the complete-genomes repo has three revisions whose
+    # modeling_bacformer.py differ (aeb56c93 28 Apr, ab3a91a2 25 May, 84f85c37 11 Aug), and the
+    # Apr->May one MOVED norm1 from after the projection to before it. The weights blob is shared by
+    # all three, so only the code moves — which is exactly the kind of drift a comparison cannot
+    # absorb. Meaningless against a local checkpoint dir, so it is only passed on a hub load.
+    hub_kwargs = {"revision": model_revision} if (model_revision and not resume_from_checkpoint) else {}
+    if hub_kwargs:
+        print(f"Base revision pinned: {model_revision}")
+    bacformer_model = AutoModelForSequenceClassification.from_pretrained(
+        load_from,
+        num_labels=1,
+        problem_type="binary_classification",
+        return_dict=True,
+        trust_remote_code=True,
+        dtype=load_dtype,
+        **hub_kwargs,
+    )
+    if freeze_encoder:
+        for param in bacformer_model.bacformer.parameters():
+            param.requires_grad = False
 
     # Master-weight precision. The load above already materialises `load_dtype`, so this cast is now a
-    # no-op kept deliberately as a belt-and-braces guard: it also catches the freshly-initialised
-    # classifier head and, on the attention branch, the pool/norm/out_proj built after the backbone.
+    # no-op kept deliberately as a belt-and-braces guard: it still catches the freshly-initialised
+    # classifier head, which is built after the backbone rather than read from the checkpoint.
     # fp32 keeps native fp32 weights, matching the pre-b047ed8 / CSD3 condition; the bf16 AMP autocast on
     # GPU (TrainingArguments "bf16") is unchanged either way, so fp32-vs-bf16 isolates exactly that one
     # commit (fp32 also re-enables CPU Stage-A smokes). Stating the dtype at load is bitwise identical to
@@ -1128,8 +1049,7 @@ def run(
         if resume_from_checkpoint:
             trainer.load_sigma(resume_from_checkpoint)
     else:
-        trainer_cls = PanelBacformerLargeTrainer if use_panel else BacformerLargeTrainer
-        trainer = trainer_cls(
+        trainer = BacformerLargeTrainer(
             model=bacformer_model,
             data_collator=collate_fn,
             train_dataset=train_dataset,
@@ -1153,7 +1073,6 @@ def run(
         "model_revision_requested": requested_revision,
         "freeze_layernorm_gains": freeze_layernorm_gains,
         "n_frozen_layernorm_gains": frozen_layernorm_gains,
-        "pooling": pooling,
         "seed": seed,
         "lr": lr,
         "early_stopping_patience": early_stopping_patience,
@@ -1288,16 +1207,6 @@ class ArgumentParser(Tap):
     """Hold every backbone LayerNorm gain at its pretrained value (biases and matrix weights still train).
     Separates 'bf16 regularises' from 'bf16 is less precise': under bf16 master weights 90 of the 92
     backbone gains never move, because each update is far below the bf16 ULP at that magnitude."""
-    pooling: str = "mean"
-    """Genome pooling head: 'mean' (stock mask-normalised mean) or 'attention' (gated-attention MIL pool)."""
-    attn_dim: int = 128
-    """Attention hidden width when --pooling attention."""
-    panel_mode: str = "none"
-    """Surprisal-panel wiring: 'none', 'att_head' (panel steers the gate only) or 'e2e' (panel into pooled value + head). Requires --pooling attention."""
-    panel_store: str | None = None
-    """Directory of {sample}_panel.npz surprisal panels (required when --panel-mode != none)."""
-    panel_stats: str | None = None
-    """panel_standardization.json with train-only mean/std (required when --panel-mode != none)."""
     logging_steps: int = 10
     n_samples: int = 10000
     ast_sheet_path: str | None = None
@@ -1400,11 +1309,6 @@ if __name__ == "__main__":
         precision=args.precision,
         model_revision=args.model_revision,
         freeze_layernorm_gains=args.freeze_layernorm_gains,
-        pooling=args.pooling,
-        attn_dim=args.attn_dim,
-        panel_mode=args.panel_mode,
-        panel_store=args.panel_store,
-        panel_stats=args.panel_stats,
         logging_steps=args.logging_steps,
         seed=args.seed,
         n_samples=args.n_samples,

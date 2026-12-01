@@ -147,7 +147,7 @@ and (ii) short-read assemblies further dilute the per-protein signal.
   of Bacformer.
 - **E2 — attention-weighted genome pooling.** Only if E1 warrants. Replace
   Bacformer's mean-pool with a learned attention head
-  (`engine/finetune/attention_pool.py`, owned by shared-infra agent). Smoke +
+  (the gated-attention MIL pool, deleted 2026-12-01 — in git if ever wanted). Smoke +
   Stage C on cipro and blood/faeces. Headline test: cipro AUROC delta vs
   mean-pool baseline. Don't expect movement on meropenem (HGT-bound, 0.97+).
 - **E3 — Klebsiella-specific continued masked pretraining.** Only if E1

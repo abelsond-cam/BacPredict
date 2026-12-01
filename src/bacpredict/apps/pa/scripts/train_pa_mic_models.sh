@@ -196,7 +196,7 @@ SCORE_ARRAY=src/bacpredict/engine/finetune/scripts/score_split_array.sh
 # what the array runs in ARRAY_REPO: it must be this driver's own copy of each (same_array_code)
 ARRAY_CODE=("$ARRAY" "$SCORE_ARRAY" src/bacpredict/engine/finetune/score_split.py
             src/bacpredict/engine/finetune/finetune_amr.py src/bacpredict/engine/finetune/datasets.py
-            src/bacpredict/engine/finetune/metrics.py src/bacpredict/engine/finetune/attention_pool.py
+            src/bacpredict/engine/finetune/metrics.py
             src/bacpredict/engine/finetune/mic_trainer.py
             src/bacpredict/engine/finetune/censored_mic_loss.py
             src/bacpredict/engine/ast_labels/mic_intervals.py

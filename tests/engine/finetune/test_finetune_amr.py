@@ -14,11 +14,6 @@ def test_run_rejects_invalid_precision():
         run("x", "x", "x", "x", precision="fp16")
 
 
-def test_run_rejects_invalid_pooling():
-    with pytest.raises(ValueError, match="pooling"):
-        run("x", "x", "x", "x", pooling="max")
-
-
 def test_run_accepts_bf16_and_fp32_precision(monkeypatch):
     """Both valid precisions pass validation; we stop the run right after by pointing at a missing sheet."""
     for precision in ("bf16", "fp32"):

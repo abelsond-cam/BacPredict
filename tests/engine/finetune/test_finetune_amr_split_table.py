@@ -309,7 +309,7 @@ def test_kfold_path_unchanged(tmp_path, fakes):
     assert res["split"] == {"source": "kfold", "evaluate_seed": 1, "n_folds": 5, "fold": 0,
                             "n_evaluate": len(evaluate)}
     assert "holdouts" not in res and "species" not in res and "per_class" not in res["metrics"]
-    assert set(res["run"]) == {"precision", "pooling", "seed", "lr", "early_stopping_patience",
+    assert set(res["run"]) == {"precision", "seed", "lr", "early_stopping_patience",
                                "early_stopping_threshold", "eval_steps", "warmup_proportion", "max_steps",
                                "model_revision_requested", "freeze_layernorm_gains",
                                "n_frozen_layernorm_gains"}
