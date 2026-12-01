@@ -3722,9 +3722,10 @@ silently comparing different sets.
     `genomes/species_crosstab.csv` (md5 `cc3bb0ec…`): of 7,141 built genomes labelled *A. baumannii*, 7,061 are
     called *A. baumannii*, 29 *A. pittii*, 25 *A. nosocomialis*, 19 `unknown` (9 with no skani hit at all, i.e.
     below ~80 % ANI to every *Acinetobacter* reference), and 7 as five other species. Every row with its ANI quantiles is in
-    the file. **What to do with these is David's** — they are in the embedding input as things stand.
+    the file. **All of them stay in** (David, 2026-12-01: *"That is fine"*) — the species call is a report, not a filter.
   - **MLST** `abaumannii_2` (Pasteur): ST typed for 7,172 of the 7,423 passing genomes (`-` for 251: 129 called
-    *A. baumannii*, 122 other species, which the scheme is not for).
+    *A. baumannii*, 122 other species, which the scheme is not for). **Not needed and not a gap** (David,
+    2026-12-01): no *Acinetobacter* genome is held out, so no split resolves an *Acinetobacter* ST.
   - **Annotation — done.** BakRep's GFF3 ingested for 3,664 genomes, 20 refused (contigs renamed) →
     `genomes/bakta/ingest_status.tsv`. Our Bakta (the §3.6 fingerprint) on the other 3,822 (`v2-acineto-bakta-planned`,
     job `42211256`, 956 tasks of 4, all COMPLETED) and the 20 refused (`42215015`, COMPLETED). Started on every built
@@ -3739,10 +3740,30 @@ silently comparing different sets.
     all 7,423 (`problems.csv` 0 rows) → submit counted **3,882 already with a `.pt`, 3,541 to embed** →
     `v2-acineto-esm-embeddings` job `42314267` (12 tasks of ≤296, ampere, 4 h wall). Shared flat stores
     `$AMR/processed/{protein_sequences,esm}`.
-  - **Next.** `build_acinetobacter_embeddings.sh check` once `42314267` finishes. **Training needs labels, and the
-    labels need David** — EUCAST v15 has no *Acinetobacter* breakpoint at any rank: (1) the origin of the log₂-MIC
-    interval tables, (2) whether bare R/S calls are kept (asserting a breakpoint) or dropped (−11,303 of
-    *A. baumannii*'s 22,972 labels; figure from the MIC agent's handoff, not recomputed here).
+  - **Labels — built** (David, 2026-12-01: a published *Acinetobacter* breakpoint wherever a standard has one, PsA's
+    where none does; bare R/S calls kept). Table `apps/pa/acinetobacter_breakpoints.csv`, one genus-rank row per
+    drug: **EUCAST v15 *Acinetobacter* spp.** for imipenem, meropenem, ciprofloxacin, levofloxacin, amikacin and
+    tobramycin (the urinary-origin aminoglycoside values, as the engine's PsA rows); **CLSI M100-Ed35 Table 2B-2**
+    for piperacillin-tazobactam, ceftazidime and cefepime (`r_gt` = R/2, I counted S, as §3.9's CLSI PsA table);
+    **PsA's own EUCAST v15 row** for aztreonam, the one drug no EUCAST or CLSI edition in the source covers for
+    *Acinetobacter*. Values read from the AMR R package's `clinical_breakpoints` (`github.com/msberends/AMR` @
+    `eb9a9c2`; `source_row` is the key of the row used), which reproduces the engine's ten hand-transcribed EUCAST
+    v15 *Pseudomonas* rows exactly. ⚠ The handoff's *"EUCAST v15 has no Acinetobacter breakpoint at any rank"* was
+    a property of **the engine's transcription**, not of EUCAST v15 — the published table has six of the ten.
+    - **A breakpoint for every pair is what settles both of the handoff's questions.** Every MIC is called, so no
+      drug has a `no_breakpoint` row (`labels/label_counts.csv`), and a bare R/S becomes an interval at that drug's
+      own published breakpoint instead of being dropped — the −11,303 the handoff costed. The interval origin for
+      an *Acinetobacter* test is its own `r_gt_mg_l`, not PsA's, except aztreonam where the two coincide.
+    - `build_acinetobacter_ast_labels.sh` → `labels/`, **not** the cohort folder: that folder's `cohort.csv` is the
+      genome build's, written from the phenotype table because the labels could not be built first.
+      `labels/binary_ast.csv`: **7,411 genomes × 10 drugs, 40,532 labelled cells**, every genome also in `cohort.csv`.
+      Per drug — IPM 6,197 · MEM 5,864 · AMK 5,494 · CIP 5,244 · CAZ 4,523 · LVX 3,485 · FEP 3,347 · TZP 2,774
+      · TOB 2,377 · ATM 1,227. Bare source calls are about a third (CIP 1,512 of 5,244 `from_source_call`). 13 cells
+      hold conflicting tests and carry a fractional mean, the shared engine's behaviour here as for PsA.
+    - **7,313 of the 7,423 embedded genomes carry ≥ 1 label**; 110 are embedded with none, and 111 labelled cohort
+      rows have no passing genome. Neither is an error — the genome and label cohorts are different cuts.
+  - **Next.** `build_acinetobacter_embeddings.sh check` once `42314267` finishes, then the arm's split tables. The
+    DRAFT `apps/pa/acinetobacter_species_reference_panel.tsv` is still David's to confirm.
 
 **Numbers of record — two resume defects, found before any job started, fixed at `7c366ba`.** Every
 cross-species drug needs two to four wall segments, so resume is on the critical path rather than a contingency.
