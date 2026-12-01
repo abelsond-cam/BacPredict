@@ -285,34 +285,47 @@ submit)
     done
     md5=$(md5sum < "$SPLITS/split_manifest.json" | cut -d' ' -f1)
     sha=$(git -C "$array_repo" rev-parse HEAD)
-    # ⚠ ONE WALL FOR TEN DRUGS IS THE WORST OF BOTH (bacpredict-43, 2026-12-01, who owns the comparator arms):
-    # too long for the small drugs to schedule well, too short for the big ones. So each band is its own array.
+    # ⚠ ONE WALL FOR ALL TEN, AND IT IS 33 h. An earlier version of this script banded 20/24/33 h by absolute
+    # train size. That banding was retired on 2026-12-01 after measuring the two quantities it rested on, both of
+    # which turned out wrong in the same direction:
     #
-    # ⚠ BAND BY ABSOLUTE TRAIN SIZE, NOT BY THE RATIO TO THE COMPARATOR. An earlier version of this script banded
-    # on the ratio, which is wrong: runtime is steps x s/step, steps_per_epoch tracks the ABSOLUTE number of
-    # training genomes, and the ratio says only how much bigger this arm is than the one it is compared against.
-    # Levofloxacin is the counter-example that makes it concrete -- ratio 2.27, which put it in the top band, but
-    # only 6,153 training genomes, one of the SMALLEST here, because its PsA-only cohort is small (2,710).
+    #   * s/step was measured on a WARM CACHE. The Stage A smoke's 5.0 s/step (200 steps in 1,000 s, train_runtime
+    #     1000.16) is a 10-genome Stage B OVERFIT run: after the first epoch every .pt is in page cache, so it
+    #     times a cache, not this cohort streaming cold off Lustre. Measured instead on the comparator's own live
+    #     jobs -- five (elapsed, steps-completed) pairs from 42329767_0..4 on real cohorts, steps recovered as
+    #     epoch x the steps/epoch the engine prints -- the rate is ~6.5 s/step, and evaluation adds 160 s every
+    #     250 steps (eval_runtime 159.9 at eval_steps 250) for ~7.1 s/step effective. The retired bands were
+    #     sized on a number ~30% low, and the error compounds in the drugs with the most steps.
     #
-    # The basis, measured on this arm's own hardware and config: the Stage A smoke ran 200 steps in 1,000 s =
-    # 5.0 s/step, inside bacpredict-43's independently measured 4.7-5.1 s/step on the comparator. s/step is
-    # therefore NOT the uncertainty; total STEPS is, since that is steps_per_epoch x epochs-to-early-stop.
-    # Anchor: their timed runs (42045861/42045862) used 5,750-8,250 steps and all ten COMPLETED under a 12 h wall,
-    # slowest 11:34:55, on PsA-only cohorts of ~3,500-4,900 training genomes. Taking the SLOWEST of those against
-    # its own train size gives ~8.4 s per training genome for a whole run; a further 1.25x covers this arm keeping
-    # the bare R/S calls (more cells per epoch than their mic_only arms). That projects, per drug:
-    #   MEM 10,718 -> ~31 h | IPM 9,765 -> ~29 h | CIP 9,617 -> ~28 h | AMK 9,402 -> ~27 h | CAZ 9,139 -> ~27 h
-    #   FEP 6,811 -> ~20 h  | TZP 6,537 -> ~19 h | LVX 6,153 -> ~18 h | TOB 5,902 -> ~17 h | ATM 4,603 -> ~13 h
-    # It is a conservative UPPER bound in one direction only -- more data often converges in fewer EPOCHS, and
-    # patience counts evaluations, not steps -- so the bands sit above it rather than on it.
+    #   * EPOCHS ARE NOT WHAT STOPS A RUN, AND THE 40-EPOCH CAP IS NEVER REACHED. max_steps is
+    #     (train_n // 8) x 40 -- batch 1, grad-accum 8, hardcoded in finetune_amr_array.sh -- and the engine
+    #     prints it: the comparator's amikacin log reads "steps/epoch: 496, max_epochs cap: 40 -> effective
+    #     max_steps: 19840 (of requested 100000)". Neither arm gets near 19,840. EARLY STOPPING ends these runs,
+    #     and it counts EVALUATIONS, not epochs: patience 15 x eval_steps 250 is a 3,750-STEP budget, with no
+    #     epoch term in it at all. The comparator's timed runs (42045861/42045862) converged at 5,750-8,250 steps.
+    #
+    # So STEPS, not epochs, is the axis on which the two arms have to be matched, and the "more data buys fewer
+    # epochs at a fixed wall" worry does not bite: it is a statement about a cap nothing reaches. A flat 33 h
+    # gives the largest drug (MEM, steps/epoch 1,339) 118,800 / 7.1 = ~16,600 steps -- 2x the 8,250-step ceiling
+    # ever observed on the comparator -- and proportionally more to every smaller one. MAX_EPOCHS stays 40,
+    # untouched, so warmup (10%) and the linear decay keep the same SHAPE as the comparator's and only the
+    # truncation point can differ; the 2x headroom is what keeps that point out of reach. Wall time is billed as
+    # USED, not requested, so the whole cost of the flat 33 h is backfill priority.
+    #
+    # BAND BY ABSOLUTE TRAIN SIZE IF EVER BANDING AGAIN, NOT BY THE RATIO TO THE COMPARATOR: runtime is
+    # steps x s/step and steps_per_epoch tracks the ABSOLUTE number of training genomes, while the ratio says
+    # only how much bigger this arm is than the one it is compared against. Levofloxacin makes it concrete --
+    # ratio 2.27, which a ratio banding put in the TOP band, on one of the SMALLEST train sets here (6,153),
+    # because its PsA-only cohort is small (2,710).
     #
     # There is NO wall-aware graceful stop: a TIMEOUT writes no results.json at all and needs a manual
-    # --resume-from-checkpoint plus another full queue wait. mem 250G = 32 cores x 8,000 MB, ampere's one-GPU ceiling
+    # --resume-from-checkpoint plus another full queue wait. That asymmetry -- too long costs queue position,
+    # too short costs the entire run -- is why the headroom is 2x and not 1.2x.
+    # mem 250G = 32 cores x 8,000 MB, ampere's one-GPU ceiling
     declare -A WALL=(
-        [aztreonam]=20:00:00 [tobramycin]=20:00:00                                        # < 6,000 train genomes
-        [levofloxacin]=24:00:00 [piperacillin-tazobactam]=24:00:00 [cefepime]=24:00:00    # 6,000-9,000
-        [ceftazidime]=33:00:00 [amikacin]=33:00:00 [ciprofloxacin]=33:00:00               # >= 9,000
-        [imipenem]=33:00:00 [meropenem]=33:00:00)
+        [aztreonam]=33:00:00 [tobramycin]=33:00:00 [levofloxacin]=33:00:00
+        [piperacillin-tazobactam]=33:00:00 [cefepime]=33:00:00 [ceftazidime]=33:00:00
+        [amikacin]=33:00:00 [ciprofloxacin]=33:00:00 [imipenem]=33:00:00 [meropenem]=33:00:00)
     [[ -z ${TRAIN_TIME:-} ]] || for d in "${DRUGS_ALL[@]}"; do WALL[$d]=$TRAIN_TIME; done
     bands=$(for d in "${DRUGS_ALL[@]}"; do echo "${WALL[$d]:?no wall band for $d}"; done | sort -u)
     for wall in $bands; do
