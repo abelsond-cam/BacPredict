@@ -3750,8 +3750,10 @@ silently comparing different sets.
     (14 tasks of ≤281, all COMPLETED, ~1 h 07 min each on one A100). 45 of those 3,927 fail QC: embedded, and outside
     the cohort table. Round 2, on the final table: proteins (`42308591`, 3,541 new, 0 failed) → check-proteins PASS on
     all 7,423 (`problems.csv` 0 rows) → submit counted **3,882 already with a `.pt`, 3,541 to embed** →
-    `v2-acineto-esm-embeddings` job `42314267` (12 tasks of ≤296, ampere, 4 h wall). Shared flat stores
-    `$AMR/processed/{protein_sequences,esm}`.
+    `v2-acineto-esm-embeddings` job `42314267` (12 tasks of ≤296, ampere, **all COMPLETED**, 58-66 min each).
+    Shared flat stores `$AMR/processed/{protein_sequences,esm}`. **`check` PASS** (`42329290`): every one of the
+    7,423 has a `.pt`, each read back bf16 and 960-dim with its protein count matching the annotation,
+    `problems.csv` 0 rows. **The embedding build is complete.**
   - **Labels — built** (David, 2026-12-01: a published *Acinetobacter* breakpoint wherever a standard has one, PsA's
     where none does; bare R/S calls kept). Table `apps/pa/acinetobacter_breakpoints.csv`, one genus-rank row per
     drug: **EUCAST v15 *Acinetobacter* spp.** for imipenem, meropenem, ciprofloxacin, levofloxacin, amikacin and
@@ -3774,8 +3776,39 @@ silently comparing different sets.
       hold conflicting tests and carry a fractional mean, the shared engine's behaviour here as for PsA.
     - **7,313 of the 7,423 embedded genomes carry ≥ 1 label**; 110 are embedded with none, and 111 labelled cohort
       rows have no passing genome. Neither is an error — the genome and label cohorts are different cuts.
-  - **Next.** `build_acinetobacter_embeddings.sh check` once `42314267` finishes, then the arm's split tables. The
-    DRAFT `apps/pa/acinetobacter_species_reference_panel.tsv` is still David's to confirm.
+  - **THE PSEUDOMONADALES ARM — split tables built and the pairing verified; training not yet submitted**
+    (David, 2026-12-01: *"Run Pseudomonadales with PsA holdout - check it compared to PsA only model. This almost
+    doubles the data available."*, and *"Don't wory about the balance. Agree unbalanced first as we are now running
+    the holdout and val as PsA only, so we still see only how it does on PsA."*).
+    Driver `apps/pa/scripts/train_pseudomonadales_models.sh`; tables
+    `$AMR/processed/pseudomonadales_st_disjoint_ardap/splits`.
+    - **It does not draw a holdout.** It takes §3.8's ARDaP-steered ST-disjoint draw
+      (`psa_st_disjoint_ardap/splits`, owner bacpredict-43, confirmed final) and copies that build's PsA arguments
+      verbatim from its manifest, adding `--species acinetobacter=… --all-train acinetobacter`. Contract:
+      `apps/pa/PSA_ST_DISJOINT_HOLDOUT.md`. Nothing is written into `psa_st_disjoint_ardap/`.
+    - **The pairing is verified twice, both times off the written tables.** `--assert-same-as paeruginosa=` passed
+      on all ten drugs at build time, and `check-holdout-identical` then re-read both arms with separate code and
+      found the PsA rows identical on all ten (rows per drug: AMK 6,315 · FEP 5,365 · CAZ 7,492 · CIP 7,186 ·
+      MEM 7,740 · TOB 5,654 · IPM 5,797 · LVX 4,175 · TZP 6,168 · ATM 5,571). Every per-drug and per-split count
+      matches bacpredict-43's independent recount of the parent draw.
+    - **Acinetobacter is train-only on every drug**: 7,423 in train, 0 in validate, 0 in holdout. So holdout and
+      validate remain exactly PsA's, and the arm still reports only how the model does on PsA.
+    - **`check-splits` PASS**, read through the trainer's own `resolve_split_table`: **16,330 distinct genomes
+      across the ten tables, 0 without a `.pt`**. Trainer-resolved train (of which *Acinetobacter*) — MEM 10,718
+      (5,798) · IPM 9,765 (6,113) · CIP 9,617 (5,168) · AMK 9,402 (5,428) · CAZ 9,139 (4,449) · FEP 6,811 (3,308)
+      · TZP 6,537 (2,736) · LVX 6,153 (3,443) · TOB 5,902 (2,343) · ATM 4,603 (1,203). These sit 1-7 rows below
+      the written tables' counts because a **fractional (conflicting-test) label keeps its row but is never
+      scored** — expected, not a defect.
+    - **Train-set ratio to the PsA-only arm, read off the tables**: 1.35× (aztreonam) to 2.67× (imipenem),
+      median ~2.05× — not a single figure, because each drug has its own cohort.
+    - **Comparator**: `psa_st_disjoint_ardap/models/bce_all_cells/<drug>/` — the **arm** level matters, the arms
+      differing in their loss; this arm trains with the array's default BCE.
+  - **Next.** Stage A smoke (`42330614`) → Stage B overfit → submit, banded by wall (20 h × 3 drugs, 26 h × 4,
+    33 h × 3) with the low band first, so this arm's own s/step is measured on its own split before the long band
+    is sized. ⚠ ampere was **450 pending against 88 running** at 21:35 on 2026-12-01 and the comparator's own two
+    arrays had no start estimate after 90 min. The DRAFT `apps/pa/acinetobacter_species_reference_panel.tsv` is
+    still David's to confirm, and a per-stratum (ARDaP-clean vs seen) breakdown of the comparison is offered but
+    not built.
 
 **Numbers of record — two resume defects, found before any job started, fixed at `7c366ba`.** Every
 cross-species drug needs two to four wall segments, so resume is on the critical path rather than a contingency.
