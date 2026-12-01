@@ -1,8 +1,19 @@
 # BacPredict — project state
 
-> **Last verified: 2026-11-30 @ `40dc30b`** (`main`).
+> **Last verified: 2026-12-01 @ `573dd99`** (`main`).
 >
-> **Verification scope, this pass (2026-11-30): §3.10's CARD ceiling only.** Every number in its tables was checked:
+> **Verification scope, this pass (2026-12-01): §3.1's precision ablation only.** The three arms' holdout numbers
+> were read from each run's own `precision_arms/<arm>/rifampin/results.json` (never a panel), and **every AUROC,
+> confusion matrix, sensitivity and specificity was independently recomputed in fresh code from the raw
+> `eval_scores.npz`** — AUROC from the Mann-Whitney rank identity rather than any library call. All three AUROCs
+> match to < 1e-6; all three confusion matrices match exactly. **AUPRC differs by 0.0002–0.0025** between the
+> step-wise average-precision definition used here and the trainer's PR-curve integration — a convention, not an
+> error, and it changes no conclusion. The three arms were confirmed to have scored the **byte-identical holdout**
+> (same 7,127 sample IDs and labels, md5 `f99da680cc1eb54c36326dad2ae4271d`). `--precision`'s bf16 default was read
+> in both `finetune_amr.py` call sites and every launcher in `src/` was grepped for an fp32 override. **Nothing
+> else was re-verified**, and no other section was edited.
+>
+> **Previous pass (2026-11-30 @ `40dc30b`): §3.10's CARD ceiling only.** Every number in its tables was checked:
 > fine-tune and ceiling scored identical genomes with identical labels in all 160 comparisons; each ceiling AUROC equals
 > the AUROC of its saved probabilities; an independent `verifier` (fresh code, `rgi_calls.parquet` and the split tables
 > only) matched 119 of 120 cells within 1e-9 and the last within 2e-6; the fine-tune AUROCs equal §3.8's record. Nothing
@@ -437,6 +448,45 @@ predate the fixes and need regenerating.
 | isoniazid | 0.8922 | 0.8723 | 0.8294 | 6909 | **rifampin** | **0.9642** | 0.9160 | 0.9214 | 7127 |
 | kanamycin | 0.8431 | 0.6338 | 0.7180 | 3493 | streptomycin | 0.8727 | 0.7770 | 0.7943 | 1792 |
 | levofloxacin | 0.8262 | 0.5929 | 0.6531 | 2761 | **moxifloxacin** | **0.7945** | 0.5002 | 0.6478 | 3460 |
+
+**⛔ The May-vs-July TB rifampicin gap is the bf16/fp32 master-weight change — measured 2026-11-30, and
+the LayerNorm hypothesis is refuted.** Three fine-tunes differing *only* in how master weights are held.
+One drug, one split table (`splits/rifampin_split.csv`, md5 `da18a9e73c19bf225d92a9828a5a2f31`, train
+22,805 / validate 5,702 / holdout 7,127), one pinned base revision (`84f85c37`), one 35,000-step linear
+schedule annealed to zero, `git_sha f920035`, seed 1, lr 1.5e-4. Read from
+`$R/bac_ast_prediction/processed/train_tb_ast/models/precision_arms/<arm>/rifampin/results.json`:
+
+| arm | AUROC | AUPRC | sens | spec | bal.acc | confusion `[[TN,FP],[FN,TP]]` |
+|---|--:|--:|--:|--:|--:|---|
+| **bf16** — the deployed setting | **0.9672** | 0.9340 | 0.8883 | 0.9557 | 0.9220 | `[[4707, 218], [246, 1956]]` |
+| fp32 — the May/CSD3 condition | 0.8929 | 0.8185 | 0.6767 | 0.9318 | 0.8042 | `[[4589, 336], [712, 1490]]` |
+| fp32 + 152 LayerNorm gains frozen | 0.8905 | 0.8481 | 0.6989 | 0.9574 | 0.8281 | `[[4715, 210], [663, 1539]]` |
+
+- **bf16 − fp32 = +0.0743 AUROC.** The May 0.9046 → July 0.9642 step was **not** a model refresh — the
+  three cached revisions of the complete-genomes repo symlink one safetensors blob. It was the cast of
+  master weights to bf16. This bf16 arm reads **0.9672** against the deployed 0.9642 on the same holdout,
+  with a fully annealed schedule and a pinned base, so **the deployed TB rifampicin number stands**.
+- **⛔ LayerNorm-gain freezing is NOT the mechanism.** The hypothesis was that bf16 helps because a
+  ~1e-4 update against a bf16 half-ULP of ~2e-3 rounds away, leaving 90 of 92 backbone LN gains frozen —
+  an implicit regulariser. Freezing 152 LN gain vectors (145,920 parameters) under fp32 recovers **none**
+  of the gap: 0.8905 against fp32's 0.8929, 0.0024 in the *wrong* direction. Whatever bf16 does, it is
+  not that. ⚠ Note the arm froze **152** vectors where the diagnostic had identified **92** — a stronger
+  and differently-targeted intervention than the observation it was built from.
+- The frozen arm is better *at the 0.5 operating point* (AUPRC 0.8481 vs 0.8185, bal.acc 0.8281 vs
+  0.8042) while ranking identically. Operating point is not the model; AUROC is the comparison that
+  answers the question.
+- **⛔ The mechanism is not being pursued (David, 2026-12-01):** *"the answer is pretty clear … My aim is
+  not to figure out why. It is just to ensure I'm not repeating the errors in current PsA work."* It is
+  not being repeated — see §6, *Embedding and representation*, 2026-12-01.
+- ⚠ **Early stopping could not fire in any arm.** `PATIENCE=45` evaluations against 35,000 / 1,000 = **35
+  evaluations in the whole run**. It did not cost anything here, because `load_best_model_at_end=True` on
+  `eval_auroc` scored each arm at its peak checkpoint (bf16's best was step 21,000, retained on disk
+  beside checkpoint-26000, and it had plateaued five evaluations before the end). **Set patience below
+  `max_steps / eval_steps` in future runs**, or it is dead weight that only looks like a stopping rule.
+- ⚠ **A latent precision hazard remains in the tree.** `finetune_amr.py` still loads the *attention-pool*
+  branch with `dtype="auto"`, which resolves to fp32 for Bacformer-large. The explicit
+  `.to(torch.bfloat16)` twenty lines below catches it, so nothing is wrong today — but **the cast is what
+  saves it, not the load**. The stock mean-pool head used by every AMR fine-tune does not take that path.
 
 *Catalogue ceilings* — [`visualisations/kp/catalogue_ceiling_panel.csv`](src/bacpredict/visualisations/kp/catalogue_ceiling_panel.csv)
 (22 drugs, CARD, **current**) and [`visualisations/tb/catalogue_ceiling_panel.csv`](src/bacpredict/visualisations/tb/catalogue_ceiling_panel.csv)
@@ -5146,6 +5196,7 @@ directory was consolidated. Several of these existed nowhere else.
 
 | Date | Decision |
 |---|---|
+| 2026-12-01 | **AMR fine-tunes train in bf16 master weights, never fp32.** Measured on TB rifampicin: **+0.0743 holdout AUROC** (0.9672 vs 0.8929) under an otherwise identical 35,000-step schedule, pinned base revision, and the byte-identical 7,127-genome holdout (§3.1). **The mechanism is deliberately not being pursued** — an fp32 arm with 152 LayerNorm gains frozen reads 0.8905, recovering none of the gap, so the regularisation hypothesis is refuted and the question that mattered is answered. **Current PsA / CABBAGE / MIC work does not repeat the fp32 condition:** `precision` defaults to `"bf16"` in both `run()` and the arg parser, `finetune_amr_array.sh` passes `--precision "${PRECISION:-bf16}"`, and no launcher in the tree sets fp32 outside `train_rifampicin_precision_arms.sh`. |
 | 2026-11-29 | **Pseudogenes are included in every future protein build** (David: "It was never my intention in any of our models"). Bakta's `pseudo=True` CDS are fragment ORFs of a frameshifted or truncated gene; the extractor had skipped them since it was written, so such a gene had no embedding row. The switch is `--include-pseudogenes` (extractor, protein CLI, `reextract_proteins`, `check_cohort_store`, the Bakta gate); **its default stays off** so that no store being extended changes protein order under an agent mid-build. **Stores built without pseudogenes** (all of them, to date): PsA v1 and v2, Enterobacterales, Kp (and Nuna's kp-71k, which reads it), TB. The first store built with them is PsA v2's `*_with_pseudogenes` (§3.9). Flipping the default and rebuilding the others is David's to schedule. |
 | 2026-07-16 | **Embed regulatory regions both ways** — fragments at bakta-call granularity **and** whole_igr. It is a comparison, not a choice. **Pooling stays mean**, not max or concat. |
 | 2026-07-16 | **Name a regulatory region by the gene it sits 5′ of** (`upstream:<gene>`), not by the flanking pair — keeps regions next to hypotheticals and names them as the catalogues do. |
