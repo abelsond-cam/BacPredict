@@ -15,8 +15,12 @@
 > `src/bacpredict/apps/pa/ardap/ardap_st_strata.tsv` (1,072 STs, 9,044 genomes; md5 `e79e0306…`) with
 > fresh code written from the stratum rule rather than from the builder — **0 mismatches** against the
 > written `stratum` column, and the recount corrects "40 STs demoted" to **39**. The realised
-> `psa_st_disjoint_ardap` split manifest was **not** re-read (CSD3 authentication was down), and its
-> counts are deliberately absent below. Nothing else was re-verified this pass.
+> `psa_st_disjoint_ardap` split tables were then recounted the same way once CSD3 came back — the ten
+> `<drug>_split.csv` read directly, not the manifest and not the builder: **0 STs shared between any two
+> splits on any drug, 0 `holdout_st` rows, 0 samples assigned differently between drugs.** That recount also
+> corrects two figures given in conversation — the holdout holds **258** STs of which **248** are ARDaP-clean
+> (not "209 of 219"), and the 10 ARDaP-seen holdout STs carry **1,186** genomes, not 832. No trained number is
+> stamped here: both arms were still training. Nothing else was re-verified this pass.
 >
 > **Previous pass (2026-12-01 @ `c35e022`): §3.10's determinant landscape only.** The per-ST cohort,
 > resistance and CARD-determinant tables, and the catalogue-coverage and explained-fraction tables, were built
@@ -4606,8 +4610,10 @@ variance for a composition bias, and 1/3 is the best of the five tested.
 
 **Status.** Split tables **built, and verified ST-disjoint on all ten drugs**; the MIC interval tables were
 rebuilt against them (61,453 cells, 1 conflict). This **supersedes `psa_st_disjoint` above** for arms 0 and B:
-the experiment now runs against `$AMR/processed/psa_st_disjoint_ardap/`. Training is **not yet released** —
-Stage A smoke was submitted and CSD3 authentication failed before its result could be read.
+the experiment now runs against `$AMR/processed/psa_st_disjoint_ardap/`. Stage A **PASS** and Stage B **PASS**
+(2026-12-01); **both arms are training** — arm 0 is `bce_all_cells` (BCE on every cell), re-run here because a
+new split design makes the incumbent a different model on a different holdout, and arm B is `censored_interval`
+at σ = 0.5. Ten drugs each, 18 h walls.
 
 **Why re-draw.** §3.9 needs ARDaP's calls scored on genomes whose ST ARDaP never saw (decision of record,
 2026-11-29). The un-steered draw above was blind to ARDaP, so how much of its holdout was usable for that
@@ -4652,16 +4658,54 @@ typing **demoted 39 STs carrying 228 genomes** (−15.9 % of clean genomes) out 
 `unattributed`. The three tables (`apps/pa/ardap/ardap_{st_strata,clean_sts,validation_sts}.tsv`) are checked
 into the repo because the splitter reads two of them at draw time — the split is reproducible only if they are.
 
-**⚠ Not yet of record — the realised split.** `$AMR/processed/psa_st_disjoint_ardap/splits/` (the manifest and
-the ten `<drug>_split.csv`) was read once at build time and **not re-read in this pass**, because CSD3
-authentication was down. `check-st-disjoint` passed on all ten drugs at build time — no ST in two splits, no
-`holdout_st` rows. Its per-split genome / unit / ST counts and its per-drug ARDaP-clear fractions are stamped
-in the next pass; **do not quote them from a conversation.**
+**Numbers of record — the realised split.** Recounted 2026-12-01 from the ten
+`$AMR/processed/psa_st_disjoint_ardap/splits/<drug>_split.csv` with fresh code, not from the builder and not
+from the manifest (`split_manifest.json`, md5 `f9f7d8da…`, built by `build_amr_holdout_splits --st-disjoint`
+at `2579f26`, seed 1, `max_st_share` 1/3). One ST partition serves all ten drugs: **0 samples take a different
+split, and 0 take a different `st_key`, in any two drug tables.**
+
+| split | genomes | distinct STs | largest ST | share of the split |
+|---|--:|--:|--:|--:|
+| **holdout** | **1,889** (20.9 %) | 258 | 336 (ST111) | 17.8 % |
+| **validate** | **1,459** (16.2 %) | 192 | 245 (ST17) | 16.8 % |
+| train | 5,669 (62.9 %) | 619 typed + the untyped group | 722 (ST235) | 12.7 % |
+
+**Verified disjoint off the written tables, not trusted from the builder:** across all ten drugs, **0 STs
+appear in two splits**, and there are **0 `holdout_st` rows** — the whole holdout is held-out STs, so that
+read-out is empty by construction. Per drug (train / validate / holdout, then % R in the whole drug table →
+in the holdout, then the ARDaP-clear part of the holdout):
+
+| drug | n train / val / holdout | % R all → holdout | clear genomes | clear STs | R among clear |
+|---|---|--:|--:|--:|--:|
+| amikacin | 3,976 / 975 / 1,364 | 21.5 → 20.5 | 532 (39.0 %) | 209 | 73 |
+| aztreonam | 3,407 / 964 / 1,200 | 44.6 → 41.8 | 460 (38.3 %) | 171 | 187 |
+| cefepime | 3,503 / 677 / 1,185 | 48.7 → 46.8 | 425 (35.9 %) | 181 | 145 |
+| ceftazidime | 4,690 / 1,210 / 1,592 | 47.5 → 46.9 | 567 (35.6 %) | 203 | 192 |
+| ciprofloxacin | 4,452 / 1,161 / 1,573 | 62.2 → 61.9 | 644 (40.9 %) | 233 | 318 |
+| imipenem | 3,652 / 899 / 1,246 | 63.7 → 64.9 | 507 (40.7 %) | 196 | 265 |
+| levofloxacin | 2,710 / 500 / 965 | 55.1 → 59.8 | 358 (37.1 %) | 152 | 176 |
+| meropenem | 4,921 / 1,219 / 1,600 | 43.2 → 44.1 | 554 (34.6 %) | 206 | 179 |
+| piperacillin-tazobactam | 3,802 / 985 / 1,381 | 53.0 → 52.8 | 546 (39.5 %) | 201 | 222 |
+| tobramycin | 3,565 / 825 / 1,264 | 35.0 → 29.1 | 479 (37.9 %) | 192 | 72 |
+
+**The steering worked, and the shape of the result is the point.** **248 of the holdout's 258 STs are
+ARDaP-clean** — but the **10 that are not carry 1,186 of its 1,889 genomes (62.8 %)**, because every large
+clone is one ARDaP saw. The clear part is therefore **703 genomes (37.2 %)** over the union and **34.6–40.9 %
+per drug**, which is the ceiling the capacity analysis predicted (~37 % at a 20 % holdout), reached. Per drug
+the clear stratum holds **72–318 resistant genomes**; tobramycin (72) and amikacin (73) are the thin ones and
+should be read with that in mind.
+
+**Prevalence moved less than the un-steered design's seed-to-seed spread.** |holdout % R − cohort % R| is
+**1.95 points on average** over the ten drugs here (largest tobramycin −5.9, levofloxacin +4.7), against the
+**4.7-point mean and 16.0-point worst case** measured over eight un-steered seeds. ⚠ That is **one draw, not a
+re-measurement of the design's variance** — the caveat above still governs, and it is not evidence that
+steering reduces draw variance.
 
 **Caveat — a preferred ST can still turn out dirty, and that is not a re-split.** If a late-typed genome
 demotes an ST already drawn into the holdout, the split stays valid — the ST is still ST-disjoint and the model
-still never saw it — and the clear stratum is simply **subtracted at report time**. One shovill genome
-(`SAMN26631666`) was still assembling when the draw was made and is the open case.
+still never saw it — and the clear stratum is simply **subtracted at report time**. The one open case closed
+harmlessly: the last shovill genome (`SAMN26631666`, 414× depth) hit its 3 h wall **TIMEOUT** and never
+assembled, so it carries no ST, demotes nothing, and simply joins the ~94 of unknown lineage.
 
 **Owns.** `engine/ast_labels/mic_intervals` (the interval table) · `engine/finetune/censored_mic_loss` (the
 likelihood and the MIC read-outs) · `engine/finetune/mic_trainer` (the objectives and σ) ·
