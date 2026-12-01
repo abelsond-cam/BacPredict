@@ -3804,10 +3804,29 @@ silently comparing different sets.
       median ~2.05× — not a single figure, because each drug has its own cohort.
     - **Comparator**: `psa_st_disjoint_ardap/models/bce_all_cells/<drug>/` — the **arm** level matters, the arms
       differing in their loss; this arm trains with the array's default BCE.
-  - **Next.** Stage A smoke (`42330614`) → Stage B overfit → submit, banded by wall (20 h × 3 drugs, 26 h × 4,
-    33 h × 3) with the low band first, so this arm's own s/step is measured on its own split before the long band
-    is sized. ⚠ ampere was **450 pending against 88 running** at 21:35 on 2026-12-01 and the comparator's own two
-    arrays had no start estimate after 90 min.
+  - **Stage A PASS** (`42330614`, 27m43s) and **Stage B PASS** — train loss 0.6811 at step 1 → 0.0000 by step 200,
+    holdout (= train) AUROC 1.000.
+  - **In flight — all ten drugs submitted as array `42337295`** (0-9, GPU ×1, mem 250G, 32 cores, **33 h**,
+    `ampere`/`floto-sl2-gpu`), pinned to `661e3af` and to split manifest md5 `474e37b887f09bcfe88e9c30d4cffeb3`,
+    writing `pseudomonadales_st_disjoint_ardap/models/<drug>/`. PENDING at submission; ampere was **450 pending
+    against 88 running** at 21:35 and the comparator's own arrays waited ~90 min to start.
+  - **Why one 33 h wall and not the earlier 20/24/33 h bands** (`41e5e9e`). Both measurements the banding rested on
+    were low. (a) **s/step**: the Stage A figure of 5.0 s/step is a 10-genome *overfit* run, so it timed a warm
+    page cache, not this cohort off Lustre; measured instead on the comparator's live jobs (`42329767_0..4`, five
+    (elapsed, steps) pairs, steps recovered as epoch × the `steps/epoch` the engine prints) it is **~6.5 s/step,
+    ~7.1 s/step with `eval_runtime` 159.9 amortised every 250 steps**. (b) **The axis**: the 40-epoch cap is never
+    reached by either arm — `max_steps = (train_n // 8) × 40`, and the comparator's amikacin log reads
+    *"steps/epoch: 496, max_epochs cap: 40 -> effective max_steps: 19840"* while its timed runs (`42045861`/
+    `42045862`) converged at **5,750-8,250 steps**. **Early stopping ends these runs and counts *evaluations*:
+    patience 15 × `eval_steps` 250 = a 3,750-*step* budget with no epoch term.** So the two arms are matched on
+    steps, not epochs, and the "more training data buys fewer epochs at a fixed wall" concern is about a ceiling
+    nothing reaches. A flat 33 h gives the largest drug (MEM, 1,339 steps/epoch) **~16,600 steps, 2× the 8,250
+    observed ceiling**; `MAX_EPOCHS` stays 40 so warmup and the linear decay keep the comparator's shape. Wall
+    time is billed as *used*, so the cost is backfill priority — against a TIMEOUT, which writes no
+    `results.json` at all.
+  - **Next.** `collect` → `compare` against `psa_st_disjoint_ardap/models/bce_all_cells/<drug>/`, per
+    `PSA_ST_DISJOINT_HOLDOUT.md` §6: paired contrasts only, and a marginal per-drug difference is answered with
+    further seeds, not a wider interval on this one.
 
 **Numbers of record — two resume defects, found before any job started, fixed at `7c366ba`.** Every
 cross-species drug needs two to four wall segments, so resume is on the critical path rather than a contingency.
