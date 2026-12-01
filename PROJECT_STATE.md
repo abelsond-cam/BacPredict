@@ -3810,20 +3810,32 @@ silently comparing different sets.
     `ampere`/`floto-sl2-gpu`), pinned to `661e3af` and to split manifest md5 `474e37b887f09bcfe88e9c30d4cffeb3`,
     writing `pseudomonadales_st_disjoint_ardap/models/<drug>/`. PENDING at submission; ampere was **450 pending
     against 88 running** at 21:35 and the comparator's own arrays waited ~90 min to start.
-  - **Why one 33 h wall and not the earlier 20/24/33 h bands** (`41e5e9e`). Both measurements the banding rested on
-    were low. (a) **s/step**: the Stage A figure of 5.0 s/step is a 10-genome *overfit* run, so it timed a warm
-    page cache, not this cohort off Lustre; measured instead on the comparator's live jobs (`42329767_0..4`, five
-    (elapsed, steps) pairs, steps recovered as epoch × the `steps/epoch` the engine prints) it is **~6.5 s/step,
-    ~7.1 s/step with `eval_runtime` 159.9 amortised every 250 steps**. (b) **The axis**: the 40-epoch cap is never
-    reached by either arm — `max_steps = (train_n // 8) × 40`, and the comparator's amikacin log reads
-    *"steps/epoch: 496, max_epochs cap: 40 -> effective max_steps: 19840"* while its timed runs (`42045861`/
-    `42045862`) converged at **5,750-8,250 steps**. **Early stopping ends these runs and counts *evaluations*:
-    patience 15 × `eval_steps` 250 = a 3,750-*step* budget with no epoch term.** So the two arms are matched on
-    steps, not epochs, and the "more training data buys fewer epochs at a fixed wall" concern is about a ceiling
-    nothing reaches. A flat 33 h gives the largest drug (MEM, 1,339 steps/epoch) **~16,600 steps, 2× the 8,250
-    observed ceiling**; `MAX_EPOCHS` stays 40 so warmup and the linear decay keep the comparator's shape. Wall
-    time is billed as *used*, so the cost is backfill priority — against a TIMEOUT, which writes no
-    `results.json` at all.
+  - **Why one 33 h wall and not the earlier 20/24/33 h bands** (`41e5e9e`, its s/step figure corrected the same
+    day in the commit that carries this block). The banding rested on two things, and both were wrong.
+    - **The axis.** The 40-epoch cap is never reached by either arm — `max_steps = (train_n // 8) × 40`, and the
+      comparator's amikacin log reads *"steps/epoch: 496, max_epochs cap: 40 -> effective max_steps: 19840"*
+      while its timed runs (`42045861`/`42045862`) converged at **5,750-8,250 steps**. **Early stopping ends
+      these runs and counts *evaluations*: patience 15 × `eval_steps` 250 = a 3,750-*step* budget with no epoch
+      term.** The arms are therefore matched on steps, and "more training data buys fewer epochs at a fixed
+      wall" is a statement about a ceiling nothing reaches.
+    - **s/step — and the first correction was itself wrong.** The Stage A figure of 5.0 s/step is a 10-genome
+      *overfit*, so it timed a warm page cache. The replacement, ~6.5 s/step from **one** (elapsed, steps) pair
+      per job, was also wrong: a single pair divides a **one-off startup** (model load + dataset scan, ~900 s on
+      the comparator, more here at 16,330 genomes) over however few steps have run. ⚠ **Measure the steady rate
+      by differencing two time points on the *same* job**, which cancels startup exactly — `42329767_0` ran
+      268 → 412 steps in 565 s = **3.92 s/step**, `42329767_1` 271 → 411 in 565 s = **4.04**, neither interval
+      containing an evaluation. The tell that the one-pair method was broken: regressing across jobs returned a
+      *negative* startup intercept. **Effective = steady + `eval_runtime`/250 = 4.36 (LVX) to 4.83 (MEM)
+      s/step**; the eval term is the comparator's exactly, because `--all-train acinetobacter` leaves validate
+      byte-identical to PsA's — **verified per drug** (975 AMK · 1,219 MEM · 1,210 CAZ · 1,161 CIP · 985 TZP ·
+      964 ATM · 899 IPM · 825 TOB · 677 FEP · 500 LVX), so there is no pooled-validate penalty.
+    - **The budget.** `(wall − startup) / effective` = **~24,200 steps for MEM** (worst, 1,339 steps/epoch) to
+      ~26,800 for LVX. Against a **step-like** time-to-best (comparator's ~6,900 + 3,750 patience ≈ 10,650) that
+      is 2.3×; against an **epoch-like** one (11.2 epochs × 1,339 + 3,750 ≈ 18,750) it is **1.29×** — thin but
+      adequate, and that is the pessimistic reading. Which governs is unsettled: patience is demonstrably
+      step-like, time-to-best plausibly is not. `MAX_EPOCHS` stays 40 so warmup and the linear decay keep the
+      comparator's shape. Wall time is billed as *used*, so the cost is backfill priority — against a TIMEOUT,
+      which writes no `results.json` at all.
   - **Next.** `collect` → `compare` against `psa_st_disjoint_ardap/models/bce_all_cells/<drug>/`, per
     `PSA_ST_DISJOINT_HOLDOUT.md` §6: paired contrasts only, and a marginal per-drug difference is answered with
     further seeds, not a wider interval on this one.

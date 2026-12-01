@@ -291,11 +291,21 @@ submit)
     #
     #   * s/step was measured on a WARM CACHE. The Stage A smoke's 5.0 s/step (200 steps in 1,000 s, train_runtime
     #     1000.16) is a 10-genome Stage B OVERFIT run: after the first epoch every .pt is in page cache, so it
-    #     times a cache, not this cohort streaming cold off Lustre. Measured instead on the comparator's own live
-    #     jobs -- five (elapsed, steps-completed) pairs from 42329767_0..4 on real cohorts, steps recovered as
-    #     epoch x the steps/epoch the engine prints -- the rate is ~6.5 s/step, and evaluation adds 160 s every
-    #     250 steps (eval_runtime 159.9 at eval_steps 250) for ~7.1 s/step effective. The retired bands were
-    #     sized on a number ~30% low, and the error compounds in the drugs with the most steps.
+    #     times a cache, not this cohort streaming cold off Lustre.
+    #
+    #     ⚠ MEASURE THE STEADY RATE FROM TWO TIME POINTS ON ONE JOB, NEVER FROM ONE. A single (elapsed, steps)
+    #     pair divides a ONE-OFF startup -- model load plus the dataset scan, ~900 s on the comparator and more
+    #     here, since this arm scans 16,330 genomes -- over however few steps have run, and early on that dwarfs
+    #     the rate. One pair on 42329767_0 at 36 min gave 6.5 s/step, which is wrong, and the tell was a
+    #     regression across jobs returning a NEGATIVE startup intercept. Differencing two points on the SAME job
+    #     cancels startup exactly: 42329767_0 went 268 -> 412 steps in 565 s = 3.92 s/step, 42329767_1 went
+    #     271 -> 411 in 565 s = 4.04, neither interval containing an evaluation. That is the steady rate, and it
+    #     matches the comparator's own tqdm (4.01-4.06 s/it, flat from step 215 to 375).
+    #
+    #     EFFECTIVE s/step = steady + eval_runtime/eval_steps. The eval term is this arm's own, and it is the
+    #     comparator's exactly: --all-train acinetobacter leaves validate byte-identical to PsA's, verified per
+    #     drug (975 amikacin, 1,219 meropenem, ..., 500 levofloxacin), so there is no pooled-validate penalty.
+    #     At ~0.164 s per validate genome that is 4.36 (LVX) to 4.83 (MEM) s/step effective.
     #
     #   * EPOCHS ARE NOT WHAT STOPS A RUN, AND THE 40-EPOCH CAP IS NEVER REACHED. max_steps is
     #     (train_n // 8) x 40 -- batch 1, grad-accum 8, hardcoded in finetune_amr_array.sh -- and the engine
@@ -305,12 +315,20 @@ submit)
     #     epoch term in it at all. The comparator's timed runs (42045861/42045862) converged at 5,750-8,250 steps.
     #
     # So STEPS, not epochs, is the axis on which the two arms have to be matched, and the "more data buys fewer
-    # epochs at a fixed wall" worry does not bite: it is a statement about a cap nothing reaches. A flat 33 h
-    # gives the largest drug (MEM, steps/epoch 1,339) 118,800 / 7.1 = ~16,600 steps -- 2x the 8,250-step ceiling
-    # ever observed on the comparator -- and proportionally more to every smaller one. MAX_EPOCHS stays 40,
-    # untouched, so warmup (10%) and the linear decay keep the same SHAPE as the comparator's and only the
-    # truncation point can differ; the 2x headroom is what keeps that point out of reach. Wall time is billed as
-    # USED, not requested, so the whole cost of the flat 33 h is backfill priority.
+    # epochs at a fixed wall" worry does not bite: it is a statement about a cap nothing reaches.
+    #
+    # THE BUDGET IS (wall - startup) / effective_s_per_step. At 33 h, taking startup at a conservative 1,800 s:
+    # ~24,200 steps for MEM (the worst drug, 1,339 steps/epoch) rising to ~26,800 for LVX. Two readings of what
+    # that has to cover, because it is NOT settled which one governs the best checkpoint:
+    #   * step-like -- the comparator's best lands at ~6,900 steps and patience adds 3,750, so ~10,650 total.
+    #     MEM headroom 2.3x.
+    #   * epoch-like -- the best is about PASSES over the data, so it scales with steps/epoch: the comparator's
+    #     ~6,900 steps at 615 steps/epoch is 11.2 epochs, which here is 11.2 x 1,339 = ~15,000 steps, plus the
+    #     3,750 patience = ~18,750. MEM headroom 1.29x. Thin but adequate, and this is the pessimistic reading.
+    # Patience is genuinely step-like (it counts evaluations); time-to-best plausibly is not. 33 h covers both.
+    # MAX_EPOCHS stays 40, untouched, so warmup (10%) and the linear decay keep the same SHAPE as the
+    # comparator's and only the truncation point can differ; the headroom is what keeps it out of reach. Wall
+    # time is billed as USED, not requested, so the whole cost of the flat 33 h is backfill priority.
     #
     # BAND BY ABSOLUTE TRAIN SIZE IF EVER BANDING AGAIN, NOT BY THE RATIO TO THE COMPARATOR: runtime is
     # steps x s/step and steps_per_epoch tracks the ABSOLUTE number of training genomes, while the ratio says
