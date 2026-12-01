@@ -4778,6 +4778,18 @@ The Pseudomonadales arm (§3.8 *In flight*) is the natural experiment: it runs ~
 best step roughly equal across the arms means step-like, best step scaling with steps/epoch means epoch-like.
 `best_global_step` is in each run's `trainer_state.json`, so the datum survives regardless; **record it at
 collect time rather than the metric alone** (proposed by the Pseudomonadales arm's agent, 2026-12-01).
+Verified against the installed transformers 4.57.6 and a real checkpoint: `best_global_step` is a
+`TrainerState` field (`trainer_callback.py:108`, set at `trainer.py:3306`) and is populated on disk
+(`paeruginosa/models/amikacin/checkpoint-1250/trainer_state.json` → `best_global_step: 1250`).
+⚠ **Do not also read "how close to converged" off that number.** The best checkpoint and the patience
+counter diverge *by design*: `Trainer._determine_best_metric` updates `best_metric`/`best_global_step` on
+**any** improvement (`operator(metric_value, best_metric)`, no threshold), while
+`EarlyStoppingCallback.check_metric_value` resets patience only on one that **also** clears
+`early_stopping_threshold` (`abs(metric_value - best_metric) > threshold`, 0.005 here —
+`trainer_callback.py:235-241`). So *evaluations since `best_global_step`* **undercounts** patience, and a run
+that stopped correctly at 15 can look truncated. For the step-like-vs-epoch-like read-out this is harmless —
+the bias is identical on both arms — but it is not a convergence measure (flagged by the cross-species AST
+agent, 2026-12-01; verified here against the installed source).
 
 **Caveat — a preferred ST can still turn out dirty, and that is not a re-split.** If a late-typed genome
 demotes an ST already drawn into the holdout, the split stays valid — the ST is still ST-disjoint and the model
