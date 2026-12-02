@@ -4806,6 +4806,46 @@ that stopped correctly at 15 can look truncated. For the step-like-vs-epoch-like
 the bias is identical on both arms — but it is not a convergence measure (flagged by the cross-species AST
 agent, 2026-12-01; verified here against the installed source).
 
+**HOW MUCH OF ARM 0 WAS LINEAGE — arm 0 on a random holdout vs on this one** (2026-12-02). Generated, not
+transcribed: `bacpredict.apps.pa.build_holdout_design_table`, output of record
+`processed/psa_st_disjoint_ardap/holdout_design_arm0.{md,csv}` (the CSV carries prevalence, n, split-table
+md5 and the `results.json` path per cell). Argument, caveats and how to extend it:
+[`apps/pa/ST_DISJOINT_VS_RANDOM_HOLDOUT.md`](src/bacpredict/apps/pa/ST_DISJOINT_VS_RANDOM_HOLDOUT.md).
+
+**9 of 10 drugs complete** — tobramycin (`42329767_5`) was still training. Baseline panel
+`processed/cross_species_psaonly_v2/models/<drug>/results.json`; ST-disjoint panel
+`processed/psa_st_disjoint_ardap/models/bce_all_cells/<drug>/results.json`. Mean Δ over the 9:
+**AUROC −0.065 · AUPRC −0.109 · bal.acc −0.071**.
+
+| drug | AUROC random → ST-disjoint | Δ | bal.acc Δ |
+|---|---|--:|--:|
+| imipenem | 0.915 → 0.882 | −0.033 | −0.040 |
+| levofloxacin | 0.886 → 0.869 | −0.017 | −0.014 |
+| ciprofloxacin | 0.866 → 0.837 | −0.029 | **+0.029** |
+| meropenem | 0.881 → 0.826 | −0.055 | −0.106 |
+| piperacillin-tazobactam | 0.860 → 0.807 | −0.053 | −0.045 |
+| amikacin | 0.895 → 0.778 | −0.117 | −0.214 |
+| cefepime | 0.820 → 0.776 | −0.044 | −0.032 |
+| ceftazidime | 0.827 → 0.766 | −0.061 | −0.072 |
+| aztreonam | 0.755 → 0.582 | −0.173 | −0.143 |
+
+The baseline holdout's lineage overlap is **89–92 % of genomes in a train-seen ST** (recomputed from its own
+split tables, 88.7 % tobramycin to 91.8 % meropenem). Holdout prevalence moves **< 0.05 on every drug**, so
+AUROC *and* AUPRC are comparable. ⚠ **Not single-variable:** the training sets necessarily differ, and
+early-stopping patience was halved (30 @ `eval_steps` 230 → 15 @ 250). Bounded by evidence — best checkpoints
+landed at 2,180–6,693 steps (random) and 2,000–6,000 (ST-disjoint), each with the full patience budget run
+out past it, so no run was truncated before its optimum.
+
+**Decision of record (David, 2026-12-02).** Only one or two of these models hold up as predicting from the
+mutation rather than the clone. **Attribution and causal-gene work starts with imipenem; ceftazidime is much
+less likely to be predicting from single causal genes and does not lead.** Arm B and then the Pseudomonadales
+arm are added to the same table as further panels on the same baseline.
+
+⛔ **The old `holdout_st` block is NOT a smaller version of this comparison.** It is a single sequence type —
+**ST155 on all ten drugs**, 99–207 genomes (recomputed from `cross_species_psaonly_v2/splits/<drug>_split.csv`).
+One lineage is one sampling unit, so it cannot estimate across-lineage variance at all; its numbers are
+properties of ST155. Retired as a comparator (David, 2026-12-02).
+
 **Caveat — a preferred ST can still turn out dirty, and that is not a re-split.** If a late-typed genome
 demotes an ST already drawn into the holdout, the split stays valid — the ST is still ST-disjoint and the model
 still never saw it — and the clear stratum is simply **subtracted at report time**. The one open case closed
