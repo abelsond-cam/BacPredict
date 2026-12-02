@@ -4812,15 +4812,16 @@ transcribed: `bacpredict.apps.pa.build_holdout_design_table`, output of record
 md5 and the `results.json` path per cell). Argument, caveats and how to extend it:
 [`apps/pa/ST_DISJOINT_VS_RANDOM_HOLDOUT.md`](src/bacpredict/apps/pa/ST_DISJOINT_VS_RANDOM_HOLDOUT.md).
 
-**9 of 10 drugs complete** — tobramycin (`42329767_5`) was still training. Baseline panel
-`processed/cross_species_psaonly_v2/models/<drug>/results.json`; ST-disjoint panel
-`processed/psa_st_disjoint_ardap/models/bce_all_cells/<drug>/results.json`. Mean Δ over the 9:
-**AUROC −0.065 · AUPRC −0.109 · bal.acc −0.071**.
+**All 10 drugs complete**, every task `COMPLETED` exit `0:0`, longest 14:41:39 against an 18 h wall.
+Baseline panel `processed/cross_species_psaonly_v2/models/<drug>/results.json`; ST-disjoint panel
+`processed/psa_st_disjoint_ardap/models/bce_all_cells/<drug>/results.json`. Mean Δ over the 10:
+**AUROC −0.061 · AUPRC −0.106 · bal.acc −0.065**.
 
 | drug | AUROC random → ST-disjoint | Δ | bal.acc Δ |
 |---|---|--:|--:|
-| imipenem | 0.915 → 0.882 | −0.033 | −0.040 |
-| levofloxacin | 0.886 → 0.869 | −0.017 | −0.014 |
+| **tobramycin** | 0.941 → **0.910** | −0.031 | **−0.011** |
+| **imipenem** | 0.915 → 0.882 | −0.033 | −0.040 |
+| levofloxacin | 0.886 → 0.869 | **−0.017** | −0.014 |
 | ciprofloxacin | 0.866 → 0.837 | −0.029 | **+0.029** |
 | meropenem | 0.881 → 0.826 | −0.055 | −0.106 |
 | piperacillin-tazobactam | 0.860 → 0.807 | −0.053 | −0.045 |
@@ -4830,16 +4831,24 @@ md5 and the `results.json` path per cell). Argument, caveats and how to extend i
 | aztreonam | 0.755 → 0.582 | −0.173 | −0.143 |
 
 The baseline holdout's lineage overlap is **89–92 % of genomes in a train-seen ST** (recomputed from its own
-split tables, 88.7 % tobramycin to 91.8 % meropenem). Holdout prevalence moves **< 0.05 on every drug**, so
-AUROC *and* AUPRC are comparable. ⚠ **Not single-variable:** the training sets necessarily differ, and
+split tables, 88.7 % tobramycin to 91.8 % meropenem). Holdout prevalence moves < 0.05 on nine drugs, so
+AUROC *and* AUPRC are comparable there; **tobramycin is the exception** (0.350 → 0.291) — read its AUROC and
+balanced accuracy, not its AUPRC. ⚠ **Not single-variable:** the training sets necessarily differ, and
 early-stopping patience was halved (30 @ `eval_steps` 230 → 15 @ 250). Bounded by evidence — best checkpoints
 landed at 2,180–6,693 steps (random) and 2,000–6,000 (ST-disjoint), each with the full patience budget run
 out past it, so no run was truncated before its optimum.
 
-**Decision of record (David, 2026-12-02).** Only one or two of these models hold up as predicting from the
-mutation rather than the clone. **Attribution and causal-gene work starts with imipenem; ceftazidime is much
-less likely to be predicting from single causal genes and does not lead.** Arm B and then the Pseudomonadales
-arm are added to the same table as further panels on the same baseline.
+**Decision of record (David, 2026-12-02)** — taken on the nine drugs complete at the time. Only one or two of
+these models hold up as predicting from the mutation rather than the clone. **Attribution and causal-gene work
+starts with imipenem; ceftazidime is much less likely to be predicting from single causal genes and does not
+lead.** Arm B and then the Pseudomonadales arm are added to the same table as further panels on the same
+baseline.
+
+⚠ **OPEN — tobramycin completed after that call and sits at the top of the table** (0.910, Δ −0.031;
+bal.acc 0.880, Δ −0.011 — the best-surviving model in the set on both). Whether it joins or displaces
+imipenem as the attribution starting point is **undecided and awaits David**. It also complicates the
+mechanism reading: the two aminoglycosides land at opposite ends (tobramycin best, amikacin bal.acc −0.214),
+so the pattern is not drug class, and any mechanism hypothesis must explain that split first.
 
 ⛔ **The old `holdout_st` block is NOT a smaller version of this comparison.** It is a single sequence type —
 **ST155 on all ten drugs**, 99–207 genomes (recomputed from `cross_species_psaonly_v2/splits/<drug>_split.csv`).
