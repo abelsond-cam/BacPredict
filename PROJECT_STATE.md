@@ -3806,11 +3806,26 @@ silently comparing different sets.
       differing in their loss; this arm trains with the array's default BCE.
   - **Stage A PASS** (`42330614`, 27m43s) and **Stage B PASS** — train loss 0.6811 at step 1 → 0.0000 by step 200,
     holdout (= train) AUROC 1.000.
-  - **In flight — all ten drugs submitted as array `42337295`** (0-9, GPU ×1, mem 250G, 32 cores, **33 h**,
+  - **In flight — all ten drugs submitted as array `42337295`** (0-9, GPU ×1, mem 250G, 32 cores,
     `ampere`/`floto-sl2-gpu`), pinned to `661e3af` and to split manifest md5 `474e37b887f09bcfe88e9c30d4cffeb3`,
-    writing `pseudomonadales_st_disjoint_ardap/models/<drug>/`. PENDING at submission; ampere was **450 pending
-    against 88 running** at 21:35 and the comparator's own arrays waited ~90 min to start.
-  - **Why one 33 h wall and not the earlier 20/24/33 h bands** (`41e5e9e`, its s/step figure corrected the same
+    writing `pseudomonadales_st_disjoint_ardap/models/<drug>/`. **Still PENDING at 11:50 on 2026-12-02, ~13 h
+    after submission, with no task started and no start estimate** (`StartTime=Unknown`).
+    - **Why nothing is starting, and it is not this job.** `ampere` is 74 nodes of which **17 are held by the
+      permanent `Arcus_Hypervisors` reservation**, 1 down and 5 powered down, leaving ~6 genuinely free against
+      **412 pending**. The priority breakdown is the real answer: `sprio` gives AGE **18**, QOS 500,
+      **FAIRSHARE 0** — the account has spent its share, so queue age is worth almost nothing and 100 pending
+      jobs sit ahead. ⚠ **There is no better queue to move to**: of the three GPU QOS, only `gpu1` (SL2, the one
+      in use) has a wall above 12 h — `gpu2` (SL3) and `gpu3` (SL4) both cap at **12:00:00**, and `gpu3` has
+      priority **0**. SL3/SL4 could take these runs only as 12 h resume-chained segments.
+    - **Walls re-banded in place on 2026-12-02** to 20 h (tobramycin, levofloxacin, aztreonam), 24 h (cefepime,
+      piperacillin-tazobactam) and 33 h (the big five: amikacin, ceftazidime, ciprofloxacin, meropenem,
+      imipenem), by `scontrol update JobId=42337295_<i> TimeLimit=…` — **lowering** a pending task's wall needs
+      no resubmission, so the accrued age is kept. On the corrected rate the five smaller drugs need 13.7-17.3 h
+      against the pessimistic (epoch-like) reading, so a flat 33 h was buying them nothing and costing backfill
+      on a queue with ~6 free nodes. Every task now sits at **1.27×-1.47×** its pessimistic need — meropenem
+      1.29× and tobramycin 1.27× the tightest, beside the comparator's 1.24× — i.e. *consistent* risk per drug
+      rather than a uniform wall.
+  - **Why the wall is sized on steps, not epochs** (`41e5e9e`, its s/step figure corrected the same
     day in the commit that carries this block). The banding rested on two things, and both were wrong.
     - **The axis.** The 40-epoch cap is never reached by either arm — `max_steps = (train_n // 8) × 40`, and the
       comparator's amikacin log reads *"steps/epoch: 496, max_epochs cap: 40 -> effective max_steps: 19840"*
