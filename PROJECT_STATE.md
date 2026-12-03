@@ -3806,13 +3806,41 @@ silently comparing different sets.
       differing in their loss; this arm trains with the array's default BCE.
   - **Stage A PASS** (`42330614`, 27m43s) and **Stage B PASS** — train loss 0.6811 at step 1 → 0.0000 by step 200,
     holdout (= train) AUROC 1.000.
-  - **In flight — all ten drugs submitted as array `42337295`** (0-9, GPU ×1, mem 250G, 32 cores,
+  - **⛔ HELD 2026-12-03, NOT CANCELLED — this arm is deprioritised, not abandoned** (David's supervisor,
+    relayed 2026-12-03: he *"wouldn't expect great cross learning and is more interested in the best model
+    possible for big ST's"*, so the mixed/random-holdout arm below leads instead). `scontrol hold 42337295`;
+    state `JobHeldUser`, priority 0. `scontrol release 42337295` resumes it unchanged. ⚠ A held job does **not**
+    accrue age on this cluster (`PriorityFlags = NO_FAIR_TREE`, no `ACCRUE_ALWAYS`), so the wait restarts on
+    release — which costs little, see the age arithmetic below.
+    - **Nothing of this array ever computed.** Tasks 1 (cefepime) and 5 (tobramycin) started 2026-12-02 21:56:30
+      and were killed `NODE_FAIL` at **22:13:00**, 16m30s in, on `gpu-q-12` and `gpu-q-18`; both nodes show
+      `BootTime` 22:13:29 / 22:14:46, i.e. they rebooted under the jobs. **Zero bytes written** — no
+      `.out`/`.err` in `/rds/user/dca36/hpc-work/logs/`, no run dirs, no checkpoints, `models/` holding only
+      `smoke`. (Control: the MIC array was writing to that same log dir throughout.) SLURM requeued both; they
+      lost their accrued age (priority 400 against 500/518 for the untouched tasks).
+    - **The accrued priority was worth far less than it looked.** `PriorityWeightAge=1000` over
+      `PriorityMaxAge=28 days` ≈ 36 points/day, and the array held **54 age points of 455**. Against
+      `PriorityWeightQOS=10000` and a queue led by QOS 5000 to our 500, a 4,500-point gap cannot be closed by
+      waiting at all — the age ceiling is 1,000. So resubmission costs ~1.5 days of re-accrual *among equal-QOS
+      jobs* and nothing against what actually blocks us.
+    - **A pending job's environment and batch script cannot be changed in place** — verified against CSD3's
+      `scontrol` man page (SLURM 25.11.8), whose JOBS update section has `TimeLimit`, `Nice`, `Partition`, `QOS`
+      and no field for either, with `TimeLimit=`/`Partition=` found by the same search as a positive control.
+      `scontrol write batch_script` only *reads* the script out. So an arm pinned to one `SPLIT_DIR`/`OUT_ROOT`
+      can never be repointed at another split design; that needs a resubmission.
+  - **Was in flight — all ten drugs submitted as array `42337295`** (0-9, GPU ×1, mem 250G, 32 cores,
     `ampere`/`floto-sl2-gpu`), pinned to `661e3af` and to split manifest md5 `474e37b887f09bcfe88e9c30d4cffeb3`,
     writing `pseudomonadales_st_disjoint_ardap/models/<drug>/`. **Still PENDING at 11:50 on 2026-12-02, ~13 h
     after submission, with no task started and no start estimate** (`StartTime=Unknown`).
     - **Why nothing is starting, and it is not this job.** `ampere` is 74 nodes of which **17 are held by the
-      permanent `Arcus_Hypervisors` reservation**, 1 down and 5 powered down, leaving ~6 genuinely free against
-      **412 pending**. The priority breakdown is the real answer: `sprio` gives AGE **18**, QOS 500,
+      permanent `Arcus_Hypervisors` reservation**, 1 down and 5 powered down. ⚠ **CORRECTED 2026-12-03: that
+      left ~0 genuinely free, not the "~6" this block first claimed.** `sinfo -p ampere -t idle` returns
+      `gpu-q-[69-75]`, and every one of those is in `maint` *and* inside `Arcus_Hypervisors` — the earlier figure
+      counted powered-down reserved nodes as available. Re-read on 2026-12-03: 51 of 74 allocated, 17 `maint`,
+      4 down, 1 powered down. ⚠ **Also corrected: freeing this account's own GPUs does not help our other jobs
+      start.** QOS `gpu1` allows 64 GPUs per user and we held 9, so no cap was binding; the chain ahead is other
+      users', topped by one at `sprio` **5221** against ours at 510. The priority breakdown is the real answer:
+      `sprio` gives AGE **18**, QOS 500,
       **FAIRSHARE 0** — the account has spent its share, so queue age is worth almost nothing and 100 pending
       jobs sit ahead. ⚠ **There is no better queue to move to**: of the three GPU QOS, only `gpu1` (SL2, the one
       in use) has a wall above 12 h — `gpu2` (SL3) and `gpu3` (SL4) both cap at **12:00:00**, and `gpu3` has
@@ -3851,9 +3879,101 @@ silently comparing different sets.
       step-like, time-to-best plausibly is not. `MAX_EPOCHS` stays 40 so warmup and the linear decay keep the
       comparator's shape. Wall time is billed as *used*, so the cost is backfill priority — against a TIMEOUT,
       which writes no `results.json` at all.
-  - **Next.** `collect` → `compare` against `psa_st_disjoint_ardap/models/bce_all_cells/<drug>/`, per
-    `PSA_ST_DISJOINT_HOLDOUT.md` §6: paired contrasts only, and a marginal per-drug difference is answered with
-    further seeds, not a wider interval on this one.
+  - **Next, when released.** `collect` → `compare` against `psa_st_disjoint_ardap/models/bce_all_cells/<drug>/`,
+    per `PSA_ST_DISJOINT_HOLDOUT.md` §6: paired contrasts only, and a marginal per-drug difference is answered
+    with further seeds, not a wider interval on this one.
+
+**THE PSEUDOMONADALES CENSORED-MIC ARM, ON THE RANDOM HOLDOUT — the arm that now leads** (2026-12-03). Driver
+`apps/pa/scripts/train_pseudomonadales_random_holdout_models.sh` @ `6a6357e`; everything under
+`$AMR/processed/pseudomonadales_random_holdout/`.
+
+- **Why it exists.** David's supervisor, relayed 2026-12-03: he is *"more interested in predicting specific genes
+  within the large STs"*, expects *"the mechanism of resistance in the STs will be quite different"*, so *"he
+  wouldn't expect great cross learning and is more interested in the best model possible for big ST's. Thus the
+  first model we build for PsA with just one holdout ST, and the rest mixed, is probably the best to use and build
+  on."* That is arm 0's design, so Acinetobacter is added to **arm 0's** draw rather than to the ST-disjoint one.
+- **⚠ Its headline AUROC is a within-seen-lineage number, by construction and on purpose.** On arm 0's own tables
+  88.7 % (tobramycin) to 91.8 % (meropenem) of held-out genomes share an ST with train, and arm 0 scores a mean
+  **AUROC +0.061 · AUPRC +0.106 · bal.acc +0.065** above the same checkpoints on the ST-disjoint holdout
+  (`apps/pa/ST_DISJOINT_VS_RANDOM_HOLDOUT.md`). That gap *is* the lineage signal. Keeping big clones in train and
+  in holdout is what "the best model possible for big STs" asks for — but no number from this arm may be reported
+  as across-lineage generalisation. Name the holdout whenever one is quoted.
+- **ONE ARM ONLY** (David, 2026-12-03: *"MIC."* / *"PRIORITISE ONE MODEL TYPE. Don't try and do everything."*):
+  `censored_interval` — the MIC programme's arm B, `--mic-objective censored --mic-cells all` at the default
+  sigma. No sigma sweep and no second arm here; `train_pa_mic_models.sh` owns the sweep on its own cohort.
+- **The comparator was already trained, so this arm needs no PsA-only counterpart.** `train_pa_mic_models.sh` has
+  `BASE=cross_species_psaonly_v2`, i.e. its arms already run on arm 0's splits — the very tables this arm pins to
+  — and `psaonly_mic/models/censored_interval/<drug>/results.json` exists for **all ten drugs**. The contrast is
+  therefore Acinetobacter-in-train against the same estimator, same holdout, same loss and sigma.
+- **It does not draw a holdout, and the two pin flags point at different directories — necessarily.**
+  `read_pins` refuses a source whose `split_manifest.json` has no `arguments` block, because it must check the
+  source's `n_folds`/`fold`; arm 0's manifest is *derived* (`source`/`rule`/`drugs`), as is the balanced build's
+  above it. The draw itself is `cross_species_cabbage_v2/splits_all10` (n_folds 5, fold 0, seed 1, `holdout_sts`
+  `paeruginosa:155`, itself pinned from the v1 `paeruginosa/splits`), and its PsA rows are **identical to arm
+  0's** — union of each build's ten tables, 9,017 genomes, same `st_key` and same `split` for every one. So
+  `--pin-from` and `--assert-same-as` both name `splits_all10`, and the pairing against arm 0 itself is checked
+  separately (below).
+- **The eligible list is arm 0's union (9,017), not the cohort's (9,044) — a deliberate 0.3 % cut.** All 27 of the
+  difference carry labels (213 cells across the ten drugs); left in they would be *drawn*, and the PsA rows would
+  stop equalling arm 0's.
+- **Numbers of record — the splits.** Built 2026-12-03 from `.../splits/`'s own build log and
+  `split_manifest.json`: **9,017 of 9,017 PsA genomes pinned, 0 new in any split** — train 5,625 · validate 1,409
+  · holdout 1,758 · `holdout_st` 225 (`paeruginosa:155`) — and Acinetobacter **7,423, all train, 0 validate,
+  0 holdout**. `--assert-same-as` passed.
+- **The pairing is verified three ways, each through different code.**
+  1. `--assert-same-as` at build time, against the draw.
+  2. `check-holdout-identical` **PASS on all ten drugs**, read through `load_splits` — the trainer's own reader,
+     which keeps only clean 0/1 `ast_label` rows, so it compares what the model sees rather than CSV text. train
+     is a superset; validate, holdout and `holdout_st` are equal sets; no label differs on a shared genome.
+     ⚠ This is why a *text* comparison against arm 0 cannot be used: arm 0's tables float-format their labels
+     (`1.0` where `format_label` writes `1`) and have had ambiguous rows dropped — **nine cells across the ten
+     drugs, eight `0.5` and one `0.333…`**, genomes whose AST tests conflict and which `load_splits` discards
+     either way.
+  3. All ten PsA **interval tables are byte-identical** (md5) to `psaonly_mic/intervals/<drug>_mic_intervals.csv`
+     — an independent confirmation, since `mic_intervals` rebuilds the cohort and labels from the split dir.
+- **`check-splits` PASS**, through `resolve_split_table`: **16,105 distinct genomes across the ten tables, 0
+  without a `.pt`**. Trainer-resolved train (of which *Acinetobacter*) — MEM 10,620 (5,798) · IPM 9,787 (6,113) ·
+  CIP 9,690 (5,168) · AMK 9,457 (5,428) · CAZ 9,107 (4,449) · TZP 6,619 (2,736) · FEP 6,651 (3,308) · LVX 6,027
+  (3,443) · TOB 5,901 (2,343) · ATM 4,686 (1,203). Holdout %R is arm 0's exactly — AMK 21.5 · FEP 50.1 · CAZ 46.3
+  · CIP 63.3 · MEM 42.8 · TOB 35.0 · IPM 61.9 · LVX 55.9 · TZP 54.0 · ATM 44.9.
+- **Numbers of record — the interval tables.** `intervals/<drug>_mic_intervals.csv`, merged from two per-species
+  builds because `mic_intervals` takes a single `--tests` parquet and the species have different breakpoints.
+  **0 conflicts of 39,977** between the interval call and the split-table label. Merged cells — MEM 13,537 · CIP
+  12,351 · CAZ 11,941 · IPM 11,910 · AMK 11,740 · TZP 8,903 · FEP 8,673 · TOB 7,990 · LVX 7,618 · ATM 6,766.
+  - *Acinetobacter's* breakpoints are already baked into its `ast_tests_called.parquet` as a per-row `r_gt_mg_l`
+    (non-null on all 42,881 rows), which `mic_intervals.py` reads **in preference to** `--breakpoints`, so neither
+    build passes that flag. Bounds are written shifted by `−log2(r_gt)`, i.e. 0 is each species' *own* R
+    breakpoint — which is what makes two species poolable in one table at all.
+  - The PsA build is `--species "Pseudomonas aeruginosa"`-restricted; the *Acinetobacter* one is **not**, because
+    its cohort is the whole genus (*baumannii* 40,896 tests · *pittii* 871 · *haemolyticus* 300 · a tail).
+  - ⚠ **The Acinetobacter half is heavily censored: 33.9 % (MEM) to 72.7 % (CIP)**, with a large bare-R/S
+    component (CIP 1,477 of 5,168 cells carry no MIC). That is the regime arm B's censored likelihood exists for,
+    but it also means its contribution per cell is weaker than the row counts suggest. Report it beside the
+    result; do not read a mechanism into it yet.
+- **Scope, settled 2026-12-03.** *Acinetobacter* stays **train-only**, so holdout and validate remain exactly
+  PsA's and the comparison stays a pairing — the cost being that **A. baumannii ST2, 4,032 genomes and by far the
+  largest lineage in the cohort, is never scored**. A split *Acinetobacter* would measure it and is a different
+  arm. "All Pseudomonadales" was **not** widened further: on these ten drugs CABBAGE v2 holds 16,223
+  Pseudomonadales genomes of which *P. aeruginosa* 8,418 and *A. baumannii* 7,157 are 97 %; the remaining **648
+  across 54 species** (*A. pittii* 155, *Pseudomonas* sp. 123, then 5-30 each) would each need their own published
+  breakpoint table.
+- **Stage A submitted** as `42441702` (GPU ×1, mem 250G, 32 cores, wall 1 h, `ampere`/`floto-sl2-gpu`), writing
+  `models/censored_interval/smoke/20261203_133617/ciprofloxacin`. Stage B follows from its loss history.
+- **The wall will be 24 h, not 33 h, and that is a risk taken deliberately.** The PsA-only counterpart of this
+  exact arm runs at 18 h. This arm has ~2.2× the cells per epoch (**4,686 ATM to 10,620 MEM**, against its
+  4,030-4,822), which costs wall *only* if time-to-best is epoch-like rather than step-like — unsettled, since
+  early stopping demonstrably counts evaluations (patience 15 × `eval_steps` 250 = a 3,750-step budget with no
+  epoch term) while time-to-best plausibly does not. 24 h covers the step-like reading at ~1.7× and is
+  **marginally short on meropenem** under the epoch-like one. Taken because 33 h does not get scheduled here (the
+  MIC driver records four 35 h asks given start estimates a day out while the same jobs at 12 h started within
+  five minutes) and because a TIMEOUT is recoverable: `--resume-from-checkpoint` preserves the early-stopping
+  counter. ⚠ Do not rely on that resume — it is one resubmission and another full queue wait.
+- **Next.** Stage B off `42441702` → `submit` (which runs `check-holdout-identical` itself and refuses on a
+  failure, so Stage C cannot go out on unverified splits) → `collect` → `compare` against
+  `psaonly_mic/models/censored_interval/<drug>/`. Descriptive only: one seed per arm on one holdout draw, so a
+  per-drug difference is a reading, not an effect, and a marginal one is answered with further seeds. AUROC is the
+  R/S read-out of a model trained on the MIC likelihood; the MIC-scale metrics sit beside it in each
+  `results.json` and are what arm B is actually for.
 
 **Numbers of record — two resume defects, found before any job started, fixed at `7c366ba`.** Every
 cross-species drug needs two to four wall segments, so resume is on the critical path rather than a contingency.
