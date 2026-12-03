@@ -1,15 +1,28 @@
 #!/usr/bin/env bash
-# The Pseudomonadales arm on the RANDOM holdout: arm 0's PsA draw, UNCHANGED, with every Acinetobacter genome
-# added to TRAIN. One model per drug, one stage at a time, from a CSD3 login node:
+# The Pseudomonadales CENSORED-MIC arm on the RANDOM holdout: arm 0's PsA draw, UNCHANGED, with every
+# Acinetobacter genome added to TRAIN. One model per drug, one stage at a time, from a CSD3 login node:
 #
 #   bash src/bacpredict/apps/pa/scripts/train_pseudomonadales_random_holdout_models.sh splits   # -> pseudomonadales_random_holdout/splits/
 #   bash .../train_pseudomonadales_random_holdout_models.sh check-splits                        # what the trainer will read, per drug
 #   bash .../train_pseudomonadales_random_holdout_models.sh check-holdout-identical             # the pairing, re-read off the tables
+#   bash .../train_pseudomonadales_random_holdout_models.sh intervals                           # -> intervals/<drug>_mic_intervals.csv
 #   ARRAY_REPO=<worktree> bash .../train_pseudomonadales_random_holdout_models.sh smoke         # Stage A: one drug, 10 genomes, one GPU
-#   bash .../train_pseudomonadales_random_holdout_models.sh overfit                             # Stage B: loss -> ~0, AUROC 1
+#   bash .../train_pseudomonadales_random_holdout_models.sh overfit                             # Stage B: loss -> ~0
 #   ARRAY_REPO=<worktree> bash .../train_pseudomonadales_random_holdout_models.sh submit        # Stage C: GPU array, one task per drug
 #   bash .../train_pseudomonadales_random_holdout_models.sh collect                             # holdout metrics, every drug
-#   bash .../train_pseudomonadales_random_holdout_models.sh compare                             # this arm vs arm 0, per drug
+#   bash .../train_pseudomonadales_random_holdout_models.sh compare                             # this arm vs arm B PsA-only, per drug
+#
+# ⚠ ONE ARM, AND ONLY ONE (David, 2026-12-03: "MIC." / "PRIORITISE ONE MODEL TYPE. Don't try and do
+# everything."). That arm is `censored_interval` --- the MIC programme's arm B, `--mic-objective censored
+# --mic-cells all` at the DEFAULT sigma (censored_mic_loss.ASSAY_SIGMA_DILUTIONS, 0.5) --- because it is the
+# proposed estimator and the one whose PsA-only counterpart is already trained on these exact splits. There is
+# NO sigma sweep here and no second arm: train_pa_mic_models.sh owns that sweep, on its own cohort. If a second
+# arm is ever wanted on this design, add it there or ask --- do not quietly widen this one.
+#
+# THE COMPARATOR IS ALREADY TRAINED. train_pa_mic_models.sh has BASE=cross_species_psaonly_v2, so its arms run on
+# arm 0's splits --- the same tables this arm pins to --- and psaonly_mic/models/censored_interval/<drug>/ has a
+# results.json for all ten drugs. So this arm needs no PsA-only counterpart run: `compare` reads that directly,
+# and the contrast is Acinetobacter-in-train against the same estimator, same holdout, same loss.
 #
 # WHY THIS ARM EXISTS, AND WHY IT IS NOT THE ST-DISJOINT ONE (David, 2026-12-03, from his supervisor): "he is more
 # interested in predicting specific genes within the large STs and ... the mechanism of resistance in the STs will
@@ -90,8 +103,9 @@
 set -euo pipefail
 
 # What the array reads from the environment (sbatch --export=ALL) must come from this driver, not a stale login shell
-unset N_SAMPLES MODEL LR EVAL_STEPS MAX_EPOCHS PATIENCE THRESHOLD SEED NUM_WORKERS EXTRA_HOLDOUTS \
-      TASK DRUGS SPLIT_DIR SPLIT_MANIFEST_MD5 EMBEDDINGS_DIR OUT_ROOT REPO EXPECT_SHA
+unset N_SAMPLES MODEL LR EVAL_STEPS MAX_STEPS MAX_EPOCHS PATIENCE THRESHOLD SEED NUM_WORKERS EXTRA_HOLDOUTS \
+      TASK DRUGS SPLIT_DIR SPLIT_MANIFEST_MD5 EMBEDDINGS_DIR OUT_ROOT REPO EXPECT_SHA \
+      MIC_OBJECTIVE MIC_DIR MIC_CELLS MIC_SIGMA MIC_SIGMA_LR
 
 ROOT=${BACPREDICT_AMR_ROOT:-$HOME/rds/rds-floto-bacterial-4k08a2yyQLw/david/amr_prediction}
 [[ -d $ROOT ]] || { echo "no AMR root at $ROOT (set BACPREDICT_AMR_ROOT)"; exit 1; }
@@ -103,14 +117,22 @@ ESM=$P/esm
 SEED=${SEED:-1}
 
 # --- arm 0: the holdout of record this arm is built onto -------------------------------------------------------
-ARM0=${ARM0:-$P/cross_species_psaonly_v2/splits}                      # --assert-same-as: the comparator's own tables
-ARM0_PIN=${ARM0_PIN:-$P/cross_species_cabbage_v2/splits_all10}        # --pin-from: the draw behind them (see header)
-BASELINE_MODELS=${BASELINE_MODELS:-$P/cross_species_psaonly_v2/models}
+ARM0=${ARM0:-$P/cross_species_psaonly_v2/splits}                      # the holdout of record; the pairing is against it
+ARM0_PIN=${ARM0_PIN:-$P/cross_species_cabbage_v2/splits_all10}        # --pin-from/--assert-same-as (see header)
 HOLDOUT_ST=paeruginosa:155
+
+# --- the one arm: the MIC programme's arm B, on arm 0's splits ---------------------------------------------------
+MIC_ARM=censored_interval
+MIC_OBJECTIVE=censored
+MIC_CELLS=all
+# the PsA-only counterpart of exactly this arm, already trained (train_pa_mic_models.sh, BASE=cross_species_psaonly_v2)
+BASELINE_MODELS=${BASELINE_MODELS:-$P/psaonly_mic/models/$MIC_ARM}
 
 # --- P. aeruginosa ---------------------------------------------------------------------------------------------
 PA_LABELS=$P/paeruginosa_cabbage_v2/binary_ast.csv
 PA_QC=$P/paeruginosa_cabbage_v2/genomes/genome_qc.csv
+PA_TESTS=$P/paeruginosa_cabbage_v2/ast_tests_called.parquet
+PA_SPECIES="Pseudomonas aeruginosa"
 EXCLUDE_PA=$HERE/src/bacpredict/apps/pa/excluded_genomes.tsv
 EXCLUDE_PA_V2=$HERE/src/bacpredict/apps/pa/excluded_genomes_cabbage_v2.tsv
 GROUP_FILE=$HERE/src/bacpredict/apps/pa/duplicate_isolate_groups.csv
@@ -120,22 +142,28 @@ AC=$P/pseudomonadales_cabbage_v2
 AC_LABELS=$AC/labels/binary_ast.csv
 AC_COHORT=$AC/genomes/bakta_annotation_embedding_input_unfiltered.csv
 AC_QC=$AC/genomes/genome_qc.csv
+AC_TESTS=$AC/labels/ast_tests_called.parquet
 
 # --- this arm --------------------------------------------------------------------------------------------------
 T=$P/pseudomonadales_random_holdout
 SPLITS=$T/splits
 PA_ELIGIBLE=$SPLITS/eligible_paeruginosa.csv        # arm 0's own union, written by `splits` (see the header)
 AC_ELIGIBLE=$SPLITS/eligible_acinetobacter.csv
-MODELS=$T/models
+INTERVALS=$T/intervals
+MODELS=$T/models/$MIC_ARM
 DRUGS_ALL=(amikacin cefepime ceftazidime ciprofloxacin meropenem tobramycin imipenem levofloxacin
            piperacillin-tazobactam aztreonam)
 if [[ -n ${ONLY:-} ]]; then IFS=, read -r -a DRUGS_ALL <<<"$ONLY"; fi
 SMOKE_DRUG=${SMOKE_DRUG:-ciprofloxacin}
-JOB_NAME=pseudo-random-ft
+JOB_NAME=pseudo-mic-ft
+TASK_LABEL=pa_mic_ast
 ARRAY=src/bacpredict/engine/finetune/scripts/finetune_amr_array.sh
 # what the array runs in ARRAY_REPO: it must be this driver's own copy of each (same_array_code)
 ARRAY_CODE=("$ARRAY" src/bacpredict/engine/finetune/finetune_amr.py src/bacpredict/engine/finetune/datasets.py
             src/bacpredict/engine/finetune/metrics.py
+            src/bacpredict/engine/finetune/mic_trainer.py
+            src/bacpredict/engine/finetune/censored_mic_loss.py
+            src/bacpredict/engine/ast_labels/mic_intervals.py
             src/bacpredict/engine/splits/load_splits.py
             src/bacpredict/engine/splits/subsample.py
             src/bacpredict/engine/config.py)
@@ -168,10 +196,19 @@ no_live() {
     (( live == 0 )) || { echo "a $1 job is queued or running: wait for it (or scancel it) first"; exit 1; }
 }
 
-need_tables() {  # every drug's table and the manifest, before anything is submitted
+# the split tables and the manifest. The stages that run BEFORE intervals use this one
+need_split_tables() {
     local d
     [[ -s $SPLITS/split_manifest.json ]] || { echo "no $SPLITS/split_manifest.json: run splits first"; exit 1; }
     for d in "$@"; do [[ -s $SPLITS/${d}_split.csv ]] || { echo "no $SPLITS/${d}_split.csv: run splits"; exit 1; }; done
+}
+
+need_tables() {  # the above AND the interval tables: everything the trainer reads
+    local d
+    need_split_tables "$@"
+    for d in "$@"; do
+        [[ -s $INTERVALS/${d}_mic_intervals.csv ]] || { echo "no $INTERVALS/${d}_mic_intervals.csv: run intervals"; exit 1; }
+    done
 }
 
 latest_smoke() {
@@ -241,7 +278,7 @@ EOF
         --seed "$SEED" --drugs "${DRUGS_ALL[@]}" --out-dir "$SPLITS" ${OVERWRITE:+--overwrite}
     ;;
 check-splits)
-    need_tables "${DRUGS_ALL[@]}"
+    need_split_tables "${DRUGS_ALL[@]}"
     # exactly the trainer's own read (resolve_split_table, missing_embeddings), then the three things this arm has
     # to be true for: every Acinetobacter row is train, the scored holdout is PsA ONLY, and holdout_st is a
     # NON-empty block of ST155 alone (unlike the ST-disjoint sibling, where an empty one is correct)
@@ -290,8 +327,9 @@ check-holdout-identical)
     # load_splits -- the trainer's own reader, which keeps only clean 0/1 ast_label rows -- so it compares what
     # the model will actually see, not CSV text. That is deliberate: arm 0's tables float-format their labels and
     # have had ambiguous rows dropped, neither of which reaches a model, and a text comparison fails on both while
-    # a genuinely moved genome would hide among the noise.
-    need_tables "${DRUGS_ALL[@]}"
+    # a genuinely moved genome would hide among the noise. It gates `submit`, so it must not itself require the
+    # interval tables: those are built after it, from these very splits.
+    need_split_tables "${DRUGS_ALL[@]}"
     uv run --no-sync python - "$SPLITS" "$ARM0" "${DRUGS_ALL[@]}" <<'EOF'
 import sys
 from bacpredict.engine.splits.load_splits import load_split_ids, load_splits
@@ -323,6 +361,59 @@ print("\nholdout pairing: PASS" if not bad else "\nholdout pairing: FAIL")
 sys.exit(1 if bad else 0)
 EOF
     ;;
+intervals)
+    # ⚠ TWO SOURCES, ONE TABLE PER DRUG. mic_intervals takes a single --tests parquet, and the two species have
+    # separate ones with DIFFERENT breakpoints (Acinetobacter's are apps/pa/acinetobacter_breakpoints.csv, already
+    # baked into its ast_tests_called.parquet as a per-row r_gt_mg_l; mic_intervals.py reads that column in
+    # preference to --breakpoints, so neither run needs the flag). So each is built into its own directory and the
+    # two are concatenated. The written bounds are in log2 units SHIFTED BY -log2(r_gt), i.e. 0 is that species'
+    # own R breakpoint -- which is exactly what makes two species' rows poolable in one table at all.
+    # --species restricts the PsA run; the Acinetobacter one is NOT restricted, because its cohort is the whole
+    # genus (A. baumannii 40,896 tests, pittii 871, haemolyticus 300, and a tail), not one species.
+    need_split_tables "${DRUGS_ALL[@]}"
+    for f in "$PA_TESTS" "$AC_TESTS"; do [[ -s $f ]] || { echo "no $f"; exit 1; }; done
+    if [[ -z ${OVERWRITE:-} ]]; then
+        for d in "${DRUGS_ALL[@]}"; do
+            [[ ! -e $INTERVALS/${d}_mic_intervals.csv ]] || {
+                echo "$INTERVALS/${d}_mic_intervals.csv exists: set OVERWRITE=1 to rebuild (every model trained"
+                echo "on the old table is then invalid)"; exit 1; }
+        done
+    fi
+    mkdir -p "$INTERVALS/by_species/paeruginosa" "$INTERVALS/by_species/acinetobacter"
+    uv run --no-sync python -m bacpredict.engine.ast_labels.mic_intervals \
+        --tests "$PA_TESTS" --split-dir "$SPLITS" --species "$PA_SPECIES" \
+        --drugs "${DRUGS_ALL[@]}" --out-dir "$INTERVALS/by_species/paeruginosa"
+    uv run --no-sync python -m bacpredict.engine.ast_labels.mic_intervals \
+        --tests "$AC_TESTS" --split-dir "$SPLITS" \
+        --drugs "${DRUGS_ALL[@]}" --out-dir "$INTERVALS/by_species/acinetobacter"
+    # concatenate, and refuse rather than merge if a Sample came out of both: that would mean one genome was
+    # typed as each species, and a silently de-duplicated row is a label we cannot account for
+    uv run --no-sync python - "$INTERVALS" "${DRUGS_ALL[@]}" <<'EOF'
+import sys
+from pathlib import Path
+import pandas as pd
+out, *drugs = sys.argv[1:]
+out = Path(out)
+print(f"{'drug':<24}{'PsA':>8}{'Acineto':>9}{'total':>8}")
+for d in drugs:
+    parts = {}
+    for sp in ("paeruginosa", "acinetobacter"):
+        p = out / "by_species" / sp / f"{d}_mic_intervals.csv"
+        if not p.is_file():
+            sys.exit(f"{p} missing: the {sp} mic_intervals run did not write {d}")
+        parts[sp] = pd.read_csv(p, dtype={"Sample": str})
+    cols = [list(v.columns) for v in parts.values()]
+    if cols[0] != cols[1]:
+        sys.exit(f"{d}: the two interval tables have different columns {cols}")
+    both = set(parts["paeruginosa"].Sample) & set(parts["acinetobacter"].Sample)
+    if both:
+        sys.exit(f"{d}: {len(both)} Sample(s) are in BOTH species' interval tables, e.g. {sorted(both)[:5]}")
+    merged = pd.concat(parts.values(), ignore_index=True).sort_values("Sample").reset_index(drop=True)
+    merged.to_csv(out / f"{d}_mic_intervals.csv", index=False, lineterminator="\n")
+    print(f"{d:<24}{len(parts['paeruginosa']):>8}{len(parts['acinetobacter']):>9}{len(merged):>8}")
+print(f"\n-> {out}/<drug>_mic_intervals.csv")
+EOF
+    ;;
 smoke)
     array_repo=${ARRAY_REPO:?set ARRAY_REPO to a detached worktree at the SHA to run (see the header)}
     same_array_code "$array_repo"
@@ -331,7 +422,7 @@ smoke)
     md5=$(md5sum < "$SPLITS/split_manifest.json" | cut -d' ' -f1)
     sha=$(git -C "$array_repo" rev-parse HEAD)
     submit --array=0 --time="${SMOKE_TIME:-01:00:00}" --job-name=$JOB_NAME-smoke \
-        --export="ALL,REPO=$array_repo,EXPECT_SHA=$sha,TASK=pa_ast,DRUGS=$SMOKE_DRUG,SPLIT_DIR=$SPLITS,SPLIT_MANIFEST_MD5=$md5,EMBEDDINGS_DIR=$ESM,OUT_ROOT=$out_root,N_SAMPLES=10,PATIENCE=1000" \
+        --export="ALL,REPO=$array_repo,EXPECT_SHA=$sha,TASK=$TASK_LABEL,DRUGS=$SMOKE_DRUG,SPLIT_DIR=$SPLITS,SPLIT_MANIFEST_MD5=$md5,EMBEDDINGS_DIR=$ESM,OUT_ROOT=$out_root,MIC_DIR=$INTERVALS,MIC_OBJECTIVE=$MIC_OBJECTIVE,MIC_CELLS=$MIC_CELLS,N_SAMPLES=10,PATIENCE=1000" \
         "$array_repo/$ARRAY"
     mkdir -p "$MODELS/smoke"
     echo "$out_root/$SMOKE_DRUG" > "$MODELS/smoke/LATEST"
@@ -353,57 +444,56 @@ submit)
     done
     md5=$(md5sum < "$SPLITS/split_manifest.json" | cut -d' ' -f1)
     sha=$(git -C "$array_repo" rev-parse HEAD)
-    # ⚠ ONE WALL FOR ALL TEN, AND IT IS 33 h --- the ST-disjoint sibling's analysis, which transfers because the
-    # TRAIN SETS ARE THE SAME SIZE. Both arms give every Acinetobacter genome to train and keep ~63 % of PsA
-    # there; only WHICH PsA genomes differ. The quantities that set the wall, each measured rather than assumed:
+    # ⚠ ONE WALL FOR ALL TEN, AND IT IS 24 h. The PsA-only counterpart of THIS arm runs at 18 h
+    # (train_pa_mic_models.sh), sized on arms 0'/A actually taking 7:38-11:35 at a steady 4.7-5.1 s/step, with
+    # arm B's worst drug projected to ~9,650 steps = ~13.1 h. Two things move that here, in opposite directions:
     #
-    #   * STEADY RATE 3.92-4.04 s/step, from TWO time points on ONE job (42329767_0: 268 -> 412 steps in 565 s;
-    #     _1: 271 -> 411 in 565 s), neither interval containing an evaluation. ⚠ NEVER divide elapsed by steps:
-    #     one pair divides a ~900 s one-off startup over however few steps have run and gave 6.5 s/step, and the
-    #     tell was a regression across jobs returning a NEGATIVE intercept. A Stage A/B smoke is worse still --- it
-    #     times a WARM page cache (10 genomes), not this cohort streaming cold off Lustre.
-    #     EFFECTIVE s/step = steady + eval_runtime/eval_steps, ~4.4-4.8 here.
+    #   * MORE DATA PER EPOCH, ~2.2x. Its train sets are 4,030-4,822 cells; this arm's are 4,693 (aztreonam) to
+    #     10,621 (meropenem) once Acinetobacter is added -- PsA train plus the whole Acinetobacter cohort. With
+    #     batch 1 and grad-accum 8 hardcoded, steps/epoch is train_n // 8, so it scales with that directly.
     #
-    #   * EARLY STOPPING ENDS THESE RUNS, NOT THE EPOCH CAP. max_steps is (train_n // 8) x 40 (batch 1,
-    #     grad-accum 8, hardcoded in finetune_amr_array.sh) --- ~19,840 for a comparator drug --- and nothing gets
-    #     near it. Patience 15 x eval_steps 250 is a 3,750-STEP budget with no epoch term at all. So STEPS, not
-    #     epochs, is the axis the arms are matched on, and "more data buys fewer epochs at a fixed wall" is a
-    #     statement about a cap nothing reaches.
+    #   * BUT EARLY STOPPING COUNTS EVALUATIONS, NOT EPOCHS. Patience 15 x eval_steps 250 is a 3,750-STEP budget
+    #     with no epoch term in it, and the max_steps cap ((train_n // 8) x 40) is never reached. So whether more
+    #     data costs more WALL turns on whether time-to-best is step-like or epoch-like, which is NOT settled:
+    #       - step-like  -> best still ~6,900 steps, +3,750 patience = ~10,650 steps = ~14 h. 24 h is 1.7x.
+    #       - epoch-like -> best scales with steps/epoch, ~2.2x to ~15,000, +3,750 = ~18,750 = ~25 h. 24 h is
+    #         marginally SHORT on the worst drug under the pessimistic reading, and that is the accepted risk.
     #
-    # BUDGET = (wall - startup) / effective. At 33 h with startup a conservative 1,800 s that is ~24,000-27,000
-    # steps. Arm 0's best checkpoints land ~6,900 steps; plus patience ~10,650 on the step-like reading, ~18,750
-    # on the pessimistic epoch-like one. Covered either way. Wall time is billed as USED, not requested, so the
-    # only cost of 33 h is backfill priority --- and a TIMEOUT writes NO results.json at all and needs a manual
-    # --resume-from-checkpoint plus another full queue wait. Too long costs queue position; too short costs the
-    # entire run. BAND BY ABSOLUTE TRAIN SIZE if ever banding again, never by the ratio to the comparator.
+    # WHY NOT 33 h, WHICH WOULD COVER BOTH. Because it would not run. The MIC driver records four jobs asking
+    # 35 h given start estimates a day out while the same jobs at 12 h started within five minutes, and the
+    # queue is worse now (ampere: 51 of 74 allocated, 17 in maint, 35 pending jobs above ours at QOS 5000 to our
+    # 500). A wall that never starts produces nothing; David's instruction is to get the main results out under
+    # exactly this congestion. 24 h is the largest ask that still looks like a schedulable job.
+    #
+    # ⛔ THE FAILURE MODE IS RECOVERABLE AND THAT IS WHY THIS TRADE IS TAKEABLE. A TIMEOUT writes NO results.json,
+    # but finetune_amr --resume-from-checkpoint resumes AND preserves the early-stopping counter, so a drug that
+    # overruns costs one resubmission and a queue wait, not the run. Do not rely on it -- but it is the reason
+    # 24 h beats 33 h here rather than the other way round.
     # mem 250G = 32 cores x 8,000 MB, ampere's one-GPU ceiling
-    declare -A WALL=(
-        [aztreonam]=33:00:00 [tobramycin]=33:00:00 [levofloxacin]=33:00:00
-        [piperacillin-tazobactam]=33:00:00 [cefepime]=33:00:00 [ceftazidime]=33:00:00
-        [amikacin]=33:00:00 [ciprofloxacin]=33:00:00 [imipenem]=33:00:00 [meropenem]=33:00:00)
-    [[ -z ${TRAIN_TIME:-} ]] || for d in "${DRUGS_ALL[@]}"; do WALL[$d]=$TRAIN_TIME; done
-    bands=$(for d in "${DRUGS_ALL[@]}"; do echo "${WALL[$d]:?no wall band for $d}"; done | sort -u)
-    for wall in $bands; do
-        band=(); for d in "${DRUGS_ALL[@]}"; do [[ ${WALL[$d]} == "$wall" ]] && band+=("$d"); done
-        drugs=$(IFS=:; echo "${band[*]}")
-        submit --array=0-$((${#band[@]} - 1))${ARRAY_CONCURRENT:+%$ARRAY_CONCURRENT} \
-            --time="$wall" --job-name=$JOB_NAME \
-            --export="ALL,REPO=$array_repo,EXPECT_SHA=$sha,TASK=pa_ast,DRUGS=$drugs,SPLIT_DIR=$SPLITS,SPLIT_MANIFEST_MD5=$md5,EMBEDDINGS_DIR=$ESM,OUT_ROOT=$MODELS" \
-            "$array_repo/$ARRAY"
-        echo "  wall $wall, drugs (array index order): ${band[*]}"
-    done
+    wall=${TRAIN_TIME:-24:00:00}
+    drugs=$(IFS=:; echo "${DRUGS_ALL[*]}")
+    submit --array=0-$((${#DRUGS_ALL[@]} - 1))${ARRAY_CONCURRENT:+%$ARRAY_CONCURRENT} \
+        --time="$wall" --job-name=$JOB_NAME \
+        --export="ALL,REPO=$array_repo,EXPECT_SHA=$sha,TASK=$TASK_LABEL,DRUGS=$drugs,SPLIT_DIR=$SPLITS,SPLIT_MANIFEST_MD5=$md5,EMBEDDINGS_DIR=$ESM,OUT_ROOT=$MODELS,MIC_DIR=$INTERVALS,MIC_OBJECTIVE=$MIC_OBJECTIVE,MIC_CELLS=$MIC_CELLS" \
+        "$array_repo/$ARRAY"
+    echo "  arm $MIC_ARM (--mic-objective $MIC_OBJECTIVE --mic-cells $MIC_CELLS, default sigma), wall $wall"
+    echo "  drugs (array index order): ${DRUGS_ALL[*]}"
     echo "models: $MODELS/<drug>/ (split tables md5-pinned: split_manifest.json $md5)"
+    echo "comparator (already trained, NOT re-run): $BASELINE_MODELS/<drug>/results.json"
     ;;
 collect)
     uv run --no-sync python -m bacpredict.engine.finetune.collect_holdout_metrics --models-dir "$MODELS" \
         --drugs "${DRUGS_ALL[@]}" --out "$MODELS/holdout_metrics.csv"
     ;;
 compare)
-    # this arm against arm 0, per drug, each read from its own results.json. DESCRIPTIVE ONLY: one seed per arm on
-    # one holdout draw, so a per-drug difference is a reading, not an effect, and the answer to a marginal one is
-    # further seeds, not a wider interval on this one. ⚠ BOTH PANELS ARE THE RANDOM HOLDOUT: ~89-92 % of the
-    # genomes scored share an ST with train, so this says whether Acinetobacter helps WITHIN seen lineages --- it
-    # says nothing about generalising to an unseen clone
+    # this arm against its PsA-only counterpart --- the SAME arm (censored_interval), the SAME holdout, the same
+    # loss and sigma --- so the only thing that differs is Acinetobacter in train. Each read from its own
+    # results.json. DESCRIPTIVE ONLY: one seed per arm on one holdout draw, so a per-drug difference is a reading,
+    # not an effect, and the answer to a marginal one is further seeds, not a wider interval on this one.
+    # ⚠ BOTH PANELS ARE THE RANDOM HOLDOUT: ~89-92 % of the genomes scored share an ST with train, so this says
+    # whether Acinetobacter helps WITHIN seen lineages --- it says nothing about generalising to an unseen clone.
+    # ⚠ AUROC is the R/S read-out of a model trained on the MIC likelihood; the MIC-scale metrics are in each
+    # results.json beside it and are what arm B is actually for
     uv run --no-sync python - "$MODELS" "$BASELINE_MODELS" "${DRUGS_ALL[@]}" <<'EOF'
 import json, sys
 from pathlib import Path
@@ -417,12 +507,12 @@ def auroc(root, d):
         if isinstance(block, dict) and "metrics" in block:
             return block["metrics"].get("auroc")
     return r.get("auroc")
-print(f"{'drug':<24}{'arm 0':>10}{'Pseudo':>10}{'delta':>8}   (random-holdout AUROC)")
+print(f"{'drug':<24}{'PsA-only':>10}{'Pseudo':>10}{'delta':>8}   (random-holdout AUROC, arm censored_interval)")
 deltas = []
 for d in drugs:
     a, b = auroc(base, d), auroc(mine, d)
     if a is None or b is None:
-        miss = " ".join(n for n, v in (("arm 0", a), ("Pseudo", b)) if v is None)
+        miss = " ".join(n for n, v in (("PsA-only", a), ("Pseudo", b)) if v is None)
         print(f"{d:<24}{'-' if a is None else f'{a:.3f}':>10}{'-' if b is None else f'{b:.3f}':>10}"
               f"{'':>8}   (no results.json: {miss})")
         continue
