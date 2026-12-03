@@ -29,13 +29,21 @@
 # ⚠ THE HOLDOUT IS NOT THIS ARM'S TO DRAW. It is arm 0's draw in processed/cross_species_psaonly_v2/splits, the
 # PsA rows of the balanced cross-species build, holdout_st = paeruginosa:155. Two flags keep it byte-identical and
 # neither is optional:
-#   * --pin-from paeruginosa=   every PsA genome takes arm 0's own split, read at genome level from the union of
-#                               its ten tables. Nothing about PsA is re-drawn, so no RNG has to reproduce through
-#                               arm 0's own pin-and-filter provenance (its manifest records `source` + `rule`, not
-#                               the draw arguments --- a fresh draw is NOT guaranteed to land in the same place).
-#   * --assert-same-as paeruginosa=   checks the written result against arm 0's tables, row for row and character
-#                               for character, before anything lands. If it fails, the arm is not comparable and
-#                               nothing is written. That is the point of it.
+#   * --pin-from paeruginosa=   every PsA genome takes its split from the earlier build, read at genome level from
+#                               the union of that build's ten tables. Nothing about PsA is re-drawn, so no RNG has
+#                               to reproduce through arm 0's provenance.
+#   * --assert-same-as paeruginosa=   checks the written result against arm 0's own tables, row for row and
+#                               character for character, before anything lands. If it fails, the arm is not
+#                               comparable and nothing is written. That is the point of it.
+#
+# ⚠ THE TWO FLAGS POINT AT DIFFERENT DIRECTORIES, AND MUST. read_pins refuses a source whose split_manifest.json
+# has no `arguments` block, because it has to check the source's n_folds/fold (validate is fold `fold` of
+# `n_folds`, so a pinned validate means nothing under another fold). arm 0's manifest is a DERIVED one --- keys
+# `source`, `rule`, `drugs` --- as is the balanced build's above it, so neither can be pinned from. The draw
+# itself is cross_species_cabbage_v2/splits_all10 (n_folds 5, fold 0, seed 1, holdout_sts paeruginosa:155, itself
+# pinned from the v1 paeruginosa/splits), and its PsA rows are IDENTICAL to arm 0's --- verified 2026-12-03 as the
+# union of each build's ten tables, 9,017 genomes, same st_key and same split for every one. So: pin from the
+# draw, assert against the comparator. If either directory is ever rebuilt, this arm is invalid until rebuilt too.
 # THE ELIGIBLE LIST IS ARM 0's, NOT THE COHORT'S, and that is a deliberate 0.3 % cut: cross_species_cabbage_v2's
 # eligible_paeruginosa.csv holds 9,044 genomes, of which 27 appear in no arm-0 table although all 27 carry labels
 # (213 label cells across the ten drugs). Were they left in they would be DRAWN, this arm's PsA rows would not
@@ -84,7 +92,8 @@ ESM=$P/esm
 SEED=${SEED:-1}
 
 # --- arm 0: the holdout of record this arm is built onto -------------------------------------------------------
-ARM0=${ARM0:-$P/cross_species_psaonly_v2/splits}
+ARM0=${ARM0:-$P/cross_species_psaonly_v2/splits}                      # --assert-same-as: the comparator's own tables
+ARM0_PIN=${ARM0_PIN:-$P/cross_species_cabbage_v2/splits_all10}        # --pin-from: the draw behind them (see header)
 BASELINE_MODELS=${BASELINE_MODELS:-$P/cross_species_psaonly_v2/models}
 HOLDOUT_ST=paeruginosa:155
 
@@ -166,8 +175,11 @@ splits)
         [[ -s $f ]] || { echo "no $f"; exit 1; }
     done
     [[ -s $ARM0/split_manifest.json ]] || {
-        echo "no $ARM0/split_manifest.json: arm 0's draw is the holdout of record and this arm is pinned to it"
+        echo "no $ARM0/split_manifest.json: arm 0's tables are the holdout of record and this arm asserts against them"
         exit 1; }
+    [[ -s $ARM0_PIN/split_manifest.json ]] || {
+        echo "no $ARM0_PIN/split_manifest.json: that is the draw this arm pins PsA from (see the header for why it"
+        echo "is not $ARM0 itself)"; exit 1; }
     mkdir -p "$SPLITS"
     # Two eligible lists, each written only when it changes (their md5s go into the manifest):
     #   paeruginosa   = the union of arm 0's ten tables, NOT the cohort's eligible list. See the header: the 27
@@ -213,7 +225,7 @@ EOF
         --holdout-st "paeruginosa=$HOLDOUT_ST" \
         --all-train acinetobacter \
         --exclude "$EXCLUDE_PA" --exclude "$EXCLUDE_PA_V2" --groups "$GROUP_FILE" \
-        --pin-from "paeruginosa=$ARM0" \
+        --pin-from "paeruginosa=$ARM0_PIN" \
         --assert-same-as "paeruginosa=$ARM0" \
         --seed "$SEED" --drugs "${DRUGS_ALL[@]}" --out-dir "$SPLITS" ${OVERWRITE:+--overwrite}
     ;;
