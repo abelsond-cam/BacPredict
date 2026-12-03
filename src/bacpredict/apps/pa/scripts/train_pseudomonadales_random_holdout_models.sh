@@ -32,18 +32,29 @@
 #   * --pin-from paeruginosa=   every PsA genome takes its split from the earlier build, read at genome level from
 #                               the union of that build's ten tables. Nothing about PsA is re-drawn, so no RNG has
 #                               to reproduce through arm 0's provenance.
-#   * --assert-same-as paeruginosa=   checks the written result against arm 0's own tables, row for row and
+#   * --assert-same-as paeruginosa=   checks the written result against that same build's tables, row for row and
 #                               character for character, before anything lands. If it fails, the arm is not
 #                               comparable and nothing is written. That is the point of it.
 #
-# ⚠ THE TWO FLAGS POINT AT DIFFERENT DIRECTORIES, AND MUST. read_pins refuses a source whose split_manifest.json
-# has no `arguments` block, because it has to check the source's n_folds/fold (validate is fold `fold` of
-# `n_folds`, so a pinned validate means nothing under another fold). arm 0's manifest is a DERIVED one --- keys
-# `source`, `rule`, `drugs` --- as is the balanced build's above it, so neither can be pinned from. The draw
-# itself is cross_species_cabbage_v2/splits_all10 (n_folds 5, fold 0, seed 1, holdout_sts paeruginosa:155, itself
-# pinned from the v1 paeruginosa/splits), and its PsA rows are IDENTICAL to arm 0's --- verified 2026-12-03 as the
-# union of each build's ten tables, 9,017 genomes, same st_key and same split for every one. So: pin from the
-# draw, assert against the comparator. If either directory is ever rebuilt, this arm is invalid until rebuilt too.
+# ⚠ BOTH FLAGS POINT AT THE DRAW, NOT AT arm 0, AND THAT IS NOT A WEAKENING. arm 0's own tables cannot serve
+# either flag, for two reasons found by running it (2026-12-03):
+#   * read_pins refuses a source whose split_manifest.json has no `arguments` block, because it must check the
+#     source's n_folds/fold (validate is fold `fold` of `n_folds`, so a pinned validate means nothing under
+#     another fold). arm 0's manifest is DERIVED --- keys `source`, `rule`, `drugs` --- as is the balanced build's
+#     above it.
+#   * arm 0's tables were written by that derivation, not by this builder, so they differ from anything the
+#     builder can emit in two ways that never reach a model: ast_label is float-formatted (`1.0`, where
+#     format_label writes `1`), and rows whose label is AMBIGUOUS were dropped. Nine such cells exist across the
+#     ten drugs --- eight `0.5` and one `0.333...`, i.e. genomes whose AST tests conflict. load_splits keeps only
+#     clean 0/1 rows (load_splits.py: "Only clean 0/1 ast_label rows are kept"), so the trainer never sees one
+#     either way, and `--assert-same-as arm 0` fails on all nine plus every label string.
+# The draw itself is cross_species_cabbage_v2/splits_all10 (n_folds 5, fold 0, seed 1, holdout_sts
+# paeruginosa:155, itself pinned from the v1 paeruginosa/splits), it IS builder output, and its PsA rows are
+# identical to arm 0's --- verified as the union of each build's ten tables, 9,017 genomes, same st_key and same
+# split for every one. So the builder asserts against the draw, exactly; and `check-holdout-identical` then
+# verifies the pairing against arm 0 ITSELF through load_splits, which is what the trainer will actually read.
+# RUN IT: `submit` runs it for you and refuses on a failure. If either directory is ever rebuilt, this arm is
+# invalid until rebuilt too.
 # THE ELIGIBLE LIST IS ARM 0's, NOT THE COHORT'S, and that is a deliberate 0.3 % cut: cross_species_cabbage_v2's
 # eligible_paeruginosa.csv holds 9,044 genomes, of which 27 appear in no arm-0 table although all 27 carry labels
 # (213 label cells across the ten drugs). Were they left in they would be DRAWN, this arm's PsA rows would not
@@ -226,7 +237,7 @@ EOF
         --all-train acinetobacter \
         --exclude "$EXCLUDE_PA" --exclude "$EXCLUDE_PA_V2" --groups "$GROUP_FILE" \
         --pin-from "paeruginosa=$ARM0_PIN" \
-        --assert-same-as "paeruginosa=$ARM0" \
+        --assert-same-as "paeruginosa=$ARM0_PIN" \
         --seed "$SEED" --drugs "${DRUGS_ALL[@]}" --out-dir "$SPLITS" ${OVERWRITE:+--overwrite}
     ;;
 check-splits)
@@ -274,23 +285,41 @@ sys.exit(1 if bad else 0)
 EOF
     ;;
 check-holdout-identical)
-    # the pairing, re-read off the written tables rather than trusted from --assert-same-as: this arm's PsA rows
-    # must equal arm 0's, per drug, for every split
+    # THE PAIRING, AND THE ONE GATE THAT MATTERS. --assert-same-as compared this build against the DRAW; this
+    # compares it against arm 0 itself, the arm whose numbers these will sit beside. It reads both through
+    # load_splits -- the trainer's own reader, which keeps only clean 0/1 ast_label rows -- so it compares what
+    # the model will actually see, not CSV text. That is deliberate: arm 0's tables float-format their labels and
+    # have had ambiguous rows dropped, neither of which reaches a model, and a text comparison fails on both while
+    # a genuinely moved genome would hide among the noise.
     need_tables "${DRUGS_ALL[@]}"
     uv run --no-sync python - "$SPLITS" "$ARM0" "${DRUGS_ALL[@]}" <<'EOF'
 import sys
-import pandas as pd
+from bacpredict.engine.splits.load_splits import load_split_ids, load_splits
 mine, base, *drugs = sys.argv[1:]
 bad = 0
+print(f"{'drug':<24}{'arm 0':>8}{'here':>8}{'train':>8}{'valid':>7}{'hold':>7}{'hold_st':>9}  verdict")
 for d in drugs:
-    a = pd.read_csv(f"{base}/{d}_split.csv", dtype=str)
-    b = pd.read_csv(f"{mine}/{d}_split.csv", dtype=str)
-    b = b[b["species"] == "paeruginosa"].reset_index(drop=True)
-    a = a[a["species"] == "paeruginosa"].reset_index(drop=True)
-    same = a.equals(b)
-    bad += not same
-    print(f"{d:<24}{'identical' if same else 'DIFFERENT'}  PsA rows {len(a)} vs {len(b)}")
-print("holdout pairing: PASS" if not bad else "holdout pairing: FAIL")
+    a_lab, a_tr, a_va, a_ho = load_splits(f"{base}/{d}_split.csv")
+    b_lab, b_tr, b_va, b_ho = load_splits(f"{mine}/{d}_split.csv")
+    a_st, b_st = (load_split_ids(f"{p}/{d}_split.csv", "holdout_st") for p in (base, mine))
+    # this arm adds Acinetobacter to TRAIN only, so train is a superset and the other three must be equal sets.
+    # Labels are compared on the genomes both hold, by value: a label that changed is a relabel, not a re-split
+    pa = set(a_lab)
+    why = []
+    if not set(a_tr) <= set(b_tr):
+        why.append(f"{len(set(a_tr) - set(b_tr))} of arm 0's train genomes are not train here")
+    if set(b_tr) & pa != set(a_tr):
+        why.append(f"train holds {len(set(b_tr) & pa - set(a_tr))} PsA genome(s) arm 0 does not")
+    for name, x, y in (("validate", a_va, b_va), ("holdout", a_ho, b_ho), ("holdout_st", a_st, b_st)):
+        if set(x) != set(y):
+            why.append(f"{name} differs by {len(set(x) ^ set(y))} genome(s)")
+    moved = [s for s in pa & set(b_lab) if a_lab[s] != b_lab[s]]
+    if moved:
+        why.append(f"{len(moved)} label(s) differ, e.g. {moved[:3]}")
+    bad += bool(why)
+    print(f"{d:<24}{len(a_lab):>8}{len(b_lab):>8}{len(b_tr):>8}{len(b_va):>7}{len(b_ho):>7}{len(b_st):>9}  "
+          f"{'identical' if not why else 'FAIL: ' + '; '.join(why)}")
+print("\nholdout pairing: PASS" if not bad else "\nholdout pairing: FAIL")
 sys.exit(1 if bad else 0)
 EOF
     ;;
@@ -316,6 +345,8 @@ submit)
     array_repo=${ARRAY_REPO:?set ARRAY_REPO to a detached worktree at the SHA to run (see the header)}
     same_array_code "$array_repo"
     need_tables "${DRUGS_ALL[@]}"
+    # the pairing is the whole premise of this arm, so it gates the submission rather than sitting in a runbook
+    bash "$0" check-holdout-identical || { echo "refusing to submit: the PsA rows are not arm 0's"; exit 1; }
     no_live $JOB_NAME
     for d in "${DRUGS_ALL[@]}"; do
         [[ ! -e $MODELS/$d ]] || { echo "$MODELS/$d exists: move it aside (or set ONLY to the drugs still to run)"; exit 1; }
