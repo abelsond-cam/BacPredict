@@ -1,8 +1,18 @@
 # BacPredict — project state
 
-> **Last verified: 2026-12-01 @ `1fcbd63`** (`main`).
+> **Last verified: 2026-12-04 @ `9c7f94a`** (`main`).
 >
-> **Verification scope, this pass (2026-12-01): §3.9's CLSI relabel and CP-A decisions only.** The CLSI M100-Ed32
+> **Verification scope, this pass (2026-12-04): § 3.8's Pseudomonadales arm status only — live SLURM and
+> on-disk state, no re-verification of any number elsewhere.** Checked directly: `sacct`/`squeue` for arrays
+> `42441702` (Stage A, COMPLETED 00:40:20 exit 0), `42460124` (Stage C, six tasks cancelled 12-04, four
+> running) and `42329768` (the PsA-only comparator, **10/10 COMPLETED**, all ten `results.json` present);
+> Stage B's loss history through the script's own `overfit` stage; the per-split species composition of
+> `pseudomonadales_random_holdout/splits/meropenem_split.csv`; the existence and step of every cancelled task's
+> resume checkpoint; and `save_steps`/`save_total_limit`/`_refuse_mismatched_resume` in `finetune_amr.py`.
+> The `eval_auroc` figures recorded in § 3.8 are **validation, mid-training** — read off the array's own logs,
+> not from any checkpoint, and not holdout numbers. Nothing in §§ 3.1-3.7 or 3.9 was re-read.
+>
+> **Verification scope, previous pass (2026-12-01): §3.9's CLSI relabel and CP-A decisions only.** The CLSI M100-Ed32
 > label build of the PsA v2 tests, its flips against the EUCAST labels of record, and ARDaP's calls scored under each
 > standard (`paeruginosa_cabbage_v2/labels_clsi_m100_ed32/{,comparison/}`). Today's code rebuilt the EUCAST labels of
 > record cell for cell, and an independent `verifier` (fresh code from the rule's definition, raw test columns; it
@@ -3957,8 +3967,20 @@ silently comparing different sets.
   Pseudomonadales genomes of which *P. aeruginosa* 8,418 and *A. baumannii* 7,157 are 97 %; the remaining **648
   across 54 species** (*A. pittii* 155, *Pseudomonas* sp. 123, then 5-30 each) would each need their own published
   breakpoint table.
-- **Stage A submitted** as `42441702` (GPU ×1, mem 250G, 32 cores, wall 1 h, `ampere`/`floto-sl2-gpu`), writing
-  `models/censored_interval/smoke/20261203_133617/ciprofloxacin`. Stage B follows from its loss history.
+- **Stage A `42441702` COMPLETED** 00:40:20, exit 0 (GPU ×1, mem 250G, 32 cores, wall 1 h,
+  `ampere`/`floto-sl2-gpu`), writing `models/censored_interval/smoke/20261203_133617/ciprofloxacin`. It spent
+  ~14 h pending and only ran *after* Stage C had been submitted, on David's explicit instruction
+  (2026-12-03: *"PLEASE ENSURE THE ARRAY IS SUBMITTED"*) — so Stage C went out ungated. Recorded as a deviation
+  from § 0.2, not a precedent.
+- **Stage B is a FAIL on the script's threshold and a PASS on its substance — the threshold is BCE-era.** From
+  `42441702`'s loss history: train loss 37.86 (step 1) → min 0.1973 → last 0.4992 (step 200/200), and
+  `eval AUROC (validate = train = holdout) 1.000`. The gate asserts `last train loss ≤ 0.1`, which **cannot be
+  met by this objective at any quality of fit**: the censored-MIC NLL of an *exact* MIC — a one-dilution-wide
+  interval in log2 space — bottoms out at `−log(Φ(1)−Φ(−1)) = 0.3817` at σ = 0.5, while a censored (`≤`/`≥`)
+  cell is a half-line whose NLL → 0. A mixed panel therefore floors between ~0.2 and ~0.5, which is what was
+  observed. The model memorises 10 genomes perfectly, which is what Stage B actually asks. ⚠ **The threshold
+  was NOT changed** — moving a gate to make it pass is David's call, and the binary arms still want 0.1; the
+  fix, if taken, is to make it objective-aware.
 - **The wall will be 24 h, not 33 h, and that is a risk taken deliberately.** The PsA-only counterpart of this
   exact arm runs at 18 h. This arm has ~2.2× the cells per epoch (**4,686 ATM to 10,620 MEM**, against its
   4,030-4,822), which costs wall *only* if time-to-best is epoch-like rather than step-like — unsettled, since
@@ -3968,12 +3990,40 @@ silently comparing different sets.
   MIC driver records four 35 h asks given start estimates a day out while the same jobs at 12 h started within
   five minutes) and because a TIMEOUT is recoverable: `--resume-from-checkpoint` preserves the early-stopping
   counter. ⚠ Do not rely on that resume — it is one resubmission and another full queue wait.
-- **Next.** Stage B off `42441702` → `submit` (which runs `check-holdout-identical` itself and refuses on a
-  failure, so Stage C cannot go out on unverified splits) → `collect` → `compare` against
-  `psaonly_mic/models/censored_interval/<drug>/`. Descriptive only: one seed per arm on one holdout draw, so a
-  per-drug difference is a reading, not an effect, and a marginal one is answered with further seeds. AUROC is the
-  R/S read-out of a model trained on the MIC likelihood; the MIC-scale metrics sit beside it in each
-  `results.json` and are what arm B is actually for.
+- **Stage C is array `42460124`, submitted 2026-12-03 and started ~04:44 on 12-04 after ~14 h pending** (10
+  tasks, GPU ×1, mem 250G, 32 cores, wall 24 h, `ampere`/`floto-sl2-gpu`; split tables md5-pinned,
+  `split_manifest.json ef02851171d57a90e73398b26f062910`). `submit` ran `check-holdout-identical` itself and it
+  PASSED on all ten drugs, so the splits were verified even though Stage B was not read first.
+- **⛔ SIX OF THE TEN WERE CANCELLED at ~08:45 on 2026-12-04, four left to finish.** David's call, to hold
+  fair-share and GPU budget for the integrated-gradients attribution work (another agent's) before the cluster
+  closes: *"I'd leave the others off, just to be careful we don't lock ourselves out."* **Still running:**
+  ceftazidime (task 2) · ciprofloxacin (3) · meropenem (4) · tobramycin (5), due ~04:45 on 12-05.
+  **Cancelled:** amikacin (0) · cefepime (1) · imipenem (6) · levofloxacin (7) · piperacillin-tazobactam (8) ·
+  aztreonam (9). All six hold a **resumable** checkpoint at steps 3,000–4,000 — `save_steps = eval_steps = 250`
+  (~16 min of compute) and `save_total_limit = 1`. A resume must pass the *same* `--early-stopping-patience`
+  and `--early-stopping-threshold` or `_refuse_mismatched_resume` (`finetune_amr.py:551`) hard-fails it rather
+  than silently restarting patience at 0. **So this arm will report four drugs, not ten**, unless the six are
+  resumed — ~120 GPU-h, affordable on budget, gated on queue time, not hours.
+- **Splits are PsA-only on every evaluated partition** — verified off `meropenem_split.csv`: train 5,798
+  *acinetobacter* + 4,823 *paeruginosa* · validate 1,203 PsA · holdout 1,507 PsA · holdout_st 207 PsA. So the
+  arm asks "does adding *A. baumannii* to **train** improve **PsA** prediction?" and says nothing about
+  generalising to an unseen *Acinetobacter* clone — there is no *Acinetobacter* zero-shot ST by construction.
+- **⚠ The only numbers so far are VALIDATION, mid-training, and validate does double duty** (it drives early
+  stopping *and* σ is re-fitted on it at the selected checkpoint), so treat them as optimistic and as progress
+  indicators, **not results**. At ~3.5 h / 10-14 evals, `eval_auroc` read off
+  `/rds/user/dca36/hpc-work/logs/pseudo-mic-ft_42460124_<task>.out`: IPM 0.894 · TOB 0.891 (best 0.900) ·
+  LVX 0.854 · MEM 0.839 (0.843) · AMK 0.837 · CIP 0.825 · TZP 0.780 (0.788) · FEP 0.753 (0.774) · CAZ 0.739 ·
+  **ATM 0.627 (0.650)**. Six of ten had their best at the latest eval, so nothing had converged.
+  Aztreonam being the floor was **predicted before submission** — *Acinetobacter* contributes only 1,203 of its
+  4,686 train rows and ATM is not used clinically against *A. baumannii*. Consistent with the prediction; the
+  holdout settles it.
+- **Next.** `collect` → `compare` against `psaonly_mic/models/censored_interval/<drug>/` (10/10 complete, all
+  ten `results.json` present — the comparator needs no re-run). Descriptive only: one seed per arm on one
+  holdout draw, so a per-drug difference is a reading, not an effect, and a marginal one is answered with
+  further seeds. AUROC is the R/S read-out of a model trained on the MIC likelihood; the MIC-scale metrics sit
+  beside it in each `results.json` and are what arm B is actually for. ⚠ `holdout_st` (ST155) is the arm's only
+  across-lineage read and is 99–207 genomes per drug — a wide interval, and one drug's reading is worth little
+  alone.
 
 **Numbers of record — two resume defects, found before any job started, fixed at `7c366ba`.** Every
 cross-species drug needs two to four wall segments, so resume is on the critical path rather than a contingency.
