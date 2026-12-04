@@ -1,8 +1,19 @@
 # BacPredict — project state
 
-> **Last verified: 2026-12-04 @ `9c7f94a`** (`main`).
+> **Last verified: 2026-12-04 @ `b7a3e90`** (`main`).
 >
-> **Verification scope, this pass (2026-12-04): § 3.8's Pseudomonadales arm status only — live SLURM and
+> **Verification scope, this pass (2026-12-04, later): § 3.8's Pseudomonadales arm — the first two
+> FINISHED drugs, read from their own `results.json`, plus live state for the two still running.** Checked
+> directly: `sacct` for array `42460124` (tasks 3 and 5 COMPLETED at 11:21:00 and 08:40:50, tasks 2 and 4
+> RUNNING, six CANCELLED); every metric below read out of
+> `pseudomonadales_random_holdout/models/censored_interval/{ciprofloxacin,tobramycin}/results.json` and the
+> comparator's out of `psaonly_mic/models/censored_interval/<drug>/results.json` — **checkpoint-side files, not
+> a panel**; holdout identity between the two arms checked by `n_samples` and `prevalence` agreeing to full
+> printed precision on both the random holdout and `holdout_st`; checkpoint retention and
+> `trainer_state.json` presence for the two running drugs; `mybalance`. The two running drugs' figures remain
+> **validation, mid-training**. Nothing in §§ 3.1-3.7 or 3.9 was re-read.
+>
+> **Verification scope, previous pass (2026-12-04): § 3.8's Pseudomonadales arm status only — live SLURM and
 > on-disk state, no re-verification of any number elsewhere.** Checked directly: `sacct`/`squeue` for arrays
 > `42441702` (Stage A, COMPLETED 00:40:20 exit 0), `42460124` (Stage C, six tasks cancelled 12-04, four
 > running) and `42329768` (the PsA-only comparator, **10/10 COMPLETED**, all ten `results.json` present);
@@ -4017,8 +4028,53 @@ silently comparing different sets.
   Aztreonam being the floor was **predicted before submission** — *Acinetobacter* contributes only 1,203 of its
   4,686 train rows and ATM is not used clinically against *A. baumannii*. Consistent with the prediction; the
   holdout settles it.
-- **Next.** `collect` → `compare` against `psaonly_mic/models/censored_interval/<drug>/` (10/10 complete, all
-  ten `results.json` present — the comparator needs no re-run). Descriptive only: one seed per arm on one
+- **★ FIRST HOLDOUT NUMBERS OF RECORD — two of the four drugs are COMPLETE, and neither shows an effect.**
+  Ciprofloxacin (task 3) finished at 11:21:00 and tobramycin (task 5) at 08:40:50 on 2026-12-04, both by early
+  stopping, not by the wall. Read from
+  `pseudomonadales_random_holdout/models/censored_interval/<drug>/results.json` against
+  `psaonly_mic/models/censored_interval/<drug>/results.json`. **The holdout is provably the same draw in both
+  arms** — `n_samples` and `prevalence` agree to full printed precision on the random holdout (1,393 /
+  0.6331658291457286 and 1,092 / 0.3498168498168498) and on `holdout_st` (123 / 0.618 and 113 / 0.265), and
+  `n_validate` is identical too; only `n_train` differs, which is the manipulation.
+
+  | drug | partition | n | +Acineto | PsA-only | Δ AUROC |
+  |---|---|---:|---:|---:|---:|
+  | ciprofloxacin | random holdout | 1,393 | 0.8460 | 0.8559 | **−0.0098** |
+  | ciprofloxacin | `holdout_st` (ST155) | 123 | 0.7584 | 0.7191 | **+0.0393** |
+  | tobramycin | random holdout | 1,092 | 0.9383 | 0.9321 | **+0.0062** |
+  | tobramycin | `holdout_st` (ST155) | 113 | 0.9100 | 0.9217 | **−0.0117** |
+
+  AUPRC moves the same way and no further: CIP +0.0003 and TOB +0.0095 on the random holdout. Train grew by
+  **+5,168** rows (4,522 → 9,690) for ciprofloxacin and **+2,339** (3,562 → 5,901) for tobramycin.
+  **Reading: no detectable effect in either direction, on either partition, for either drug.** Every Δ is at or
+  inside one standard error of an AUROC on these n (≈ 0.01 on the random holdout, ≈ 0.045 on `holdout_st`), the
+  two drugs disagree in sign on both partitions, and this is **one seed per arm on one holdout draw**. ⚠ Do not
+  report any of these four Δ as a result; the question is whether the remaining drugs move together.
+- **⚠ The operating point moved far more than the ranking did, and only for ciprofloxacin.** Same partition,
+  same threshold (P(R) = Φ(μ/σ) > 0.5, i.e. μ > the breakpoint): +Acineto gives sensitivity 0.861 /
+  specificity 0.552 (CM `[[282,229],[123,759]]`) where PsA-only gives 0.793 / 0.722 (`[[369,142],[183,699]]`)
+  — the pooled model calls **87 more genomes resistant** on an unchanged AUROC. Tobramycin moves the other
+  way and mildly (specificity 0.806 → 0.872). **Hypothesis, not a finding:** pooling a species whose
+  ciprofloxacin MICs sit mostly above its own breakpoint shifts the learned μ scale upward, and the validate
+  re-fit of σ rescales rather than recentres it; tobramycin has a real susceptible *Acinetobacter* fraction
+  and so shifts less. **This is offered for comment and nothing downstream is planned on it** — see
+  [[operating-point-is-not-the-model]] and §0.4's rule that an interim read is data-gathering, not a verdict.
+- **Still running at 16:12 on 12-04, both writing within the minute.** ceftazidime (task 2) at step 10,500 /
+  43 evals, validate AUROC 0.805, best `eval_loss` 5.203 at step 7,500 and the last six rising — **≈ 12 of 15
+  patience spent, so it should early-stop within the hour** (INFERRED from checkpoint retention and the loss
+  trace; `metric_for_best_model` is not echoed in the log). meropenem (task 4) at step 10,750 / 43 evals,
+  validate AUROC 0.897, best `eval_loss` 4.79155 and the latest 4.79245 — **essentially at its best, so its
+  patience is barely spent** and it may use several more hours of the 12:33 left. Both hold two complete
+  checkpoints (latest + best, `trainer_state.json` present). ⚠ If either hits the 24 h wall it writes no
+  `results.json`; the recovery is a resume with the step ceiling just above the current step **writing to a
+  scratch output directory** — never the run's own, which is destructive
+  ([[chained-gpu-runs-need-a-two-link-test]] §6).
+- **Budget is not a constraint here.** `mybalance` 2026-12-04 16:12: `FLOTO-SL2-GPU` **751** of 22,700 GPU-hours
+  available, `FLOTO-SL3-GPU` **3,000** of 9,414. (GPU-**hours** — not core-hours; do not multiply by
+  `billing=32`.)
+- **Next.** `collect` → `compare` once tasks 2 and 4 land, against
+  `psaonly_mic/models/censored_interval/<drug>/` (10/10 complete, all ten `results.json` present — the
+  comparator needs no re-run). Descriptive only: one seed per arm on one
   holdout draw, so a per-drug difference is a reading, not an effect, and a marginal one is answered with
   further seeds. AUROC is the R/S read-out of a model trained on the MIC likelihood; the MIC-scale metrics sit
   beside it in each `results.json` and are what arm B is actually for. ⚠ `holdout_st` (ST155) is the arm's only
