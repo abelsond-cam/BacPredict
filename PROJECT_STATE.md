@@ -1,8 +1,18 @@
 # BacPredict — project state
 
-> **Last verified: 2026-12-05 @ `3b729f4`** (`main`).
+> **Last verified: 2026-12-05 @ `d8d5588`** (`main`).
 >
-> **Verification scope, this pass (2026-12-05): § 3.8's Pseudomonadales arm — all four finished drugs, read
+> **Verification scope, this pass (2026-12-05, later): § 3.8's Pseudomonadales arm — the MIC-scale read-out
+> only.** R², slope, bias, RMSE, essential and absolute agreement, interval coverage and the per-band
+> residuals, all recomputed from `eval_scores.npz` + `<drug>_mic_intervals.csv` by a fresh script using
+> `mic_agreement`'s definitions, for both arms on the paired exact cells; sample identity and observed-MIC
+> identity between arms asserted in code, not assumed; censoring-class composition of each holdout read from
+> the interval tables. **Cross-checked against `mic_arm_metrics_sigma_sweep.csv` row `B05_sigma050`: all
+> seven metrics match to 4 dp on the three drugs that table covers.** Scripts and outputs saved to
+> `~/developer/BacPredict_results/pseudomonadales_random_holdout/mic_scale/`. The AUROC table in this section
+> was NOT recomputed this pass; it carries the previous stamp. Nothing in §§ 3.1-3.7 or 3.9 was re-read.
+>
+> **Verification scope, previous pass (2026-12-05): § 3.8's Pseudomonadales arm — all four finished drugs, read
 > from their own `results.json`.** Checked directly: `sacct` for `42460124` (tasks 2 and 4 COMPLETED exit 0 at
 > 12:38:52 and 12:38:09, with MaxRSS); every AUROC/AUPRC/operating-point figure below read out of
 > `pseudomonadales_random_holdout/models/censored_interval/<drug>/results.json` and the comparator's out of
@@ -4089,15 +4099,67 @@ silently comparing different sets.
   David's laptop. ⚠ **The model weights are NOT off-loaded**: 14 checkpoint dirs remain on RDS at ~2.0 GB each
   (`optimizer.pt` 1.34 GB + `model.safetensors` 668 MB). Weights-only for the four finished drugs would be
   ~2.7 GB; the optimizer state matters only to resume the six cancelled drugs, which is not planned.
-- **Next.** `collect` and `compare` have both been RUN (2026-12-05) and their output is the table above; the
-  arm is complete as scoped. What is *not* done: the MIC-scale read-out. ⚠ **The script's own comment claims
-  "the MIC-scale metrics are in each `results.json` beside it" — that is WRONG.** Each holdout block's
-  `metrics` carries only `auroc`, `auprc`, `sensitivity`, `specificity`, `balanced_accuracy`, `f1`,
-  `confusion_matrix`, `calibration`, `per_class`, `prevalence`, `threshold`. MIC slope and essential agreement
-  must be computed from `eval_scores*.npz` against the interval tables, as the σ sweep did into
-  `psaonly_mic/models/mic_arm_metrics_sigma_sweep.csv`. Since AUROC is only the R/S read-out of a model trained
-  on the MIC likelihood, **the MIC-scale comparison is the one this arm is actually for and it is still
-  outstanding** — and it needs no GPU and no cluster, the npz files being off-loaded already.
+- **★ THE MIC-SCALE READ-OUT — cross-species made the ATTENUATION WORSE on all four drugs, at unchanged
+  correlation.** This is what arm B exists to measure, and it is the opposite of the hoped-for "better
+  accuracy at the extremes". Computed 2026-12-05 on the **paired exact cells** of the random holdout (both
+  arms scored the identical genomes against identical observed MICs — asserted, not assumed), using
+  `mic_agreement`'s own definitions: observed point = interval midpoint `hi − 0.5` in doubling dilutions from
+  each genome's own EUCAST R breakpoint, residual = `μ − obs`, **slope = OLS of the PREDICTION on the
+  OBSERVATION, so attenuation reads as slope < 1**.
+
+  | drug | n_exact | R² PsA-only → +Acineto | **slope** PsA-only → +Acineto | bias | RMSE | EA |
+  |---|---:|---|---|---|---|---|
+  | ceftazidime | 1,010 | 0.4152 → 0.4047 | **0.6205 → 0.4263 (−0.194)** | +0.41 → +0.23 | 1.96 → 1.80 | 0.607 → 0.608 |
+  | ciprofloxacin | 769 | 0.4373 → 0.4574 | **0.6519 → 0.5179 (−0.134)** | −0.12 → +0.36 | 2.13 → 1.96 | 0.592 → 0.580 |
+  | meropenem | 827 | 0.5663 → 0.5590 | **0.7679 → 0.7334 (−0.035)** | −0.56 → −0.08 | 1.89 → 1.78 | 0.628 → 0.670 |
+  | tobramycin | 453 | 0.5333 → 0.5006 | **0.6590 → 0.6029 (−0.056)** | +0.76 → +0.45 | 1.93 → 1.87 | 0.603 → 0.614 |
+  | **mean** | | 0.4880 → 0.4804 | **0.6748 → 0.5701 (−0.105)** | | 1.98 → 1.85 | 0.607 → 0.618 |
+
+  **Slope falls on 4 of 4. R² is flat (−0.008 mean). RMSE improves on 4 of 4 and essential agreement on 3 of
+  4.** That combination *is* shrinkage: pulling predictions toward the centre lowers squared error and raises
+  near-miss agreement while destroying the MIC scale — precisely the failure `mic_agreement`'s docstring warns
+  a correlation-without-slope report would hide. ⚠ **On ceftazidime the pooled arm's slope (0.4263) is now
+  WORSE than the point-imputed MSE baseline `A_mse_point` (0.5279)**, i.e. it gives up more than the censored
+  likelihood was introduced to win. Interval coverage (the one figure every cell contributes to) moves 2 up /
+  2 down: CAZ −0.041, CIP −0.051, MEM +0.009, TOB +0.014.
+- **⚠ R² of the PsA-only arm B is 0.42-0.57 (mean 0.49), NOT ~0.65.** The ≈ 0.65 figure of record is
+  **essential agreement** (0.6536 mean over five drugs in the σ sweep, §6 decision 2026-11-29); `pearson_r`
+  itself is 0.64-0.75. R² has never been a number of record for this arm. Flagged because the gap between
+  "R² ≈ 0.65" and "R² ≈ 0.49" changes what counts as healthy.
+- **Where the error lives, by observed MIC band** (full table:
+  `~/developer/BacPredict_results/pseudomonadales_random_holdout/mic_scale/mic_extremes.txt`). The pooled
+  arm's gain is concentrated **near the breakpoint** and **both tails get worse on most drugs** — consistent
+  with the slope drop. Residual (μ − obs; negative = under-calling) in the top band, PsA-only → +Acineto:
+  CAZ > +4 (n = 48) −0.35 → −1.52 · TOB > +4 (n = 31) −1.33 → −2.14 · CIP > +4 (n = 133) −1.06 → −1.15 ·
+  MEM > +4 (n = 7) −1.83 → −2.17. In the bottom band it over-calls more: MEM ≤ −4 (n = 194) +0.18 → +0.77,
+  CIP −4..−2 (n = 81) +1.54 → +2.61. The middle bands (−2..+2) improve on every drug.
+- **⛔ CAVEAT THAT BOUNDS ALL OF THE ABOVE: the MIC-scale metrics see only 41-69 % of each holdout, and what
+  they cannot see is the extremes.** Censoring classes of the holdout cells — CAZ exact 68.6 % / right 12.8 %
+  / bare 14.3 % / left 4.1 %; CIP 55.2 / 23.0 / 13.9 / 7.8; MEM 54.9 / 21.9 / 14.7 / 8.5; TOB 41.5 / 19.4 /
+  15.7 / 23.4. **A right-censored cell (≥ X) is a highly resistant isolate with no point MIC**, so the most
+  extreme genomes are exactly the ones excluded from R², slope, bias and RMSE; `bare` cells have no MIC at
+  all. The extremes question is therefore answered **on the non-censored subset only**, which understates it.
+  `interval_coverage` is the only figure that uses every cell.
+- **Hypothesis offered, nothing planned on it.** David's reading (2026-12-05): *"Acinetobacter is much more
+  resistant than most PsA so the shift in operating points makes sense. Pulled by that."* The bias shifts
+  support that **for two of four drugs and reverse for the other two** — CIP +0.48 and MEM +0.48 (pooled arm
+  predicts higher MICs, and both call more genomes resistant), but CAZ −0.19 and TOB −0.32 (lower, and both
+  call fewer). **The direction of the operating-point shift tracks the direction of the MIC-scale bias shift
+  exactly, drug for drug.** So the mechanism is not "*Acinetobacter* is more resistant, so everything shifts
+  up"; it would have to be per-drug, tracking where *A. baumannii*'s MIC distribution for that drug sits
+  relative to **PsA's** breakpoint after `mic_intervals.py` shifts each species by its own. ⚠ **Untested** —
+  the *Acinetobacter* train-row MIC distributions have not been read. That is the obvious next measurement and
+  it needs no GPU and no cluster.
+- **Verification.** Every figure above was recomputed here from `eval_scores.npz` + the interval tables by a
+  fresh script, then cross-checked against `psaonly_mic/models/mic_arm_metrics_sigma_sweep.csv` row
+  `B05_sigma050` — which `collect_mic_arms` produced. **All seven metrics match to 4 dp on all three drugs
+  present** (R² from its `pearson_r`, slope, bias, RMSE, EA, AA, interval coverage), so the pooled arm's
+  numbers come from an identical code path. ⚠ `collect_mic_arms` itself could not be run — it hangs on import
+  on the login node (twice, >5 min, under `uv run` and under the venv python directly); not diagnosed.
+- **Next — for David to direct.** `collect` and `compare` are RUN and the arm is complete as scoped. The
+  measurement that would test the hypothesis above is the *Acinetobacter* train-row MIC distribution per drug
+  against PsA's breakpoint; it is cheap and local. **Nothing is planned or started** — §0.4: gather, surface,
+  hypothesise, then ask.
 
 **Numbers of record — two resume defects, found before any job started, fixed at `7c366ba`.** Every
 cross-species drug needs two to four wall segments, so resume is on the critical path rather than a contingency.
