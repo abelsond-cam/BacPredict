@@ -1,8 +1,18 @@
 # BacPredict — project state
 
-> **Last verified: 2026-12-04 @ `b7a3e90`** (`main`).
+> **Last verified: 2026-12-05 @ `3b729f4`** (`main`).
 >
-> **Verification scope, this pass (2026-12-04, later): § 3.8's Pseudomonadales arm — the first two
+> **Verification scope, this pass (2026-12-05): § 3.8's Pseudomonadales arm — all four finished drugs, read
+> from their own `results.json`.** Checked directly: `sacct` for `42460124` (tasks 2 and 4 COMPLETED exit 0 at
+> 12:38:52 and 12:38:09, with MaxRSS); every AUROC/AUPRC/operating-point figure below read out of
+> `pseudomonadales_random_holdout/models/censored_interval/<drug>/results.json` and the comparator's out of
+> `psaonly_mic/…` — **checkpoint-side files, not a panel**; holdout identity between arms checked by
+> `n_samples` and `prevalence` to full printed precision on both partitions for all four drugs; the arm's own
+> `collect` and `compare` stages re-run and their Δ independently reproduced by hand from the same files
+> (they agree to the printed 3 dp); the absence of MIC-scale metrics in `results.json` checked against the
+> metrics keys. Nothing in §§ 3.1-3.7 or 3.9 was re-read.
+>
+> **Verification scope, previous pass (2026-12-04, later): § 3.8's Pseudomonadales arm — the first two
 > FINISHED drugs, read from their own `results.json`, plus live state for the two still running.** Checked
 > directly: `sacct` for array `42460124` (tasks 3 and 5 COMPLETED at 11:21:00 and 08:40:50, tasks 2 and 4
 > RUNNING, six CANCELLED); every metric below read out of
@@ -4019,7 +4029,7 @@ silently comparing different sets.
   *acinetobacter* + 4,823 *paeruginosa* · validate 1,203 PsA · holdout 1,507 PsA · holdout_st 207 PsA. So the
   arm asks "does adding *A. baumannii* to **train** improve **PsA** prediction?" and says nothing about
   generalising to an unseen *Acinetobacter* clone — there is no *Acinetobacter* zero-shot ST by construction.
-- **⚠ The only numbers so far are VALIDATION, mid-training, and validate does double duty** (it drives early
+- **~~⚠ The only numbers so far are VALIDATION, mid-training~~ — SUPERSEDED 2026-12-05 by the holdout table below, for the four drugs that finished; kept because the other six have nothing else. Validate does double duty** (it drives early
   stopping *and* σ is re-fitted on it at the selected checkpoint), so treat them as optimistic and as progress
   indicators, **not results**. At ~3.5 h / 10-14 evals, `eval_auroc` read off
   `/rds/user/dca36/hpc-work/logs/pseudo-mic-ft_42460124_<task>.out`: IPM 0.894 · TOB 0.891 (best 0.900) ·
@@ -4028,58 +4038,66 @@ silently comparing different sets.
   Aztreonam being the floor was **predicted before submission** — *Acinetobacter* contributes only 1,203 of its
   4,686 train rows and ATM is not used clinically against *A. baumannii*. Consistent with the prediction; the
   holdout settles it.
-- **★ FIRST HOLDOUT NUMBERS OF RECORD — two of the four drugs are COMPLETE, and neither shows an effect.**
-  Ciprofloxacin (task 3) finished at 11:21:00 and tobramycin (task 5) at 08:40:50 on 2026-12-04, both by early
-  stopping, not by the wall. Read from
+- **★ HOLDOUT NUMBERS OF RECORD — all four drugs COMPLETE, and adding *Acinetobacter* to train did not
+  help.** Array `42460124` tasks 2/3/4/5 all COMPLETED exit 0 (12:38:52 · 11:21:00 · 12:38:09 · 08:40:50),
+  every one by **early stopping, not the wall**, so none was cut short. Read from
   `pseudomonadales_random_holdout/models/censored_interval/<drug>/results.json` against
   `psaonly_mic/models/censored_interval/<drug>/results.json`. **The holdout is provably the same draw in both
-  arms** — `n_samples` and `prevalence` agree to full printed precision on the random holdout (1,393 /
-  0.6331658291457286 and 1,092 / 0.3498168498168498) and on `holdout_st` (123 / 0.618 and 113 / 0.265), and
-  `n_validate` is identical too; only `n_train` differs, which is the manipulation.
+  arms** — `n_samples` and `prevalence` agree to full printed precision on *both* partitions for all four
+  drugs, and `n_validate` is identical; only `n_train` differs, which is the manipulation. Collected to
+  `…/censored_interval/holdout_metrics.csv`, whose `all` and `paeruginosa` rows are identical — confirming
+  again that every scored genome is PsA.
 
-  | drug | partition | n | +Acineto | PsA-only | Δ AUROC |
-  |---|---|---:|---:|---:|---:|
-  | ciprofloxacin | random holdout | 1,393 | 0.8460 | 0.8559 | **−0.0098** |
-  | ciprofloxacin | `holdout_st` (ST155) | 123 | 0.7584 | 0.7191 | **+0.0393** |
-  | tobramycin | random holdout | 1,092 | 0.9383 | 0.9321 | **+0.0062** |
-  | tobramycin | `holdout_st` (ST155) | 113 | 0.9100 | 0.9217 | **−0.0117** |
+  | drug | n_train (PsA-only → +Acineto) | random holdout: PsA-only → +Acineto | Δ | ST155 zero-shot: PsA-only → +Acineto | Δ |
+  |---|---|---|---:|---|---:|
+  | ceftazidime | 4,658 → 9,107 | 0.8421 → 0.8257 | **−0.0164** | 0.6066 → 0.6029 | −0.0037 |
+  | ciprofloxacin | 4,522 → 9,690 | 0.8559 → 0.8460 | **−0.0098** | 0.7191 → 0.7584 | **+0.0393** |
+  | meropenem | 4,822 → 10,620 | 0.8994 → 0.8913 | **−0.0082** | 0.7934 → 0.7894 | −0.0040 |
+  | tobramycin | 3,562 → 5,901 | 0.9321 → 0.9383 | **+0.0062** | 0.9217 → 0.9100 | −0.0116 |
+  | **mean** | | | **−0.0070** | | **+0.0050** |
 
-  AUPRC moves the same way and no further: CIP +0.0003 and TOB +0.0095 on the random holdout. Train grew by
-  **+5,168** rows (4,522 → 9,690) for ciprofloxacin and **+2,339** (3,562 → 5,901) for tobramycin.
-  **Reading: no detectable effect in either direction, on either partition, for either drug.** Every Δ is at or
-  inside one standard error of an AUROC on these n (≈ 0.01 on the random holdout, ≈ 0.045 on `holdout_st`), the
-  two drugs disagree in sign on both partitions, and this is **one seed per arm on one holdout draw**. ⚠ Do not
-  report any of these four Δ as a result; the question is whether the remaining drugs move together.
-- **⚠ The operating point moved far more than the ranking did, and only for ciprofloxacin.** Same partition,
-  same threshold (P(R) = Φ(μ/σ) > 0.5, i.e. μ > the breakpoint): +Acineto gives sensitivity 0.861 /
-  specificity 0.552 (CM `[[282,229],[123,759]]`) where PsA-only gives 0.793 / 0.722 (`[[369,142],[183,699]]`)
-  — the pooled model calls **87 more genomes resistant** on an unchanged AUROC. Tobramycin moves the other
-  way and mildly (specificity 0.806 → 0.872). **Hypothesis, not a finding:** pooling a species whose
-  ciprofloxacin MICs sit mostly above its own breakpoint shifts the learned μ scale upward, and the validate
-  re-fit of σ rescales rather than recentres it; tobramycin has a real susceptible *Acinetobacter* fraction
-  and so shifts less. **This is offered for comment and nothing downstream is planned on it** — see
-  [[operating-point-is-not-the-model]] and §0.4's rule that an interim read is data-gathering, not a verdict.
-- **Still running at 16:12 on 12-04, both writing within the minute.** ceftazidime (task 2) at step 10,500 /
-  43 evals, validate AUROC 0.805, best `eval_loss` 5.203 at step 7,500 and the last six rising — **≈ 12 of 15
-  patience spent, so it should early-stop within the hour** (INFERRED from checkpoint retention and the loss
-  trace; `metric_for_best_model` is not echoed in the log). meropenem (task 4) at step 10,750 / 43 evals,
-  validate AUROC 0.897, best `eval_loss` 4.79155 and the latest 4.79245 — **essentially at its best, so its
-  patience is barely spent** and it may use several more hours of the 12:33 left. Both hold two complete
-  checkpoints (latest + best, `trainer_state.json` present). ⚠ If either hits the 24 h wall it writes no
-  `results.json`; the recovery is a resume with the step ceiling just above the current step **writing to a
-  scratch output directory** — never the run's own, which is destructive
-  ([[chained-gpu-runs-need-a-two-link-test]] §6).
-- **Budget is not a constraint here.** `mybalance` 2026-12-04 16:12: `FLOTO-SL2-GPU` **751** of 22,700 GPU-hours
-  available, `FLOTO-SL3-GPU` **3,000** of 9,414. (GPU-**hours** — not core-hours; do not multiply by
-  `billing=32`.)
-- **Next.** `collect` → `compare` once tasks 2 and 4 land, against
-  `psaonly_mic/models/censored_interval/<drug>/` (10/10 complete, all ten `results.json` present — the
-  comparator needs no re-run). Descriptive only: one seed per arm on one
-  holdout draw, so a per-drug difference is a reading, not an effect, and a marginal one is answered with
-  further seeds. AUROC is the R/S read-out of a model trained on the MIC likelihood; the MIC-scale metrics sit
-  beside it in each `results.json` and are what arm B is actually for. ⚠ `holdout_st` (ST155) is the arm's only
-  across-lineage read and is 99–207 genomes per drug — a wide interval, and one drug's reading is worth little
-  alone.
+  **Random holdout: worse on 3 of 4, mean −0.70 pp**, range −1.64 to +0.62 pp. AUPRC agrees in sign on the
+  same three (−0.0116 · +0.0003 · −0.0052 · +0.0095). **ST155 zero-shot: worse on 3 of 4 as well**; its
+  positive mean is carried entirely by ciprofloxacin's +0.0393, and at n = 113–207 one drug's reading is worth
+  little alone. **Reading: no benefit, and a small consistent cost on the partition with the statistical power.**
+  The per-drug Δ are all at or inside one SE (≈ 0.01 random holdout, ≈ 0.03–0.05 on ST155); what is suggestive
+  is the *sign consistency*, not any single number — and three of four sharing a sign has a one-in-four chance
+  under pure noise, so it is weak. ⚠ **One seed per arm on one holdout draw.** The pre-registered answer to a
+  marginal difference is further seeds, not a wider interval on this one.
+- **⚠ The operating point moved more than the ranking did, and in both directions.** Same partition, same
+  threshold (P(R) = Φ(μ/σ) > 0.5, i.e. μ above the breakpoint). Ciprofloxacin: +Acineto gives
+  sensitivity 0.861 / specificity 0.552 (CM `[[282,229],[123,759]]`) where PsA-only gives 0.793 / 0.722
+  (`[[369,142],[183,699]]`) — **87 more genomes called resistant on an essentially unchanged AUROC**, and
+  balanced accuracy falls 0.757 → 0.706. Tobramycin moves the *other* way and gains: 0.806 → 0.872 specificity,
+  balanced accuracy 0.852 → 0.880. Ceftazidime loses sensitivity (0.767 → 0.699) and meropenem barely moves.
+  The re-fitted σ drops in every drug (e.g. TOB 2.403 → 2.095, CAZ 2.159 → 2.031). **Hypothesis, not a finding:**
+  pooling a species shifts where the learned μ sits relative to the PsA breakpoint, and the validate re-fit of
+  σ rescales rather than recentres — so the direction should track whether the added species' MICs for that
+  drug sit mostly above or below its own breakpoint. **Offered for comment; nothing downstream is planned on
+  it.** See [[operating-point-is-not-the-model]] and §0.4.
+- **⚠ Six drugs are NOT in this arm** — amikacin, cefepime, imipenem, levofloxacin, piperacillin-tazobactam,
+  aztreonam, cancelled on 12-04 (David's call, to hold GPU for attribution). `compare` prints them as
+  `no results.json`. **So the mean above is over four drugs chosen by which happened to be left running, not by
+  any design criterion**, and the four are not a random sample of the ten — they are the four with the lowest
+  task indices among the survivors. Treat the mean as a summary of these four, not an estimate for the panel.
+- **Budget was never the binding constraint.** `mybalance` 2026-12-04: `FLOTO-SL2-GPU` **751** of 22,700
+  GPU-hours available, `FLOTO-SL3-GPU` **3,000** of 9,414. (GPU-**hours** — not core-hours; do not multiply by
+  `billing=32`.) Peak RSS was 112 GB (CAZ) and 81 GB (MEM) against `--mem=250G`.
+- **Off-loaded before the cluster closes.** All four drugs' `results.json`, `mic_sigma.json`,
+  `eval_scores{,_holdout_st,_validate}.npz` and `trainer_state.json`, plus `holdout_metrics.csv` — 25 files,
+  2.61 MB — copied to `~/developer/BacPredict_results/pseudomonadales_random_holdout/censored_interval/` on
+  David's laptop. ⚠ **The model weights are NOT off-loaded**: 14 checkpoint dirs remain on RDS at ~2.0 GB each
+  (`optimizer.pt` 1.34 GB + `model.safetensors` 668 MB). Weights-only for the four finished drugs would be
+  ~2.7 GB; the optimizer state matters only to resume the six cancelled drugs, which is not planned.
+- **Next.** `collect` and `compare` have both been RUN (2026-12-05) and their output is the table above; the
+  arm is complete as scoped. What is *not* done: the MIC-scale read-out. ⚠ **The script's own comment claims
+  "the MIC-scale metrics are in each `results.json` beside it" — that is WRONG.** Each holdout block's
+  `metrics` carries only `auroc`, `auprc`, `sensitivity`, `specificity`, `balanced_accuracy`, `f1`,
+  `confusion_matrix`, `calibration`, `per_class`, `prevalence`, `threshold`. MIC slope and essential agreement
+  must be computed from `eval_scores*.npz` against the interval tables, as the σ sweep did into
+  `psaonly_mic/models/mic_arm_metrics_sigma_sweep.csv`. Since AUROC is only the R/S read-out of a model trained
+  on the MIC likelihood, **the MIC-scale comparison is the one this arm is actually for and it is still
+  outstanding** — and it needs no GPU and no cluster, the npz files being off-loaded already.
 
 **Numbers of record — two resume defects, found before any job started, fixed at `7c366ba`.** Every
 cross-species drug needs two to four wall segments, so resume is on the critical path rather than a contingency.
