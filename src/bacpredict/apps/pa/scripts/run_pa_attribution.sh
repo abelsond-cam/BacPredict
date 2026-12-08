@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Integrated-gradients attribution of the rung-2 P. aeruginosa fine-tunes on the pseudogene-inclusive store,
-# PROJECT_STATE §3.9 Track D. From a CSD3 login node, run from a detached worktree at the SHA to run (ARRAY_REPO, the
-# shared .venv linked):
+# PROJECT_STATE §3.9 Track D. From a CSD3 or EBI Codon login node, run from a detached worktree at the SHA to run
+# (ARRAY_REPO, the shared .venv linked):
 #
 #   ARRAY_REPO=<worktree> bash src/bacpredict/apps/pa/scripts/run_pa_attribution.sh <stage> [drug ...]
 #
@@ -26,6 +26,9 @@
 #   baseline/cohort_mean_protein_union8.{pt,json}   <drug>_ig_fp32/<Sample>_attribution.parquet + shard manifests
 #   smoke/ciprofloxacin_ig_fp32/
 # Overrides: PA_ESM_DIR, PA_PARQUET_DIR, PA_MODELS, PA_ATTR_OUT, PA_ATTR_LOGS, PA_ATTR_SHARDS, PA_ATTR_TIME, PA_SMOKE_N.
+# Cluster: BACPREDICT_{GPU,CPU}_{ACCOUNT,PARTITION}, BACPREDICT_GPU_GRES, BACPREDICT_LOGS — CSD3's when unset; Codon's
+# profile (~/.bashrc.d/codon_env.sh) sets them. A partition variable set but EMPTY drops --partition: Codon's submit
+# plugin refuses any partition named *gpu* and routes a --gres job itself (short_gpu if <= 4 h, else gpu).
 set -euo pipefail
 
 ROOT=${BACPREDICT_AMR_ROOT:-$HOME/rds/rds-floto-bacterial-4k08a2yyQLw/david/amr_prediction}
@@ -34,7 +37,11 @@ PARQ=${PA_PARQUET_DIR:-$ROOT/processed/protein_sequences_with_pseudogenes}
 MODELS=${PA_MODELS:-$ROOT/processed/cross_species_psaonly_v2/models}
 OUT=${PA_ATTR_OUT:-$ROOT/processed/paeruginosa_cabbage_v2/attribution}
 BASELINE=$OUT/baseline/cohort_mean_protein_union8.pt
-LOGS=${PA_ATTR_LOGS:-/rds/user/dca36/hpc-work/logs}
+LOGS=${PA_ATTR_LOGS:-${BACPREDICT_LOGS:-/rds/user/dca36/hpc-work/logs}}
+GPU_PARTITION=${BACPREDICT_GPU_PARTITION-ampere} CPU_PARTITION=${BACPREDICT_CPU_PARTITION-icelake-himem}
+GPU_FLAGS=(--account="${BACPREDICT_GPU_ACCOUNT:-FLOTO-SL2-GPU}" ${GPU_PARTITION:+--partition="$GPU_PARTITION"}
+           --gres="${BACPREDICT_GPU_GRES:-gpu:1}")
+CPU_FLAGS=(--account="${BACPREDICT_CPU_ACCOUNT:-FLOTO-PROJECT-K-SL2-CPU}" ${CPU_PARTITION:+--partition="$CPU_PARTITION"})
 SHARDS=${PA_ATTR_SHARDS:-10}
 DRUGS=(amikacin tobramycin ciprofloxacin meropenem imipenem piperacillin-tazobactam ceftazidime cefepime)
 TASK=src/bacpredict/apps/pa/scripts/pa_attribution_task.sh
@@ -97,7 +104,7 @@ baseline)
     mkdir -p "$OUT/baseline"
     # mem: one genome's tensor at a time (~8,000 × 960 fp32 ≈ 30 MB) plus the running sum; 2 himem cores = 13.5 GB.
     # time: ~1,225 .pt reads from RDS, minutes; a short job, so ~1.5× a 20-minute guess.
-    submit CPU --account=FLOTO-PROJECT-K-SL2-CPU --partition=icelake-himem --cpus-per-task=2 --mem=12G \
+    submit CPU "${CPU_FLAGS[@]}" --cpus-per-task=2 --mem=12G \
         --time=00:30:00 --job-name=pa-attr-baseline --chdir="$OUT/baseline" \
         --output="$LOGS/%x-%j.out" --error="$LOGS/%x-%j.out" \
         --export="$(common "$ar"),MODE=baseline" "$ar/$TASK"
@@ -109,7 +116,7 @@ smoke)
     # time: TB measured 162 s/genome at ~4,000 proteins; PsA genomes run to ~6,400, so ~4-7 min each, four of them,
     # plus the model load: ~35 min, ×1.5. mem: as run_gene_attribution.sh (the model sits on the GPU).
     # --nodes=1 --ntasks=1 are required: CSD3's site filter refuses a sub-node GPU job that leaves the node count open.
-    submit "GPU x1" --account=FLOTO-SL2-GPU --partition=ampere --nodes=1 --ntasks=1 --gres=gpu:1 --cpus-per-task=8 \
+    submit "GPU x1" "${GPU_FLAGS[@]}" --nodes=1 --ntasks=1 --cpus-per-task=8 \
         --mem=32G --time=00:50:00 --job-name=pa-attr-smoke --chdir="$out" \
         --output="$LOGS/%x-%j.out" --error="$LOGS/%x-%j.out" \
         --export="$(common "$ar"),MODE=ig,DRUG=ciprofloxacin,CHECKPOINT=$MODELS/ciprofloxacin,OUT_DIR=$out,LIMIT=${PA_SMOKE_N:-4}" \
@@ -125,7 +132,7 @@ submit)
     done
     for d in $sel; do
         out=$OUT/${d}_ig_fp32; claim "$out" "$(git -C "$ar" rev-parse HEAD)"
-        submit "GPU x1" --account=FLOTO-SL2-GPU --partition=ampere --nodes=1 --ntasks=1 --gres=gpu:1 --cpus-per-task=8 \
+        submit "GPU x1" "${GPU_FLAGS[@]}" --nodes=1 --ntasks=1 --cpus-per-task=8 \
             --mem=32G --time="$PA_ATTR_TIME" --array=0-$((SHARDS - 1)) --job-name="pa-attr-$d" --chdir="$out" \
             --output="$LOGS/%x-%A_%a.out" --error="$LOGS/%x-%A_%a.out" \
             --export="$(common "$ar"),MODE=ig,DRUG=$d,CHECKPOINT=$MODELS/$d,OUT_DIR=$out,N_SHARDS=$SHARDS" \
