@@ -1,5 +1,8 @@
 # BacPredict — project state
 
+> **2026-12-08 @ `185eedb` (`run-on-codon`) — §5's EBI Codon rows and §6's Codon decisions only**, read from the
+> Codon jobs named there (venv build, CPU and GPU smokes) and `sbatch --test-only`. Nothing else re-verified.
+>
 > **Last verified: 2026-12-05 @ `d8d5588`** (`main`).
 >
 > **Verification scope, this pass (2026-12-05, later): § 3.8's Pseudomonadales arm — the MIC-scale read-out
@@ -5802,9 +5805,17 @@ each drug as its `eval_scores.npz` lands in the fan-out.
 
 ## 5. Shared infrastructure
 
-**Cluster.** Both CSD3 (UoHPC) and Isambard are available; **the user says which each session.**
-Recent AMR and GWAS work is on **CSD3**. Per-cluster detail is in `~/.claude/cluster_uohpc.md` and
-`~/.claude/cluster_isambard.md` — do not duplicate it here.
+**Cluster.** **EBI Codon is the working cluster; CSD3 is not usable** (David, 2026-12-07) and Isambard's allocation
+ends 2026-12-10. **The user says which each session.** Per-cluster detail is in `~/.claude/cluster_ebi_codon.md`,
+`~/.claude/cluster_uohpc.md` and `~/.claude/cluster_isambard.md` — do not duplicate it here.
+
+**Codon (2026-12-08, branch `run-on-codon`).** Profile `~/.bashrc.d/codon_env.sh` sets every root and cluster flag
+below; checkout `~/workspace/BacPredict`; venv `/nfs/research/jlees/abelson/sw/venvs/bacpredict` (Python 3.12.16,
+torch 2.10.0+cu128, transformers 4.57.6 — `uv sync --frozen`, job 49926755), linked as `.venv`; pinned Bacformer and
+ESM-C in `$HF_HOME` = `/nfs/research/jlees/abelson/hpc_work/cache/hf` (job 49926756). CPU and GPU smokes pass
+(jobs 49926757; 49926758 on an **A100 80GB PCIe**, 49928432 on an H200). How to run a job there, and the submit
+rules that differ from CSD3 (no GPU partition named; ≤ 4 h schedules at once): `setup/codon/README.md`. Where each
+dataset landed: `/nfs/research/jlees/abelson/DATA_MAP.md` (the copy's record, not repeated here).
 
 **Data roots.** Code resolves the root through `bacpredict.engine.config.resolve_data_root()`
 (`--data-root` → `$BACPREDICT_DATA_ROOT` → `$SCRATCHDIR` → CSD3 path → error).
@@ -5814,6 +5825,7 @@ Recent AMR and GWAS work is on **CSD3**. Per-cluster detail is in `~/.claude/clu
 | CSD3 | `/home/dca36/rds/rds-floto-bacterial-4k08a2yyQLw/david` (referred to as `$R`) |
 | CSD3, multi-species AMR (§3.6) | `$R/amr_prediction` (referred to as `$AMR`; `$BACPREDICT_AMR_ROOT` overrides it; its scripts do not read `$BACPREDICT_DATA_ROOT`) |
 | Isambard | `$SCRATCHDIR` = `/scratch/u6fp/dca36.u6fp` |
+| Codon | `/nfs/research/jlees/abelson` (CSD3's `david/` level dropped); `$BACPREDICT_AMR_ROOT` = `…/amr_prediction`, `$BACPREDICT_DATA_ROOT` = `…/bac_ast_prediction` (not copied) |
 
 **Cohorts — never write a bare count.** Three different numbers exist per organism and they mean
 different things:
@@ -5889,6 +5901,9 @@ directory was consolidated. Several of these existed nowhere else.
 
 | Date | Decision |
 |---|---|
+| 2026-12-07 | **EBI Codon is the working cluster** (CSD3 not usable). **Envs live in `/nfs/research/jlees/abelson/sw`** — the group's `/hps/software` fileset is full and no space is being requested. CSD3's envs were never copied; every env is rebuilt from the repos' locks. David, 2026-12-07. |
+| 2026-12-07 | **The Codon port works on a branch, `run-on-codon`** (from `origin/main`, which was checked to contain every other remote branch), not on `main` — an exception to the 2026-11-29 rule below for this stage. The PsA attribution agent branches from it. Merging to `main` is David's call. David, 2026-12-07. |
+| 2026-12-07 | **Attribution on Codon writes new sub-folders; CSD3's attribution directories are left untouched**, to be combined later. Resuming one on Codon would recompute every genome: `gene_attribution.same_inputs` compares the absolute store and checkpoint paths each output records. The combine step must map those paths. David, 2026-12-07. |
 | 2026-11-29 | **One line of history: `main`.** The two live lines (`refactor/consolidate-engine`, `feat/mic-censored-regression`) were merged — not rebased, because `results.json` files and this file cite their SHAs — and `main` fast-forwarded to the merge. Every agent works in its own worktree detached at `origin/main`, rebases only its own unpushed commits, and pushes `HEAD:main`; never a force-push. The shared checkouts are run from, not developed in. Mechanics: `CLAUDE.md` §0.5. David, 2026-11-29. |
 | 2026-07-21 | **GBDT accessory concat is deferred to its own plan** — its own subpackage (not `engine/concat`) and its own output folder. |
 | 2026-07-30 | **Cluster migration: keep the laptop bridge** (no Globus). **Prove the headline first**, in parallel with the transfer. **Move baclm-coding too.** The frozen Bacformer store is **not** tape-only, so transferring it directly saves ~50 GPU-h. |
