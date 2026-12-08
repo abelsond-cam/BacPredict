@@ -5,11 +5,11 @@
 #   sbatch setup/codon/gpu_env_smoke.sbatch                            # one A100 (one quarter of its node)
 #   sbatch --gres=gpu:h200:1 setup/codon/gpu_env_smoke.sbatch          # an H200 instead
 #
-# ⚠ --mem is mandatory on Codon's GPU partitions: they set DefMemPerNode=UNLIMITED, so a job without it is
-# given the whole node's memory. 12 cores / 100G is one GPU's share of a 48-core / 460 GB A100x4 node.
+# ⚠ No --partition. Codon's submit plugin (/etc/slurm/job_submit.lua) REFUSES any partition whose name contains
+# "gpu"; asking for a GPU with --gres routes the job itself: short_gpu if -t <= 4 h, else gpu. It also refuses a
+# job without -t or without --mem. 12 cores / 100G is one GPU's share of a 48-core / 460 GB A100x4 node.
 #
 #SBATCH --job-name=gpu-env-smoke
-#SBATCH --partition=short_gpu
 #SBATCH --gres=gpu:a100:1
 #SBATCH --cpus-per-task=12
 #SBATCH --mem=100G
