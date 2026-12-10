@@ -144,7 +144,7 @@ the cost of asking for less is the entire job.
 > repository **at the same time**. **There is one line of history: `run-on-codon`** (David, 2026-12-10:
 > *"We were all supposed to be on run-on-codon. ALL."* — `PROJECT_STATE.md` §6; it was `main` from 2026-11-29,
 > and `main` is an ancestor of it). Every agent starts from `origin/run-on-codon`, works in **its own
-> worktree**, and lands its work on `run-on-codon` as a fast-forward. **Commit nothing new to `main`.**
+> worktree**, and lands its work on `run-on-codon` as a fast-forward. It is the only branch on GitHub and its default.
 > The two shared checkouts — the local
 > `~/developer/BacPredict` and the single HPC checkout at `/home/dca36/workspace/BacPredict` — are
 > not where anyone develops. **Git state (branch, index, working tree, history) is shared and easily
@@ -217,9 +217,11 @@ docs only when truly necessary, and call it out explicitly so the user can coord
 - **Never `git stash`.** **Never `git checkout`/`git switch` a shared checkout.** Check
   `git branch --show-current` (or `git log -1` in a detached worktree) immediately before each
   commit and push, not once a session.
-- The old branch tips (`main`, `refactor/consolidate-engine`, `feat/mic-censored-regression`) are kept only as
-  history; **commit nothing new to them.** The local `refactor/consolidate-engine` tip with 14 unpushed commits
-  is archived as tag `archive/refactor/consolidate-engine-local` (2026-12-10).
+- Every old branch (`main`, `refactor/consolidate-engine`, `feat/mic-censored-regression`, `dev`, and four more) was
+  removed from GitHub on 2026-12-10 and is kept as an annotated tag `archive/<branch>` at its last tip; the local
+  `refactor/consolidate-engine` tip with 14 unpushed commits is `archive/refactor/consolidate-engine-local`. Restore
+  one with `git push origin <tag>^{commit}:refs/heads/<branch>`. **Never push to an old branch name** — it
+  silently recreates the branch.
 
 **On the shared HPC checkout especially** (`/home/dca36/workspace/BacPredict`):
 
