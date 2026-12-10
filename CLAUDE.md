@@ -138,12 +138,14 @@ running or tuning any `#SBATCH` directive — do not re-derive them here:
 When in doubt: **more**. The cost of asking for more than you need is zero;
 the cost of asking for less is the entire job.
 
-### §0.5 Concurrent agents — one line of history (`main`), one worktree per agent
+### §0.5 Concurrent agents — one line of history (`run-on-codon`), one worktree per agent
 
 > ⚠️ **READ THIS BEFORE ANY GIT COMMAND.** Three to four Claude Code agents edit this
-> repository **at the same time**. **There is one line of history: `main`** (decision of record
-> 2026-11-29, `PROJECT_STATE.md` §6). Every agent starts from `origin/main`, works in **its own
-> worktree**, and lands its work on `main` as a fast-forward. The two shared checkouts — the local
+> repository **at the same time**. **There is one line of history: `run-on-codon`** (David, 2026-12-10:
+> *"We were all supposed to be on run-on-codon. ALL."* — `PROJECT_STATE.md` §6; it was `main` from 2026-11-29,
+> and `main` is an ancestor of it). Every agent starts from `origin/run-on-codon`, works in **its own
+> worktree**, and lands its work on `run-on-codon` as a fast-forward. **Commit nothing new to `main`.**
+> The two shared checkouts — the local
 > `~/developer/BacPredict` and the single HPC checkout at `/home/dca36/workspace/BacPredict` — are
 > not where anyone develops. **Git state (branch, index, working tree, history) is shared and easily
 > corrupted**; treat every git operation as something that can destroy or entangle another agent's
@@ -163,11 +165,11 @@ isolation source = [src/kleb_iso_source/](src/kleb_iso_source/),
 GWAS = [src/bac_pyseer/](src/bac_pyseer/). (Task 6 `predict_hgt` retired; the TB SNP diagnostic is
 archived under `src/bacpredict/_archive/`.)
 
-**Where you work — your own worktree, detached at `origin/main`:**
+**Where you work — your own worktree, detached at `origin/run-on-codon`:**
 
 ```bash
 git fetch origin
-git worktree add -q --detach <your-dir> origin/main   # local: your session scratchpad or ~/developer/BacPredict_worktrees/<task>
+git worktree add -q --detach <your-dir> origin/run-on-codon   # local: your session scratchpad or ~/developer/BacPredict_worktrees/<task>
 ```
 
 - **Never switch the branch of a checkout you did not create** — that includes both shared checkouts.
@@ -175,18 +177,18 @@ git worktree add -q --detach <your-dir> origin/main   # local: your session scra
   the worktree first (`ln -s ~/developer/BacHGT <parent-of-your-dir>/BacHGT`), then
   `uv sync --group test`. Ruff is not a project dependency: `uvx ruff@<rev in .pre-commit-config.yaml> check src/`.
 
-**Landing work on `main` — the only route:**
+**Landing work on `run-on-codon` — the only route:**
 
 1. Commit **explicit paths** in your worktree (rules below).
-2. `git fetch origin && git rebase origin/main` — this rebases **only your own commits that are not
+2. `git fetch origin && git rebase origin/run-on-codon` — this rebases **only your own commits that are not
    yet on `origin`**. If it conflicts in a file another agent owns, stop and ask.
 3. Re-run the tests your change touches, and ruff.
-4. `git push origin HEAD:main`. If it is rejected because someone pushed first, repeat 2–4.
-   **Never `--force` or `--force-with-lease` to `main`.**
+4. `git push origin HEAD:run-on-codon`. If it is rejected because someone pushed first, repeat 2–4.
+   **Never `--force` or `--force-with-lease` to `run-on-codon`.**
 
 Push small and often: long-lived unpushed work is exactly what drifted into three tips. A topic
 branch is allowed only with the user's approval, for work that must not land yet, and it is rebased
-onto `main`, not merged.
+onto `run-on-codon`, not merged.
 
 **Editing the shared engine affects every organism** — call it out when you touch `src/bacpredict/engine/`.
 App-only changes stay within `src/bacpredict/apps/<organism>/` and its tests.
@@ -211,17 +213,18 @@ docs only when truly necessary, and call it out explicitly so the user can coord
   commit. `results.json` files and `PROJECT_STATE.md` stamps cite SHAs; rewriting orphans them.
 - **Do not merge, reset, cherry-pick across lines, revert, or `git restore`/`checkout -- <file>`**
   over shared history without careful planning and explicit user approval. The one routine history
-  operation is step 2 above: rebasing your own unpushed commits onto `origin/main`.
+  operation is step 2 above: rebasing your own unpushed commits onto `origin/run-on-codon`.
 - **Never `git stash`.** **Never `git checkout`/`git switch` a shared checkout.** Check
   `git branch --show-current` (or `git log -1` in a detached worktree) immediately before each
   commit and push, not once a session.
-- The old branch tips (`refactor/consolidate-engine`, `feat/mic-censored-regression`) stay on
-  `origin` until every agent has moved to `main`; **commit nothing new to them.**
+- The old branch tips (`main`, `refactor/consolidate-engine`, `feat/mic-censored-regression`) are kept only as
+  history; **commit nothing new to them.** The local `refactor/consolidate-engine` tip with 14 unpushed commits
+  is archived as tag `archive/refactor/consolidate-engine-local` (2026-12-10).
 
 **On the shared HPC checkout especially** (`/home/dca36/workspace/BacPredict`):
 
-- It is **run from, not developed in**. Before running a job, check that its `HEAD` is the `main`
-  SHA you expect (`git -C /home/dca36/workspace/BacPredict log -1 --oneline`).
+- It is **run from, not developed in**. Before running a job, check that its `HEAD` is the
+  `run-on-codon` SHA you expect (`git -C /home/dca36/workspace/BacPredict log -1 --oneline`).
 - Update it only with `git pull --ff-only`, and only when **no queued or chained job reads it**
   (`squeue -u dca36`; resume chains re-read their scripts from the checkout at each link). If one does,
   run from your own CSD3 worktree at your SHA instead, and **do not switch the shared one.**

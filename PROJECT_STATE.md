@@ -1,5 +1,7 @@
 # BacPredict — project state
 
+> **2026-12-10 @ this commit (`run-on-codon`) — §0.5 of `CLAUDE.md` and §6's one-line row only**: the branch tips read with `git cherry` and the missing lines of two reworded commits searched in this file. Nothing else re-verified.
+>
 > **2026-12-08 @ `185eedb` (`run-on-codon`) — §5's EBI Codon rows and §6's Codon decisions only**, read from the
 > Codon jobs named there (venv build, CPU and GPU smokes) and `sbatch --test-only`. Nothing else re-verified.
 >
@@ -5902,6 +5904,7 @@ directory was consolidated. Several of these existed nowhere else.
 | Date | Decision |
 |---|---|
 | 2026-12-07 | **EBI Codon is the working cluster** (CSD3 not usable). **Envs live in `/nfs/research/jlees/abelson/sw`** — the group's `/hps/software` fileset is full and no space is being requested. CSD3's envs were never copied; every env is rebuilt from the repos' locks. David, 2026-12-07. |
+| 2026-12-10 | **One line of history: `run-on-codon`** (David: *"We were all supposed to be on run-on-codon. ALL."*, and, asked whether to move BacPredict onto it with the shared checkout's unpushed commits, *"Yes"*). `run-on-codon` already held `main` and every remote branch; the local `refactor/consolidate-engine` tip's 14 unpushed commits were already on it (12 by patch, the two `PROJECT_STATE.md` commits of 2026-11-20 and 2026-11-26 reworded into §3.8) and that tip is archived as tag `archive/refactor/consolidate-engine-local`. `CLAUDE.md` §0.5 now names `run-on-codon` where it named `main`; `~/developer/BacPredict` checks out `run-on-codon`. Supersedes the 2026-11-29 one-line-`main` row and the 2026-12-07 exception below. |
 | 2026-12-07 | **The Codon port works on a branch, `run-on-codon`** (from `origin/main`, which was checked to contain every other remote branch), not on `main` — an exception to the 2026-11-29 rule below for this stage. The PsA attribution agent branches from it. Merging to `main` is David's call. David, 2026-12-07. |
 | 2026-12-07 | **Attribution on Codon writes new sub-folders; CSD3's attribution directories are left untouched**, to be combined later. Resuming one on Codon would recompute every genome: `gene_attribution.same_inputs` compares the absolute store and checkpoint paths each output records. The combine step must map those paths. David, 2026-12-07. |
 | 2026-11-29 | **One line of history: `main`.** The two live lines (`refactor/consolidate-engine`, `feat/mic-censored-regression`) were merged — not rebased, because `results.json` files and this file cite their SHAs — and `main` fast-forwarded to the merge. Every agent works in its own worktree detached at `origin/main`, rebases only its own unpushed commits, and pushes `HEAD:main`; never a force-push. The shared checkouts are run from, not developed in. Mechanics: `CLAUDE.md` §0.5. David, 2026-11-29. |
