@@ -53,7 +53,9 @@ args=(--esm-dir "$ESM_DIR" --out-dir "$OUT_DIR" --dtype "${DTYPE:-bf16}" --skip-
       --manifest "$MANIFEST_DIR/shard_${task}.json")
 if [[ -n ${SAMPLES:-} ]]; then
     args+=(--samples-file "$SAMPLES")
-    [[ -n ${SAMPLES_MD5:-} ]] && args+=(--samples-md5 "$SAMPLES_MD5")
+    # Not `[[ … ]] && args+=(…)`: as a bare top-level list that returns 1 when the test fails, and under
+    # `set -e` whether that exits the shell depends on the bash version.
+    if [[ -n ${SAMPLES_MD5:-} ]]; then args+=(--samples-md5 "$SAMPLES_MD5"); fi
 fi
 if [[ -n ${LIMIT:-} ]]; then args+=(--limit "$LIMIT"); fi
 if [[ -n ${SLURM_ARRAY_TASK_ID:-} && -n ${N_SHARDS:-} ]]; then

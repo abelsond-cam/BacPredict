@@ -15,6 +15,17 @@
 #                           any manifest records a failure, any store's row count disagrees with its input, or
 #                           no manifest exists at all.
 #   check-store-smoke       the same, over the smoke's output.
+#   heads-named <store>     CPU: one linear head per NAMED node (gyrA/parC/gyrB by default), on the whole
+#                           train split, scored on the split table's holdout. <store> is esm | bacformer.
+#   heads-all <store>       CPU: one head per node carried single-copy by more than MIN_PREVALENCE of the
+#                           train genomes. Needs HEADS_TIME and HEADS_MEM, sized from the named run.
+#   read-heads [<store>]    print the named nodes' rows, and where they rank among all fitted nodes.
+#
+# The head is the one pinned for every read-out step (segment_amr_lr/fit_lr.LOGREG_KW): standardise, then L2
+# logistic regression, C = 1, lbfgs, no class weights. Selection number = N_FOLDS-fold out-of-fold AUROC on
+# the train carriers; reported number = the full-train fit scored on the holdout carriers. `validate` is not
+# used. Heads are fitted on CARRIERS ONLY (present genes, no zero-imputation) — the right comparison for a
+# variant in a core gene, where presence/absence carries nothing.
 #
 # The store is organism-agnostic and built once for every drug: each genome's existing ESM-C `.pt` through one
 # forward of the never-fine-tuned Bacformer, keeping its real-protein rows in flat order. The task is
@@ -40,6 +51,18 @@ ESM=${PA_ESM_DIR:-$ROOT/processed/esm_with_pseudogenes}
 STORE=${PA_BACFORMER_STORE:-$ROOT/processed/bacformer_frozen_with_pseudogenes}
 STORE_SMOKE=${PA_BACFORMER_STORE_SMOKE:-$ROOT/processed/bacformer_frozen_with_pseudogenes_smoke}
 SAMPLES_FILE=${PA_BACFORMER_SAMPLES:-$STORE/store_samples.txt}
+SPLITS=${PA_SPLITS:-$ROOT/processed/cross_species_psaonly_v2/splits}
+NUNA=${PA_NUNA:-$ROOT/processed/paeruginosa_cabbage_v2/nuna/nuna_assignments_L7n00.parquet}
+HEADS_OUT=${PA_HEADS_OUT:-$ROOT/processed/paeruginosa_cabbage_v2/linear_heads}
+DRUG=${PA_DRUG:-ciprofloxacin}
+NAMED_NODES=${PA_NAMED_NODES:-1762 2204 3116}   # gyrA, parC, gyrB (Nuna L7n00)
+MIN_PREVALENCE=${PA_MIN_PREVALENCE:-0.10}
+N_FOLDS=${PA_N_FOLDS:-5}
+SEED=${PA_SEED:-1}
+HEADS_TASK=src/bacpredict/engine/segment_amr_lr/scripts/per_segment_lr_task.sh
+CPU_PARTITION=${BACPREDICT_CPU_PARTITION-icelake-himem}
+CPU_FLAGS=(--account="${BACPREDICT_CPU_ACCOUNT:-FLOTO-PROJECT-K-SL2-CPU}"
+           ${CPU_PARTITION:+--partition="$CPU_PARTITION"})
 LOGS=${PA_NODE_LOGS:-${BACPREDICT_LOGS:-/rds/user/dca36/hpc-work/logs}}
 GPU_PARTITION=${BACPREDICT_GPU_PARTITION-ampere}
 GPU_FLAGS=(--account="${BACPREDICT_GPU_ACCOUNT:-FLOTO-SL2-GPU}" ${GPU_PARTITION:+--partition="$GPU_PARTITION"}
@@ -56,9 +79,38 @@ pinned() {  # the checkout a task runs from: ARRAY_REPO, clean, with this driver
     git -C "$ar" rev-parse HEAD >/dev/null 2>&1 || { echo "ARRAY_REPO=$ar is not a git checkout" >&2; return 1; }
     [[ -z $(git -C "$ar" status --porcelain --untracked-files=no) ]] || {
         echo "ARRAY_REPO=$ar has modified tracked files: what would run is at no SHA" >&2; return 1; }
-    cmp -s "$REPO/$TASK" "$ar/$TASK" || { echo "ARRAY_REPO's $TASK is not this driver's: run from ARRAY_REPO" >&2
-                                          return 1; }
+    local t
+    for t in "$TASK" "$HEADS_TASK"; do
+        cmp -s "$REPO/$t" "$ar/$t" || { echo "ARRAY_REPO's $t is not this driver's: run from ARRAY_REPO" >&2
+                                        return 1; }
+    done
     echo "$ar"
+}
+store_dir() {  # store_dir <esm|bacformer> -> the per-protein store that head reads
+    case $1 in esm) echo "$ESM" ;; bacformer) echo "$STORE" ;;
+        *) echo "unknown store kind $1 (expected esm or bacformer)" >&2; return 2 ;;
+    esac
+}
+head_out() {  # head_out <esm|bacformer> <named|all> -> this run's output directory
+    case $1 in esm) local sub=esm ;; bacformer) local sub=bacformer_frozen ;;
+        *) echo "unknown store kind $1" >&2; return 2 ;;
+    esac
+    case $2 in named) echo "$HEADS_OUT/$DRUG/$sub/named_nodes" ;; all) echo "$HEADS_OUT/$DRUG/$sub" ;; esac
+}
+head_exports() {  # head_exports <checkout> <store kind> <out dir> [SEGMENTS=…] [SEGMENT_BATCH_SIZE=…]
+    local ar=$1 kind=$2 out=$3 kv segs= batch=; shift 3
+    for kv in "$@"; do
+        case $kv in SEGMENTS=*) segs=${kv#SEGMENTS=} ;; SEGMENT_BATCH_SIZE=*) batch=${kv#SEGMENT_BATCH_SIZE=} ;;
+            *) echo "head_exports: unexpected $kv" >&2; return 1 ;;
+        esac
+    done
+    local s="ALL,REPO=$ar,EXPECT_SHA=$(git -C "$ar" rev-parse HEAD),SEGMENT_TYPE=node,DRUG=$DRUG"
+    s+=",SPLIT_TABLE=$SPLITS/${DRUG}_split.csv,OUT_DIR=$out,EMBED_DIR=$(store_dir "$kind"),STORE_KIND=$kind"
+    s+=",NUNA=$NUNA,MIN_PREVALENCE=$MIN_PREVALENCE,N_FOLDS=$N_FOLDS,SEED=$SEED,STORE_DTYPE=float32"
+    # MAX_TRAIN_GENOMES is written EMPTY on purpose: the Kleb/TB ranking subsamples train to 2,000 balanced
+    # genomes, and this screen deliberately does not — every train genome is fitted.
+    s+=",MAX_TRAIN_GENOMES=,N_JOBS=${HEADS_JOBS:-4},SEGMENTS=$segs,SEGMENT_BATCH_SIZE=$batch"
+    printf '%s' "$s"
 }
 write_samples() {  # the pinned work list: every genome with an ESM store, sorted, rewritten only when it changes
     local tmp; mkdir -p "$(dirname "$SAMPLES_FILE")"
@@ -173,9 +225,76 @@ bacformer-store)
         --export="$(exports "$ar" "$STORE" "$STORE/manifests" "N_SHARDS=$SHARDS")" \
         "$ar/$TASK"
     ;;
+heads-named)
+    ar=$(pinned); kind=${1:?"usage: heads-named esm|bacformer"}
+    out=$(head_out "$kind" named)
+    [[ -s $SPLITS/${DRUG}_split.csv ]] || { echo "no split table at $SPLITS/${DRUG}_split.csv" >&2; exit 1; }
+    [[ -s $NUNA ]] || { echo "no Nuna assignment table at $NUNA" >&2; exit 1; }
+    (( $(live "pa-heads-named-$kind") == 0 )) || { echo "pa-heads-named-$kind is already live" >&2; exit 1; }
+    # mem: the assignment table is 55.8 M rows; dictionary-encoded and filtered to the swept genomes it is a
+    # few GB at peak, and three nodes' matrices are 3 x 5,915 x 960 x 4 B = 68 MB. 48G is ~3x the measured
+    # peak of the probe that read the same table. time: one read of the table plus one sweep of ~5,900
+    # genomes' .pt files; a short job, so ~1.5x a 40-minute guess.
+    submit CPU "${CPU_FLAGS[@]}" --cpus-per-task="${HEADS_JOBS:-4}" --mem="${HEADS_MEM:-48G}" \
+        --time="${HEADS_TIME:-01:00:00}" --job-name="pa-heads-named-$kind" --chdir="$LOGS" \
+        --output="$LOGS/%x-%j.out" --error="$LOGS/%x-%j.out" \
+        --export="$(head_exports "$ar" "$kind" "$out" "SEGMENTS=$NAMED_NODES")" "$ar/$HEADS_TASK"
+    ;;
+heads-all)
+    ar=$(pinned); kind=${1:?"usage: heads-all esm|bacformer"}
+    out=$(head_out "$kind" all)
+    : "${HEADS_TIME:?set it from the named run, scaled by nodes fitted and padded}"
+    : "${HEADS_MEM:?set it from the named run MaxRSS plus SEGMENT_BATCH_SIZE x genomes x 960 x 4 bytes}"
+    (( $(live "pa-heads-all-$kind") == 0 )) || { echo "pa-heads-all-$kind is already live" >&2; exit 1; }
+    submit CPU "${CPU_FLAGS[@]}" --cpus-per-task="${HEADS_JOBS:-16}" --mem="$HEADS_MEM" \
+        --time="$HEADS_TIME" --job-name="pa-heads-all-$kind" --chdir="$LOGS" \
+        --output="$LOGS/%x-%j.out" --error="$LOGS/%x-%j.out" \
+        --export="$(head_exports "$ar" "$kind" "$out" "SEGMENT_BATCH_SIZE=${HEADS_BATCH:-500}")" \
+        "$ar/$HEADS_TASK"
+    ;;
+read-heads)
+    kind=${1:-esm}
+    "$REPO/.venv/bin/python" -I - "$(head_out "$kind" named)" "$(head_out "$kind" all)" "$DRUG" \
+        "$NAMED_NODES" <<'EOF'
+# The named nodes' rows, and where they sit among every fitted node -- in two strata, because a core gene
+# competes with other core genes, not with accessory presence/absence.
+import sys
+from pathlib import Path
+import pandas as pd
+named_dir, all_dir, drug, nodes = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4].split()
+oof, ev = f"lr_auroc_{drug}", f"eval_auroc_{drug}"
+for label, d in (("named", named_dir), ("all", all_dir)):
+    t = d / f"per_node_lr_{drug}.csv"
+    if not t.exists():
+        print(f"{label}: no table at {t}")
+        continue
+    df = pd.read_csv(t)
+    print(f"\n== {label}: {len(df)} nodes fitted, from {t}")
+    rows = df[df.node_id.astype(str).isin(nodes)]
+    print(rows[["node_id", "prevalence", oof, ev, "n_train", "n_pos", "n_eval", "n_eval_pos"]].to_string(index=False)
+          if len(rows) else "  none of the named nodes are in this table")
+    if label == "all" and len(df):
+        for name, sub in (("core (prevalence > 0.99)", df[df.prevalence > 0.99]), ("all fitted", df)):
+            sub = sub.sort_values(oof, ascending=False).reset_index(drop=True)
+            print(f"  rank within {name} (n={len(sub)}):")
+            for n in nodes:
+                hit = sub.index[sub.node_id.astype(str) == n]
+                if len(hit):
+                    i = int(hit[0])
+                    r = sub.loc[i]
+                    print(f"    node {n}: rank {i + 1}/{len(sub)} by out-of-fold "
+                          f"({oof}={r[oof]:.3f}, {ev}={r[ev]:.3f})")
+            s2 = sub.sort_values(ev, ascending=False).reset_index(drop=True)
+            for n in nodes:
+                hit = s2.index[s2.node_id.astype(str) == n]
+                if len(hit):
+                    print(f"    node {n}: rank {int(hit[0]) + 1}/{len(s2)} by holdout")
+EOF
+    ;;
 check-store)       write_samples; check_store "$STORE" ;;
 check-store-smoke) write_samples; check_store "$STORE_SMOKE" "$SMOKE_N" ;;
 *)
-    echo "usage: ARRAY_REPO=<worktree> $0 {bacformer-store-smoke|bacformer-store|check-store|check-store-smoke}" >&2
+    echo "usage: ARRAY_REPO=<worktree> $0 {bacformer-store-smoke|bacformer-store|check-store|" \
+         "check-store-smoke|heads-named <esm|bacformer>|heads-all <esm|bacformer>|read-heads [<store>]}" >&2
     exit 2 ;;
 esac
