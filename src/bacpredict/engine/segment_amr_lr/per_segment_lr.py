@@ -6,7 +6,16 @@ all four segment types:
 * ``igr`` — intergenic regions keyed by flank pair ``a→b`` (baclm non-coding);
 * ``upstream`` — 5′-anchored ``upstream:<gene>`` regions (baclm non-coding);
 * ``unit`` — named non-CDS bodies ``<type>:<name>`` (baclm re-embed);
-* ``coding`` — a gene's ESM-C or baclm coding vector keyed ``gene_name`` (the protein screen).
+* ``coding`` — a gene's ESM-C or baclm coding vector keyed ``gene_name`` (the protein screen);
+* ``node`` — a **Nuna gene family** keyed by node id: the same gene across genomes by homology *and*
+  genomic context, located by a per-protein assignment table rather than by an annotation symbol, over
+  any per-protein store (``esm`` / ``bacformer`` / ``baclm``).
+
+``node`` exists because a Bakta symbol is an annotation label, not an identity: it can name different
+genes in different assemblies and is absent entirely from many CDS. A Nuna node is a set of syntelogues
+with at most one member per genome, so "the head for *this* gene, fitted across the cohort" is well posed.
+Asking whether a drug's signal survives in one node's 960 numbers is how we test whether the signal was
+ever in the model's input — ESM-C for the protein alone, frozen Bacformer for the protein in context.
 
 Each is the SAME operation — locate every segment of a type in each genome, keep the single-copy (for units,
 mean-pooled) occurrences in a prevalence band, fit one LR per segment, rank by out-of-fold train AUROC. They
@@ -48,6 +57,7 @@ import numpy as np
 import pandas as pd
 
 from bacpredict.engine.config import store_paths
+from bacpredict.engine.embedding.nuna_assignments import NunaAssignments, load_nuna_assignments
 from bacpredict.engine.embedding.segment_embedding_extractor import (
     collect_core_subset,
     collect_segment_matrices,
@@ -55,6 +65,7 @@ from bacpredict.engine.embedding.segment_embedding_extractor import (
 )
 from bacpredict.engine.embedding.segment_locator import (
     IgrLocator,
+    NunaNodeLocator,
     ProteinLocator,
     SegmentLocator,
     UnitLocator,
@@ -91,6 +102,9 @@ class SegmentTypeSpec:
         annotation join and an optional per-protein panel side-output, and **no presence mode**.
     offers_presence
         Whether ``feature="presence"`` (the one-hot lineage control) is valid for this type (all but coding).
+    needs_nuna
+        The **node** type — a per-protein embedding store plus a Nuna assignment table, keyed by node id.
+        It needs no parquet and no GFF: the table says what every protein is.
     """
 
     id_column: str
@@ -98,6 +112,7 @@ class SegmentTypeSpec:
     needs_gff: bool
     is_coding: bool = False
     offers_presence: bool = True
+    needs_nuna: bool = False
 
 
 SEGMENT_TYPES: dict[str, SegmentTypeSpec] = {
@@ -105,6 +120,7 @@ SEGMENT_TYPES: dict[str, SegmentTypeSpec] = {
     "upstream": SegmentTypeSpec("upstream_gene", ("gene",), needs_gff=True),
     "unit": SegmentTypeSpec("unit", ("feature_type", "feature_name"), needs_gff=False),
     "coding": SegmentTypeSpec("gene", (), needs_gff=False, is_coding=True, offers_presence=False),
+    "node": SegmentTypeSpec("node_id", (), needs_gff=False, needs_nuna=True),
 }
 
 
@@ -119,6 +135,8 @@ def _extra_id_values(segment_type: str, segment_id: str) -> dict[str, str]:
     if segment_type == "unit":
         ftype, _, fname = segment_id.partition(":")
         return {"feature_type": ftype, "feature_name": fname}
+    if segment_type == "node":
+        return {}  # a node id is its whole identity; display names are joined downstream, never here
     raise ValueError(f"unknown segment_type {segment_type!r}")
 
 
@@ -134,8 +152,13 @@ def _build_locator(
     embed_dir: Path | None = None,
     parquet_dir: Path | None = None,
     store_kind: str = "esm",
+    assignments: NunaAssignments | None = None,
 ) -> SegmentLocator:
     """Construct the per-type :class:`SegmentLocator`, bound to its stores / GFF at build time."""
+    if segment_type == "node":
+        if assignments is None:
+            raise ValueError("segment_type='node' needs a loaded Nuna assignment table.")
+        return NunaNodeLocator(embed_dir=Path(embed_dir), assignments=assignments, store_kind=store_kind)
     if segment_type == "coding":
         return ProteinLocator(embed_dir=Path(embed_dir), parquet_dir=Path(parquet_dir), store_kind=store_kind)
     baclm_dir = Path(baclm_dir)
@@ -171,6 +194,7 @@ def rank_segments(
     n_jobs: int = 1,
     store_dtype: str = "float32",
     segment_batch_size: int | None = None,
+    only_segments: set[str] | None = None,
 ) -> tuple[dict[str, dict], pd.DataFrame, list[str], int, str]:
     """Sweep → (presence transform) → per-segment LR fit — the type-agnostic core of every screen.
 
@@ -200,6 +224,12 @@ def rank_segments(
         per batch, only that batch's matrices held at once) instead of all at once. Per-segment fits are
         independent, so the ``fitted`` result is **identical** to the single-shot path — only peak RAM changes.
         ``None`` (default) keeps the classic single-shot behaviour.
+    only_segments
+        Fit **exactly** these segment ids and no others. Intersected with every single-copy segment seen in
+        pass 1, *not* with the prevalence band — naming a segment is a deliberate override of the band, so a
+        named core gene is fitted whatever ``min_prevalence`` says. Requested ids that no genome carries
+        single-copy are logged and dropped. The sweep still reads only the named segments' rows, so three
+        nodes cost three matrices rather than thousands.
 
     Returns
     -------
@@ -231,6 +261,25 @@ def rank_segments(
             m, label_map, n_folds=n_folds, seed=seed, n_jobs=n_jobs,
             all_ids=read_ids, impute_absent_zero=impute, eval_ids=eval_ids,
         )
+
+    if only_segments is not None:
+        # Named segments: pass 1 for the prevalence table (and so the denominator), then materialise only
+        # the named segments' rows. The band is deliberately not applied — see `only_segments` above.
+        _core, prevalence = sweep_core_prevalence(
+            locator, sweep_ids, eval_ids=eval_ids, min_prevalence=min_prevalence,
+            max_prevalence=max_prevalence, id_column=id_column,
+        )
+        requested = {str(x) for x in only_segments}
+        seen = set(prevalence[id_column].astype(str))
+        absent = sorted(requested - seen)
+        if absent:
+            logger.warning("rank_segments[%s]: %d requested segments are carried single-copy by no fit "
+                           "genome and are dropped: %s", id_column, len(absent), absent[:10])
+        subset = requested & seen
+        matrices, read_ids = collect_core_subset(locator, sweep_ids, subset, store_dtype=store_dtype)
+        logger.info("rank_segments[%s]: fitting %d named segments of %d requested",
+                    id_column, len(matrices), len(requested))
+        return _fit_batch(matrices, read_ids), prevalence, read_ids, len(subset), impute_mode
 
     if segment_batch_size is None:
         # Single-shot: the whole core set is materialised at once (the classic path).
@@ -399,6 +448,8 @@ def run(
     embed_dir: Path | None = None,
     parquet_dir: Path | None = None,
     store_kind: str = "esm",
+    nuna_assignments: Path | None = None,
+    only_segments: set[str] | None = None,
     write_panels: bool = False,
     min_prevalence: float = 0.0,
     max_prevalence: float = 1.0,
@@ -448,7 +499,13 @@ def run(
         The ``Sample -> sr_gff_file`` map (required for ``igr`` / ``upstream``).
     embed_dir, parquet_dir, store_kind
         (coding) the per-protein embedding store dir, the ``{Sample}_protein_sequences.parquet`` dir, and the
-        store kind (``esm`` | ``baclm``).
+        store kind (``esm`` | ``baclm``). ``node`` needs only ``embed_dir`` + ``store_kind`` (``esm`` |
+        ``bacformer`` | ``baclm``) — the assignment table replaces the parquet gene list.
+    nuna_assignments
+        (node) the Nuna assignment parquet (``genome_id, flat_index, node_id``). Read once, restricted to the
+        swept genomes.
+    only_segments
+        Fit exactly these segment ids, overriding the prevalence band (the three-node run).
     write_panels
         (coding) also write the per-protein ``filtered/`` + ``unfiltered/`` panel store (heavy; off by default).
     min_prevalence, max_prevalence
@@ -488,7 +545,9 @@ def run(
         raise ValueError(f"segment_type={segment_type!r} does not support feature='presence'.")
     if spec.is_coding and (embed_dir is None or parquet_dir is None):
         raise ValueError("segment_type='coding' needs embed_dir + parquet_dir (the store + parquet dirs).")
-    if not spec.is_coding and baclm_dir is None:
+    if spec.needs_nuna and (embed_dir is None or nuna_assignments is None):
+        raise ValueError("segment_type='node' needs embed_dir + nuna_assignments (the store + the table).")
+    if not spec.is_coding and not spec.needs_nuna and baclm_dir is None:
         raise ValueError(f"segment_type={segment_type!r} needs baclm_dir (the *_baclm_embeddings.pt dir).")
 
     label_map, train_ids, validate_ids, holdout_ids = load_splits(split_table)
@@ -503,17 +562,22 @@ def run(
         inp = pd.read_csv(input_csv, usecols=["Sample", "sr_gff_file"])
         sample_gff = dict(zip(inp["Sample"].astype(str), inp["sr_gff_file"].astype(str), strict=True))
 
+    assignments: NunaAssignments | None = None
+    if spec.needs_nuna:
+        # Restricted to the swept genomes: the whole PsA table is 55.8 M rows, and only fit ∪ eval is read.
+        assignments = load_nuna_assignments(nuna_assignments, genomes=sweep_ids)
+
     locator = _build_locator(
         segment_type, baclm_dir=baclm_dir, sample_gff=sample_gff, boundary_tol=boundary_tol,
         baclm_suffix=baclm_suffix, include_convergent=include_convergent, unit_types=unit_types,
-        embed_dir=embed_dir, parquet_dir=parquet_dir, store_kind=store_kind,
+        embed_dir=embed_dir, parquet_dir=parquet_dir, store_kind=store_kind, assignments=assignments,
     )
 
     fitted, prevalence, read_ids, n_core, impute_mode = rank_segments(
         locator, sweep_ids, label_map, id_column=spec.id_column, eval_ids=eval_ids,
         min_prevalence=min_prevalence, max_prevalence=max_prevalence, feature=feature,
         impute_absent_zero=impute_absent_zero, n_folds=n_folds, seed=seed, n_jobs=n_jobs, store_dtype=store_dtype,
-        segment_batch_size=segment_batch_size,
+        segment_batch_size=segment_batch_size, only_segments=only_segments,
     )
     filtered = {k for k, f in fitted.items() if f["auroc"] > auroc_filter}
     logger.info("filter (AUROC > %.2f): %d of %d fitted %s kept", auroc_filter, len(filtered), len(fitted), segment_type)
@@ -558,7 +622,9 @@ def run(
         "feature": feature,
         "impute_absent_zero": bool(impute_mode != "carrier_only"),  # effective: presence forces impute
         "impute_mode": impute_mode,
-        "embedding_store": store_kind if spec.is_coding else None,
+        "embedding_store": store_kind if (spec.is_coding or spec.needs_nuna) else None,
+        "only_segments": sorted(only_segments) if only_segments else None,
+        "nuna": assignments.summary() if assignments is not None else None,
         "wrote_panels": write_panels if spec.is_coding else None,
         "n_genomes_written": n_written,
         "n_train_fit": len(fit_train_ids),
@@ -591,11 +657,20 @@ def main() -> None:
     Store paths default off ``--species`` (:func:`bacpredict.engine.config.store_paths`) and are individually
     overridable; the coding ``--embed-dir`` defaults to the ESM or baclm store per ``--store-kind``. The
     non-coding types need ``--baclm-dir`` (pass the ``baclm_reembed`` store for the ladder's imputed rankings)
-    and igr/upstream additionally need ``--input-csv`` (the ``Sample -> sr_gff_file`` map).
+    and igr/upstream additionally need ``--input-csv`` (the ``Sample -> sr_gff_file`` map). ``node`` needs
+    ``--embed-dir`` + ``--nuna-assignments``, and no parquet::
+
+        python -m bacpredict.engine.segment_amr_lr.per_segment_lr --segment-type node \
+            --split-table $AMR/processed/cross_species_psaonly_v2/splits/ciprofloxacin_split.csv \
+            --drug ciprofloxacin --store-kind esm \
+            --embed-dir $AMR/processed/esm_with_pseudogenes \
+            --nuna-assignments $AMR/processed/paeruginosa_cabbage_v2/nuna/nuna_assignments_L7n00.parquet \
+            --segments 1762 2204 3116 --min-prevalence 0.10 --n-folds 5 --seed 1 \
+            --out-dir $AMR/processed/paeruginosa_cabbage_v2/linear_heads/ciprofloxacin/esm
     """
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--segment-type", required=True, choices=sorted(SEGMENT_TYPES),
-                   help="coding (protein) / igr / upstream / unit.")
+                   help="coding (protein) / node (Nuna gene family) / igr / upstream / unit.")
     p.add_argument("--split-table", type=Path, required=True,
                    help="Deployed per-drug <drug>_split.csv (Sample, ast_label, split) from splits.load_splits.")
     p.add_argument("--drug", required=True, help="Drug name — names the AUROC columns + output table.")
@@ -606,7 +681,14 @@ def main() -> None:
     p.add_argument("--input-csv", type=Path, default=None, help="Sample->sr_gff_file map (required for igr/upstream).")
     p.add_argument("--embed-dir", type=Path, default=None, help="coding per-protein store dir (default: <species> esm|baclm).")
     p.add_argument("--parquet-dir", type=Path, default=None, help="coding protein-sequence parquet dir.")
-    p.add_argument("--store-kind", choices=["esm", "baclm"], default="esm", help="coding embedding store kind.")
+    p.add_argument("--store-kind", choices=["esm", "baclm", "bacformer"], default="esm",
+                   help="per-protein embedding store kind for coding/node (bacformer = the frozen "
+                        "contextualised store from write_frozen_bacformer_protein_store).")
+    p.add_argument("--nuna-assignments", type=Path, default=None,
+                   help="(node) the Nuna assignment parquet: genome_id, flat_index, node_id.")
+    p.add_argument("--segments", nargs="*", default=None,
+                   help="Fit exactly these segment ids (e.g. --segments 1762 2204 3116), overriding the "
+                        "prevalence band. Default: every segment in the band.")
     p.add_argument("--feature", choices=["embedding", "presence"], default="embedding",
                    help="embedding (fit the vector) or presence (a one-hot lineage control; invalid for coding).")
     p.add_argument("--impute-absent-zero", action="store_true",
@@ -646,7 +728,8 @@ def main() -> None:
     run(
         args.segment_type, split_table=args.split_table, drug=args.drug, out_dir=args.out_dir,
         baclm_dir=baclm_dir, input_csv=input_csv, embed_dir=embed_dir, parquet_dir=parquet_dir,
-        store_kind=args.store_kind, write_panels=args.write_panels,
+        store_kind=args.store_kind, nuna_assignments=args.nuna_assignments,
+        only_segments=set(args.segments) if args.segments else None, write_panels=args.write_panels,
         min_prevalence=args.min_prevalence, max_prevalence=args.max_prevalence, auroc_filter=args.auroc_filter,
         n_folds=args.n_folds, seed=args.seed, n_jobs=args.n_jobs, max_train_genomes=args.max_train_genomes,
         sample_seed=args.sample_seed, boundary_tol=args.boundary_tol, baclm_suffix=args.baclm_suffix,

@@ -5,7 +5,9 @@ A *segment* is the unit the per-segment LR screen ranks, and there are four type
 - **protein** — a coding gene's ESM-C (``esm``) or baclm coding vector, keyed by ``gene_name``;
 - **igr** — an intergenic region, keyed by its sorted flanking-gene pair ``a→b`` (baclm non-coding);
 - **upstream** — the region 5′ of a gene, keyed ``upstream:<gene>`` (baclm non-coding);
-- **unit** — a named non-CDS body, keyed ``<feature_type>:<feature_name>`` (baclm re-embed).
+- **unit** — a named non-CDS body, keyed ``<feature_type>:<feature_name>`` (baclm re-embed);
+- **node** — a Nuna gene family (a set of syntelogues), keyed by its node id, read from a per-protein
+  assignment table rather than from an annotation symbol (``esm`` / ``bacformer`` / ``baclm`` store).
 
 This module owns both halves of "locate a segment": the low-level per-genome **record extractors** (read a
 store / GFF, name each occurrence, dedup) and the per-type **locator classes** that bind an extractor to its
@@ -44,6 +46,8 @@ from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 import numpy as np
+
+from bacpredict.engine.embedding.nuna_assignments import NunaAssignments
 
 # (sample_id, [(segment_id, vector), ...]) — one genome's located segments, all occurrences.
 GenomeRecords = tuple[str, list[tuple[str, np.ndarray]]]
@@ -529,3 +533,77 @@ class UnitLocator:
     def discover_ids(self, sample_id: str) -> list[str] | None:
         """The genome's ``<type>:<name>`` unit keys (via :meth:`records`), or ``None`` if unreadable."""
         return _ids_from_records(self.records(sample_id))
+
+
+# ---------------------------------------------------------------------------
+# Nuna node record extractor — a gene family keyed by node id, located by a per-protein assignment table.
+# ---------------------------------------------------------------------------
+
+
+def read_embedding_rows(
+    sample_id: str, embed_dir: Path, *, store_kind: str, n_expected: int
+) -> np.ndarray | None:
+    """One genome's per-protein embedding rows ``[n_expected, dim]`` in flat order, or ``None`` to skip.
+
+    The parquet-free half of :func:`read_genome`: a caller that already knows how many proteins the genome
+    has, and what each one *is*, needs no gene list. ``None`` means the store is missing, or its real-protein
+    row count is not exactly ``n_expected`` — a flat-order break, which would silently shift every index.
+
+    Returns the rows **only** when the count matches, so the caller may index them positionally without
+    re-checking.
+    """
+    import torch
+
+    pt = Path(embed_dir) / f"{sample_id}{EMBEDDING_STORES[store_kind]}"
+    if not pt.exists():
+        return None
+    store = torch.load(pt, map_location="cpu", mmap=True)
+    emb = _embedding_rows(store, store_kind, n_expected)
+    if emb is None or emb.shape[0] != n_expected:
+        return None
+    return emb
+
+
+@dataclass
+class NunaNodeLocator:
+    """Nuna node — a gene family's per-protein vector, keyed by **node id**, not by an annotation symbol.
+
+    A node is a set of syntelogues (homology *plus* genomic context), so it names the same gene across
+    genomes in a way a Bakta symbol cannot, and it carries at most one gene per genome. Which protein of a
+    genome belongs to which node comes from the assignment table
+    (:mod:`bacpredict.engine.embedding.nuna_assignments`); the vector comes from any per-protein store that
+    shares the flat protein order — ``esm``, ``bacformer`` (the frozen contextualised store) or ``baclm``.
+
+    ``discover_ids`` reads **only the table** — no ``.pt`` is opened in the prevalence pass, which is what
+    keeps a 69,512-node sweep over thousands of genomes affordable. A genome absent from the table returns
+    ``None`` (skipped and *not* counted toward prevalence), so the denominator is exactly the genomes the
+    table covers. A genome in the table whose store is missing or misaligned is skipped in pass 2 only; the
+    two counts are reported separately in the build summary.
+    """
+
+    embed_dir: Path
+    assignments: NunaAssignments
+    store_kind: str = "esm"  # esm | bacformer | baclm
+
+    def records(self, sample_id: str) -> GenomeRecords | None:
+        """``(node_id, vector)`` for every protein of the genome, or ``None`` if unreadable.
+
+        Every occurrence is emitted — the single-copy gate is the sweep's job. Node ids are stringified
+        because a segment id is a string throughout the screen.
+        """
+        sid = str(sample_id)
+        node_ids = self.assignments.node_ids(sid)
+        if node_ids is None:
+            return None
+        emb = read_embedding_rows(sid, Path(self.embed_dir), store_kind=self.store_kind,
+                                  n_expected=len(node_ids))
+        if emb is None:
+            return None
+        return sid, [(str(node), emb[i]) for i, node in enumerate(node_ids)]
+
+    def discover_ids(self, sample_id: str) -> list[str] | None:
+        """The genome's node ids from the assignment table only (no embedding load)."""
+        node_ids = self.assignments.node_ids(str(sample_id))
+        if node_ids is None:
+            return None
+        return [str(node) for node in node_ids]
