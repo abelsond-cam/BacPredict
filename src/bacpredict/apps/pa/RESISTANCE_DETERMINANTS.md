@@ -335,11 +335,18 @@ flight are `PROJECT_STATE.md` §3.9, never here.
 in a working checkout and in no fresh clone. The code behind them is tracked, and is linked.
 
 - **The method of record** — `results/IG_attribution/ig_attribution_variant_group_method.md` (v0.3,
-  2026-12-10). The two different questions attribution can be asked and why they need different machinery; why
-  neither ablation nor substitution answers the second; the score (the mean of the upper k-means cluster of a
-  node's carriers, in logits); the test (one-sided Fisher on that node's own carriers, Benjamini–Hochberg over
-  every node analysed); and the argument behind each choice. Its open questions — the BH family, a lineage
-  correction, the lower tail, a within-genome-scaled score — are David's, and are still open.
+  2026-12-10; **§6 added 2026-12-11**). The two different questions attribution can be asked and why they need
+  different machinery; why neither ablation nor substitution answers the second; the score (the mean of the
+  upper k-means cluster of a node's carriers, in logits); the test (one-sided Fisher on that node's own
+  carriers, Benjamini–Hochberg over every node analysed); and the argument behind each choice. Its open
+  questions — the BH family, a lineage correction, the lower tail, a within-genome-scaled score — are David's,
+  and are still open.
+  - **Its §6 is the per-node linear-head check**, and is the first place to read on whether the model is shown
+    the determinants at all. One head per Nuna node on one gene's vector, ciprofloxacin holdout: on ESM-C
+    input vectors *gyrA* ranks **1st of 7,724** and *parC* 2nd, with *gyrA* the only node clearing 0.80; on
+    frozen never-fine-tuned Bacformer vectors **seven of *gyrA*'s chromosomal neighbours outrank it**, and the
+    whole top 20 falls inside four loci. §6.3 states what that does and does not imply for the method above,
+    and proposes one test it deliberately does not run.
 - **The hits, four drugs** — `results/IG_attribution/psa/hits_across_drugs_and_against_ardap.md`. Ceftazidime,
   ciprofloxacin, meropenem and tobramycin on the arm B censored-MIC fine-tunes: hits per drug, neighbouring
   nodes and the loci they form, nodes hit under more than one drug, **ARDaP's calls mapped onto Nuna nodes and
@@ -360,9 +367,11 @@ gene-level claim rests on — that embedding row *i* really is protein *i*. The 
 
 **A second method is in flight and is in none of those documents yet**: substitution — replace one node's
 protein embedding with a donor's and read the change in the model's output
-([`substitute_wt_protein.py`](../../engine/explain/substitute_wt_protein.py)) — together with the prior
-question of whether the signal is in the embedding at all, read by a linear head fitted on a single Nuna
-node's vector. `PROJECT_STATE.md` §3.9.
+([`substitute_wt_protein.py`](../../engine/explain/substitute_wt_protein.py)). The prior question it was paired
+with — whether the signal is in the embedding at all — has been run and is written up as §6 of the method
+document above; the per-node heads are
+[`per_segment_lr.py --segment-type node`](../../engine/segment_amr_lr/per_segment_lr.py), driven by
+[`run_pa_node_linear_heads.sh`](scripts/run_pa_node_linear_heads.sh). `PROJECT_STATE.md` §3.9.
 
 The comparison this document is structured for:
 
