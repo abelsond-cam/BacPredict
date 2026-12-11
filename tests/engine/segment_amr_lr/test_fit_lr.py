@@ -78,6 +78,39 @@ def test_fit_one_segment_imputed_zero_fills_absent() -> None:
     assert fit is not None and fit["n_train"] == 60    # fit over the full universe, absent → 0-vector
 
 
+def test_fit_one_segment_imputed_puts_each_carrier_vector_on_its_own_genome() -> None:
+    """A carrier outside the impute universe must not shift every later carrier's vector by one row.
+
+    Destination and source rows are paired. Built as two independent lists, a ``present_ids`` entry
+    missing from ``all_ids`` takes the first ``len(rows)`` source rows instead of the matching ones —
+    every later carrier then gets a neighbour's embedding, the fit still runs, and the AUROC is
+    silently wrong. Here ``GHOST`` is such an entry.
+    """
+    all_ids = ["A", "B", "C"]
+    present_ids = ["GHOST", "A", "C"]
+    present_x = np.array([[9.0, 9.0], [1.0, 1.0], [3.0, 3.0]], dtype=np.float32)
+    captured = {}
+
+    def _spy(ids, x, y, **kwargs):
+        captured["x"] = np.array(x)
+        return {"auroc": 0.5}
+
+    import bacpredict.engine.segment_amr_lr.fit_lr as mod
+
+    original = mod.fit_one_segment
+    mod.fit_one_segment = _spy
+    try:
+        mod.fit_one_segment_imputed(present_ids, present_x, all_ids, np.array([1, 0, 1]), dim=2,
+                                    n_folds=2, seed=1)
+    finally:
+        mod.fit_one_segment = original
+
+    design = captured["x"]
+    assert design[0].tolist() == [1.0, 1.0], "A keeps A's vector"
+    assert design[1].tolist() == [0.0, 0.0], "B carries nothing, so it is the zero vector"
+    assert design[2].tolist() == [3.0, 3.0], "C keeps C's vector, not A's"
+
+
 def test_fit_score_step_fits_train_scores_evaluate() -> None:
     """fit_score_step trains on TRAIN, reports metrics on EVALUATE, and a Youden op-point from VALIDATE."""
     ids, x, y = _separable(n=90)

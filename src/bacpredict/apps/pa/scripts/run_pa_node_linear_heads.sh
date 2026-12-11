@@ -38,8 +38,14 @@
 # md5 against the bytes it parses, so a list rewritten after submission stops the pending tasks (exit 3)
 # instead of silently re-cutting them.
 #
+# HEADS_IMPUTE=1 fits every node over the FULL read universe with a 0-vector where the node is absent,
+# instead of on its carriers only, and writes to its own `*_imputed_zero` directory. That is what makes
+# nodes RANKABLE: a carrier-only AUROC is computed on a different subset of the holdout for every node
+# (117 to 1,393 genomes of differing difficulty here), so two of them are not on the same denominator and
+# a rank over them is not valid. Carrier-only remains the right read for ONE named node on its own.
+#
 # Overrides: PA_ESM_DIR, PA_BACFORMER_STORE, PA_BACFORMER_STORE_SMOKE, STORE_SHARDS, STORE_TIME,
-# STORE_SMOKE_N, STORE_DTYPE, PA_NODE_LOGS.
+# STORE_SMOKE_N, STORE_DTYPE, PA_NODE_LOGS, HEADS_IMPUTE.
 # Cluster: BACPREDICT_{GPU,CPU}_{ACCOUNT,PARTITION}, BACPREDICT_GPU_GRES, BACPREDICT_LOGS — CSD3's when unset;
 # Codon's profile (~/.bashrc.d/codon_env.sh) sets them. A partition variable set but EMPTY drops --partition:
 # Codon's submit plugin refuses any partition named *gpu* and routes a --gres job itself (short_gpu if <= 4 h,
@@ -95,7 +101,12 @@ head_out() {  # head_out <esm|bacformer> <named|all> -> this run's output direct
     case $1 in esm) local sub=esm ;; bacformer) local sub=bacformer_frozen ;;
         *) echo "unknown store kind $1" >&2; return 2 ;;
     esac
-    case $2 in named) echo "$HEADS_OUT/$DRUG/$sub/named_nodes" ;; all) echo "$HEADS_OUT/$DRUG/$sub" ;; esac
+    # HEADS_IMPUTE redirects to its own directory. The two absence modes produce tables with the same
+    # filename and the same columns, differing only in `impute_mode` — writing both to one directory
+    # would silently overwrite a ranking with one that is not on the same denominator.
+    local suffix=${HEADS_IMPUTE:+_imputed_zero}
+    case $2 in named) echo "$HEADS_OUT/$DRUG/$sub/named_nodes$suffix" ;;
+        all) echo "$HEADS_OUT/$DRUG/$sub$suffix" ;; esac
 }
 head_exports() {  # head_exports <checkout> <store kind> <out dir> [SEGMENTS=…] [SEGMENT_BATCH_SIZE=…]
     local ar=$1 kind=$2 out=$3 kv segs= batch=; shift 3
@@ -110,6 +121,7 @@ head_exports() {  # head_exports <checkout> <store kind> <out dir> [SEGMENTS=…
     # MAX_TRAIN_GENOMES is written EMPTY on purpose: the Kleb/TB ranking subsamples train to 2,000 balanced
     # genomes, and this screen deliberately does not — every train genome is fitted.
     s+=",MAX_TRAIN_GENOMES=,N_JOBS=${HEADS_JOBS:-4},SEGMENTS=$segs,SEGMENT_BATCH_SIZE=$batch"
+    s+=",IMPUTE_ABSENT_ZERO=${HEADS_IMPUTE:-}"
     printf '%s' "$s"
 }
 write_samples() {  # the pinned work list: every genome with an ESM store, sorted, rewritten only when it changes

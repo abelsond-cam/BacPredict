@@ -201,9 +201,13 @@ def fit_one_segment_imputed(
     """
     pos = {s: i for i, s in enumerate(all_ids)}
     x = np.zeros((len(all_ids), dim), dtype=np.float32)
-    rows = [pos[s] for s in present_ids if s in pos]
-    if rows:
-        x[rows] = x_present[: len(rows)]
+    # Destination and source rows are paired, never two independently-built lists: a `present_ids` entry
+    # outside `all_ids` would otherwise shift every later carrier's vector onto the wrong genome, which is
+    # silent — the fit still runs and still returns an AUROC.
+    placed = [(pos[s], i) for i, s in enumerate(present_ids) if s in pos]
+    if placed:
+        dst, src = zip(*placed, strict=True)
+        x[list(dst)] = x_present[list(src)]
     return fit_one_segment(list(all_ids), x, y_all, n_folds=n_folds, seed=seed, eval_ids=eval_ids)
 
 

@@ -14,6 +14,10 @@
 #   SEGMENTS           optional, space-separated: fit exactly these segment ids, overriding the band
 #   MIN_PREVALENCE, MAX_PREVALENCE, AUROC_FILTER, N_FOLDS, SEED, N_JOBS, SEGMENT_BATCH_SIZE, STORE_DTYPE
 #   MAX_TRAIN_GENOMES  optional: fit on a class-balanced subsample of train (default: ALL of train)
+#   IMPUTE_ABSENT_ZERO optional, any non-empty value: fit every segment over the FULL read universe with a
+#                      0-vector where the segment is absent, instead of on its carriers only. This is what
+#                      makes segments RANKABLE: a carrier-only AUROC is computed on a different subset of
+#                      the holdout for every segment, so two of them are not on the same denominator.
 #
 # Deliberately NOT defaulted here: the screen's statistical settings. An unset N_FOLDS or SEED would make two
 # runs incomparable while both looked fine, so the driver must state them.
@@ -33,12 +37,15 @@ imported=$("${PY[@]}" -c 'import bacpredict, os; print(os.path.dirname(os.path.r
 [[ $imported == "$(realpath "$REPO/src/bacpredict")" ]] || {
     echo "bacpredict imports from $imported, not $REPO/src/bacpredict: refusing to run" >&2; exit 3; }
 
+if [[ -n ${IMPUTE_ABSENT_ZERO:-} ]]; then ABSENT_MODE="zero-imputed over the full read universe"
+else ABSENT_MODE="carrier-only (NOT rankable across segments)"; fi
 echo "========================================================================"
 echo "per-segment LR — type=$SEGMENT_TYPE drug=$DRUG store=${STORE_KIND:-esm} job=${SLURM_JOB_ID:-local}"
 echo "checkout:   $REPO @ $EXPECT_SHA"
 echo "split:      $SPLIT_TABLE"
 echo "out:        $OUT_DIR"
 echo "segments:   ${SEGMENTS:-<every segment in the prevalence band>}"
+echo "absent:     $ABSENT_MODE"
 echo "========================================================================"
 
 args=(--segment-type "$SEGMENT_TYPE" --split-table "$SPLIT_TABLE" --drug "$DRUG" --out-dir "$OUT_DIR"
@@ -57,6 +64,7 @@ add_opt --n-jobs "${N_JOBS:-}"
 add_opt --segment-batch-size "${SEGMENT_BATCH_SIZE:-}"
 add_opt --store-dtype "${STORE_DTYPE:-}"
 add_opt --max-train-genomes "${MAX_TRAIN_GENOMES:-}"
+if [[ -n ${IMPUTE_ABSENT_ZERO:-} ]]; then args+=(--impute-absent-zero); fi
 if [[ -n ${SEGMENTS:-} ]]; then
     read -r -a seg <<<"$SEGMENTS"
     args+=(--segments "${seg[@]}")
