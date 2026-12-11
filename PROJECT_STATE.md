@@ -5568,6 +5568,40 @@ comparison number yet.
   design). AUROC needs no threshold, so a fine-tune trained on EUCAST labels is read against CLSI labels without
   retraining; for the MIC arm (arm B, §3.8) the score is monotone in the predicted MIC, so its ranking is the same at
   either breakpoint.
+- **Is the gyrA / parC signal in the embeddings at all? — code landed 2026-12-11, nothing run yet.** Plan
+  `~/.claude/plans/reflective-percolating-dewdrop.md` (approved 2026-12-10); commits `5a9d71c` … `cdbf299`. Four
+  pieces, each tested and ruff-clean. **No numbers here until David has read them.**
+  - **A linear head per Nuna node** — `engine/embedding/nuna_assignments.py` (the one reader of a Nuna assignment
+    table), `NunaNodeLocator` in `engine/embedding/segment_locator.py`, and `per_segment_lr --segment-type node`.
+    One pinned L2 head on one node's 960-dim vector against the cipro label, over ESM and over a new
+    frozen-Bacformer per-protein store (`engine/embedding/write_frozen_bacformer_protein_store.py`, bf16,
+    `engine/embedding/scripts/bacformer_frozen_store_array.sh`).
+  - **⚠ Shared engine — absence has two modes, and only one of them ranks.** `carrier_only` fits and scores a head
+    on the genomes that carry the node, so each node is scored on its own population and the AUROCs are not
+    comparable across nodes; **`impute_absent_zero` is the ranking of record** (David, 2026-12-11: *"for rank, really
+    we have to do impute absent zero … on this particular version of our test, that is our best estimator right
+    now"*). A mean-embedding donor for absent genomes was considered and rejected by him in the same turn. The flag
+    now reaches a job through `IMPUTE_ABSENT_ZERO` on `engine/segment_amr_lr/scripts/per_segment_lr_task.sh` and
+    `HEADS_IMPUTE=1` on the PsA driver, which redirects to its own `*_imputed_zero` directory — the two modes write
+    the same filename with the same columns, so one would otherwise overwrite the other. `fit_one_segment_imputed`
+    also had a latent row-misalignment (destination and source rows built as independent lists) that would have
+    given later carriers a neighbour's embedding and still returned an AUROC; fixed with a test in `cdbf299`.
+  - **Substitution, now species-agnostic** — `engine/explain/substitute_wt_protein.py` names its protein by Nuna
+    node, holds no catalogue (the catalogue leaves the engine as a plain `Sample, group` table), and takes its donor
+    pool as a named group. **Two pools per node and only two** (David, 2026-12-11: *"None is a no hit. No tag is a no
+    hit."*) — an untagged ARDaP `natural_variation` is a no-hit genome and sits in `none`, not in a pool of its own.
+    Donor modes `nohit` and `hit`. Adapters: `apps/pa/ardap_variant_groups.py`, `apps/tb/tbprofiler_variant_groups.py`.
+  - **The comparator of record is the catalogue's own calls through the house head** —
+    `apps/pa/fit_catalogue_call_heads.py` (David, 2026-12-11: *"we should be checking ARDaP predictive capacity using
+    our normal method — one hot embedding the catalogue calls and logistic head"*). Each ARDaP CIP-`r` call one-hot,
+    at three scopes — one variant, one gene's variants, the whole catalogue — through the same `fit_one_segment` a
+    node head uses, so only the feature set differs. Unlike a node head it has no missing values: every genome gets
+    a row, and an untagged genome's row is zeros. Results in
+    `results/linear_heads/psa/ciprofloxacin/catalogue_call_head_auroc.csv` with its `SOURCES.md`.
+  - **Blocked:** the zero-imputed all-node runs (ESM and frozen Bacformer) and every substitution run are written and
+    pushed but unsubmitted — the Codon gateway `mitigate.ebi.ac.uk:2244` has been refusing connections since
+    2026-12-11. The engine's review by an independent agent did not happen: three reviewer subagents were stopped by
+    Opus 5.5 safeguards with a `[bio]` flag. The conventions checklist was run by hand instead.
 
 **Next.** E's read of record waits for the ARDaP-steered ST-disjoint split and its arm 0 / arm B models (§3.8, the
 holdout's agent); then `score_ardap_arms.sh` on that design, with the final ST→stratum table. The pseudogene store's
@@ -5612,6 +5646,18 @@ ardap_batch_task.sh}`; `apps/pa/ardap_calls.py`; `apps/pa/ardap_calls_report.py`
 `engine/embedding/compare_protein_stores.py`; `$AMR/tools/ardap/`;
 `$AMR/processed/{protein_sequences,esm}_with_pseudogenes/` (PsA rows);
 `$AMR/processed/paeruginosa_cabbage_v2/{ardap,attribution,labels_clsi_m100_ed32}/`.
+
+**Owns — the node heads and substitution** (same layer, separate agent): `engine/embedding/{nuna_assignments.py,
+write_frozen_bacformer_protein_store.py}` and `engine/embedding/scripts/bacformer_frozen_store_array.sh`;
+the `NunaNodeLocator` rows of `engine/embedding/segment_locator.py`; `--segment-type node` in
+`engine/segment_amr_lr/per_segment_lr.py` and the absence modes in `engine/segment_amr_lr/fit_lr.py` +
+`engine/segment_amr_lr/scripts/per_segment_lr_task.sh`; `engine/explain/substitute_wt_protein.py`;
+`apps/pa/{ardap_variant_groups,fit_catalogue_call_heads,tabulate_node_genotypes_against_labels,
+tabulate_node_head_scores}.py`; `apps/tb/tbprofiler_variant_groups.py`;
+`apps/pa/scripts/{run_pa_node_linear_heads.sh,run_pa_node_substitution.sh,pa_substitution_task.sh}`;
+`$AMR/processed/bacformer_frozen_with_pseudogenes/`;
+`$AMR/processed/paeruginosa_cabbage_v2/{nuna,linear_heads,substitution}/`;
+local `results/{linear_heads,substitution}/psa/ciprofloxacin/`.
 
 ---
 
