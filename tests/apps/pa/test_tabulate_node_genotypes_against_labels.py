@@ -6,38 +6,49 @@ import pandas as pd
 import pytest
 
 from bacpredict.apps.pa.tabulate_node_genotypes_against_labels import (
-    carries_catalogue_variant,
+    carrier_flags,
     genotype_table,
     indicator_auroc,
     parse_gene_spec,
 )
 
+# Two pools: A, B, C are hit genomes; D, E, F are not. F's only change was ARDaP's untagged
+# natural_variation, which is a no hit and so lands in `none` with the rest — not in a pool of
+# its own. `variants` keeps the detail for the breakdown without becoming a pool.
 GROUPS = pd.DataFrame({
     "Sample": ["A", "B", "C", "D", "E", "F"],
-    "group": ["Thr83Ile", "Thr83Ile", "Asp87Asn+Thr83Ile", "none", "none", "untagged:Asp87Gly"],
+    "group": ["hit", "hit", "hit", "none", "none", "none"],
+    "variants": ["Thr83Ile", "Thr83Ile", "Asp87Asn+Thr83Ile", "", "", ""],
 })
 LABELS = pd.Series({"A": 1, "B": 1, "C": 1, "D": 0, "E": 1, "F": 0}, name="ast_label")
 
 
-def test_untagged_variation_does_not_count_as_carriage() -> None:
-    """Counting it would turn the indicator into "differs from the reference", a weaker claim."""
-    assert carries_catalogue_variant("Thr83Ile") is True
-    assert carries_catalogue_variant("Asp87Asn+Thr83Ile") is True
-    assert carries_catalogue_variant("none") is False
-    assert carries_catalogue_variant("untagged:Asp87Gly") is False
-    assert carries_catalogue_variant("Thr83Ile+untagged:Asp87Gly") is True, "one tagged part is enough"
+def test_carriage_is_the_hit_pool_and_untagged_variation_is_not_in_it() -> None:
+    """Counting untagged variation would turn the indicator into "differs from the reference"."""
+    flags = carrier_flags(GROUPS)
+    assert list(flags) == [1, 1, 1, 0, 0, 0]
+    assert flags.loc[5] == 0, "F's untagged change is a no hit"
+
+
+def test_the_breakdown_keeps_the_variant_detail_though_the_pools_are_two() -> None:
+    """Thr83Ile alone and Asp87Asn+Thr83Ile are different rows; both are the one `hit` pool."""
+    table = genotype_table(GROUPS, LABELS, {"all": set(GROUPS["Sample"])}).set_index("group")
+    assert set(table.index) == {"Thr83Ile", "Asp87Asn+Thr83Ile", "none"}
+    assert bool(table.loc["Thr83Ile", "carries_catalogue_variant"]) is True
+    assert bool(table.loc["Asp87Asn+Thr83Ile", "carries_catalogue_variant"]) is True
+    assert bool(table.loc["none", "carries_catalogue_variant"]) is False
 
 
 def test_percentages_are_of_the_group_not_of_the_split() -> None:
     """"Given this genotype, how often resistant" is the question; percent-of-split answers another.
 
-    The ``none`` group here is 1 of 2 resistant, so 50% — while being 33% of the split. Reporting the
+    The ``none`` row here is 1 of 3 resistant, so 33% — while being 50% of the split. Reporting the
     second where the first is meant would make a perfectly predictive genotype look rare instead.
     """
     table = genotype_table(GROUPS, LABELS, {"all": set(GROUPS["Sample"])}).set_index("group")
-    assert table.loc["none", "n"] == 2
-    assert table.loc["none", "pct_resistant_of_group"] == pytest.approx(50.0)
-    assert table.loc["none", "pct_of_split"] == pytest.approx(33.33, abs=0.01)
+    assert table.loc["none", "n"] == 3
+    assert table.loc["none", "pct_resistant_of_group"] == pytest.approx(33.33, abs=0.01)
+    assert table.loc["none", "pct_of_split"] == pytest.approx(50.0)
     assert table.loc["Thr83Ile", "pct_resistant_of_group"] == pytest.approx(100.0)
 
 
@@ -57,9 +68,17 @@ def test_a_genome_with_no_clean_label_is_excluded_everywhere() -> None:
     assert table.loc["Thr83Ile", "pct_resistant_of_group"] == pytest.approx(100.0)
 
 
+def test_a_group_table_without_a_variants_column_still_tabulates() -> None:
+    """The two-pool table is the contract; the descriptive column is optional."""
+    bare = GROUPS[["Sample", "group"]]
+    table = genotype_table(bare, LABELS, {"all": set(bare["Sample"])}).set_index("group")
+    assert set(table.index) == {"hit", "none"}
+    assert table.loc["hit", "n"] == 3
+
+
 def test_the_indicator_auroc_is_the_number_a_head_is_judged_against() -> None:
     """One bit per genome, no model. A perfectly separating indicator must score exactly 1.0."""
-    perfect = pd.DataFrame({"Sample": ["A", "B", "C", "D"], "group": ["Thr83Ile", "Thr83Ile", "none", "none"]})
+    perfect = pd.DataFrame({"Sample": ["A", "B", "C", "D"], "group": ["hit", "hit", "none", "none"]})
     labels = pd.Series({"A": 1, "B": 1, "C": 0, "D": 0})
     result = indicator_auroc(perfect, labels, {"A", "B", "C", "D"})
     assert result["auroc"] == pytest.approx(1.0)

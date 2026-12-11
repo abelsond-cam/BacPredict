@@ -20,9 +20,16 @@ achieves on *these* genomes. A better catalogue would score higher, and the gene
 signal the catalogue does not describe — which is the whole reason for fitting a head on the
 embedding rather than on the indicator.
 
-⚠ **``none`` is not wild-type** unless the group table was built with ``--include-untagged`` (see
-:mod:`bacpredict.apps.pa.ardap_variant_groups`). The manifest records which it was, by copying the
-group table's own manifest where there is one.
+⚠ **The indicator is one bit, and the catalogue is not.** "Carries any catalogue variant in this
+gene" collapses every call of the gene into a single column. The per-call comparator — one specific
+mutation, all of one gene's mutations, or every catalogue call, each through the same pinned head —
+is :mod:`bacpredict.apps.pa.fit_catalogue_call_heads`, and that is what an embedding head should be
+read against. This file stays because the genotype breakdown and the one-bit number are what make a
+head's AUROC legible.
+
+⚠ **``none`` means ARDaP has no catalogue hit**, not that the gene matches the reference: ARDaP
+files an off-catalogue change as ``natural_variation``, which never reaches the tag table. No tag is
+a no hit (see :mod:`bacpredict.apps.pa.ardap_variant_groups`).
 
 Reproduce
 ---------
@@ -47,7 +54,7 @@ from pathlib import Path
 import pandas as pd
 from sklearn.metrics import roc_auc_score
 
-from bacpredict.apps.pa.ardap_variant_groups import NO_VARIANT, UNTAGGED_PREFIX
+from bacpredict.apps.pa.ardap_variant_groups import HIT
 from bacpredict.engine.splits.load_splits import load_splits
 
 logger = logging.getLogger(__name__)
@@ -56,26 +63,25 @@ logger = logging.getLogger(__name__)
 DEFAULT_SPLITS = ("train", "holdout", "all")
 
 
-def carries_catalogue_variant(group: str) -> bool:
-    """Whether a group label names at least one **tagged catalogue** variant.
+def carrier_flags(groups: pd.DataFrame) -> pd.Series:
+    """The 0/1 "ARDaP has a hit in this gene" indicator, one value per row of ``groups``.
 
-    ``none`` is no variant at all. A label made only of ``untagged:`` parts is variation the
-    catalogue saw and declined to call, so it does not count as carriage — counting it would make the
-    indicator a test of "differs from the reference", which is a different and much weaker claim.
+    There are two pools and only two, so this is the ``group`` column read as a bit. A genome whose
+    only change is ARDaP's untagged ``natural_variation`` is a no-hit genome and reads 0 — counting
+    it would make the indicator a test of "differs from the reference", a different and much weaker
+    claim.
 
     Parameters
     ----------
-    group : str
-        A group label from the adapter, e.g. ``"Thr83Ile"``, ``"untagged:Asp87Gly"``, ``"none"``.
+    groups : pandas.DataFrame
+        ``Sample``, ``group`` from :mod:`bacpredict.apps.pa.ardap_variant_groups`.
 
     Returns
     -------
-    bool
-        True when any part of the label is a tagged variant.
+    pandas.Series
+        ``int`` 0/1, aligned to ``groups``.
     """
-    if group == NO_VARIANT:
-        return False
-    return any(not part.startswith(UNTAGGED_PREFIX) for part in group.split("+") if part)
+    return (groups["group"].astype(str) == HIT).astype(int)
 
 
 def genotype_table(groups: pd.DataFrame, labels: pd.Series, membership: dict[str, set[str]]) -> pd.DataFrame:
@@ -84,7 +90,7 @@ def genotype_table(groups: pd.DataFrame, labels: pd.Series, membership: dict[str
     Parameters
     ----------
     groups : pandas.DataFrame
-        ``Sample``, ``group`` for one gene.
+        ``Sample``, ``group``, and (optionally) ``variants`` for one gene.
     labels : pandas.Series
         ``Sample -> 0/1``, indexed by Sample.
     membership : dict
@@ -93,18 +99,23 @@ def genotype_table(groups: pd.DataFrame, labels: pd.Series, membership: dict[str
     Returns
     -------
     pandas.DataFrame
-        ``split``, ``group``, ``n``, ``n_susceptible``, ``n_resistant``, ``pct_resistant_of_group``,
-        ``pct_of_split``, ``carries_catalogue_variant``.
+        ``split``, ``group`` (the variant combination, or ``none``), ``n``, ``n_susceptible``,
+        ``n_resistant``, ``pct_resistant_of_group``, ``pct_of_split``, ``carries_catalogue_variant``.
     """
     frame = groups.copy()
     frame["Sample"] = frame["Sample"].astype(str)
     frame["ast_label"] = frame["Sample"].map(labels)
+    # Break down by the descriptive variant combination where the adapter wrote one, so the table
+    # still shows Thr83Ile apart from Asp87Asn+Thr83Ile; `group` itself is only ever hit/none.
+    detail = "variants" if "variants" in frame.columns else "group"
+    frame["genotype"] = frame[detail].astype(str).replace("", "none")
+    frame["carries_catalogue_variant"] = carrier_flags(frame).astype(bool)
 
     rows = []
     for split_name, members in membership.items():
         sub = frame[frame["Sample"].isin(members) & frame["ast_label"].isin([0, 1])]
         total = len(sub)
-        for group, block in sub.groupby("group", sort=True):
+        for group, block in sub.groupby("genotype", sort=True):
             n_res = int((block["ast_label"] == 1).sum())
             rows.append({
                 "split": split_name,
@@ -114,7 +125,7 @@ def genotype_table(groups: pd.DataFrame, labels: pd.Series, membership: dict[str
                 "n_resistant": n_res,
                 "pct_resistant_of_group": round(100.0 * n_res / len(block), 2),
                 "pct_of_split": round(100.0 * len(block) / total, 2) if total else 0.0,
-                "carries_catalogue_variant": carries_catalogue_variant(str(group)),
+                "carries_catalogue_variant": bool(block["carries_catalogue_variant"].iloc[0]),
             })
     return pd.DataFrame(rows)
 
@@ -143,7 +154,7 @@ def indicator_auroc(groups: pd.DataFrame, labels: pd.Series, members: set[str]) 
     frame["Sample"] = frame["Sample"].astype(str)
     frame["ast_label"] = frame["Sample"].map(labels)
     sub = frame[frame["Sample"].isin(members) & frame["ast_label"].isin([0, 1])]
-    indicator = sub["group"].astype(str).map(carries_catalogue_variant).astype(int)
+    indicator = carrier_flags(sub)
     usable = sub["ast_label"].nunique() > 1 and indicator.nunique() > 1
     return {
         "n": len(sub),

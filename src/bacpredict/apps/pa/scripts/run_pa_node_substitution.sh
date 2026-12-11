@@ -7,24 +7,24 @@
 #
 #   groups            CPU, inline: ARDaP hit tags -> one Sample,group CSV per gene, over the WHOLE
 #                     split table. Writes to $GROUPS_DIR. Needs the ARDaP parquets on this machine.
-#   smoke <gene>      GPU: SMOKE_N (10) recipients, donor mode A only. Read it before the full run —
-#                     it reports s/genome, the donor pool's spread, and the link that was chosen.
-#   submit <gene>     GPU: the four donor modes of one gene, as four jobs.
+#   smoke <gene>      GPU: SMOKE_N (10) recipients, donor mode nohit only. Read it before the full
+#                     run — it reports s/genome, the donor pool's spread, and the link chosen.
+#   submit <gene>     GPU: the two donor modes of one gene, as two jobs.
 #   check <gene>      every output's row count and status counts, and — the real check — each
 #                     genome's base score against the IG run's own bookkeeping. Exits 1 on a
 #                     mismatch above $BASE_TOL.
 #
-# THE FOUR DONOR MODES (one job each). The forward direction alone cannot distinguish "the model
-# uses this gene" from "the model ignores it", because both give no change; C is what separates them.
+# THE TWO DONOR MODES (one job each). A node has two pools of genomes and only two: where ARDaP has
+# a catalogue hit, and where it does not (no tag is a no hit — untagged natural variation is not a
+# pool of its own). The donor is the mean of one pool, so there are two runs, one per direction. The
+# forward direction alone cannot distinguish "the model uses this gene" from "the model ignores it",
+# because both give no change; the reverse is what separates them.
 #
-#   A  susceptible   mean over every label-0 genome of the split table carrying the node. The plan's
-#                    default: hand each genome the copy a susceptible genome carries.
-#   B  all           mean over every genome carrying it, S or R — the switch, for comparison.
-#   C  converse      mean over the genomes whose ONLY catalogue variant is this gene's canonical one
-#                    ($CONVERSE), spliced into every recipient. The stronger direction.
-#   D  catalogue-wt  mean over the 'none' group: no catalogue variant AND no untagged variation
-#                    either, because `groups` was built with --include-untagged. A is a phenotype
-#                    pool and can contain mutants; D is a genotype pool and cannot.
+#   nohit  take the variant OUT: donor = mean over the 'none' pool, into every recipient.
+#   hit    put the variant IN:   donor = mean over the 'hit'  pool, into every recipient.
+#
+# Which specific variants a hit genome carries is NOT a pool. Per-variant signal is measured as
+# columns of a design matrix, by apps/pa/fit_catalogue_call_heads.py.
 #
 # ⚠ The recipients are the IG run's own cohort, read from its bookkeeping CSV, so every genome has an
 # IG attribution and a substitution side by side — and so `check` can compare base scores against a
@@ -70,8 +70,6 @@ cd "$REPO"
 # A Nuna node's identity is the id; the gene name here is a label for the output filename only.
 node_of() { case $1 in gyrA) echo 1762 ;; parC) echo 2204 ;; gyrB) echo 3116 ;;
     *) echo "unknown gene $1 (expected gyrA, parC or gyrB)" >&2; return 2 ;; esac; }
-converse_of() { case $1 in gyrA) echo Thr83Ile ;; parC) echo Ser87Leu ;; gyrB) echo Glu468Asp ;;
-    *) echo "unknown gene $1" >&2; return 2 ;; esac; }
 
 pinned() {  # the checkout a job runs from: ARRAY_REPO, clean, with this driver's task script
     local ar=${ARRAY_REPO:?set ARRAY_REPO to a detached worktree at the SHA to run}
@@ -84,17 +82,15 @@ pinned() {  # the checkout a job runs from: ARRAY_REPO, clean, with this driver'
 }
 
 exports() {  # exports <checkout> <gene> <mode> <out dir> [LIMIT=n] — each name written exactly ONCE
-    # node and converse are resolved on their OWN lines: inside `local x=$(f)` or a `s+=$(f)` append,
-    # a failing f is masked and would export an EMPTY node, caught only after the job had been queued.
-    local ar=$1 gene=$2 mode=$3 out=$4 limit=${5-} s node donor= donor_group=
+    # node is resolved on its OWN line: inside `local x=$(f)` or a `s+=$(f)` append, a failing f is
+    # masked and would export an EMPTY node, caught only after the job had been queued.
+    local ar=$1 gene=$2 mode=$3 out=$4 limit=${5-} s node donor=group donor_group=
     limit=${limit#LIMIT=}
     node=$(node_of "$gene") || return 2
     case $mode in
-        A) donor=susceptible ;;
-        B) donor=all ;;
-        C) donor=group; donor_group=$(converse_of "$gene") || return 2 ;;
-        D) donor=group; donor_group=none ;;
-        *) echo "unknown donor mode $mode (expected A, B, C or D)" >&2; return 2 ;;
+        nohit) donor_group=none ;;
+        hit)   donor_group=hit ;;
+        *) echo "unknown donor mode $mode (expected nohit or hit)" >&2; return 2 ;;
     esac
     s="ALL,REPO=$ar,EXPECT_SHA=$(git -C "$ar" rev-parse HEAD),ESM=$ESM,PARQ=$PARQ,NUNA=$NUNA"
     s+=",NODE=$node,GENE=$gene,DONOR=$donor,DONOR_GROUP=$donor_group,MODE=$mode"
@@ -123,16 +119,13 @@ case $stage in
 
 groups)
     # ARDaP tags -> Sample,group, over the WHOLE split table. The universe matters: the tag table
-    # holds only genomes with some hit, so reading it alone would silently shrink the 'none' group.
-    # --include-untagged keeps ARDaP's natural_variation out of 'none', which is what makes mode D a
-    # genotype pool rather than "everything we could not classify".
+    # holds only genomes with at least one hit, so reading it alone would silently shrink 'none'.
     : "${PA_ARDAP_TAGS:?set PA_ARDAP_TAGS to ardap_hit_tags.parquet}"
-    : "${PA_ARDAP_HITS:?set PA_ARDAP_HITS to ardap_hits.parquet}"
     mkdir -p "$GROUPS_DIR"
     for gene in gyrA parC gyrB; do
         "$REPO/.venv/bin/python" -m bacpredict.apps.pa.ardap_variant_groups \
             --hit-tags "$PA_ARDAP_TAGS" --gene "$gene" --drug "$DRUG" \
-            --universe "$SPLITS/${DRUG}_split.csv" --include-untagged "$PA_ARDAP_HITS" \
+            --universe "$SPLITS/${DRUG}_split.csv" \
             --out "$GROUPS_DIR/${gene}_cip_groups.csv"
     done
     ;;
@@ -141,7 +134,7 @@ smoke)
     gene=${2:?"usage: run_pa_node_substitution.sh smoke gyrA"}
     ar=$(pinned)
     out=$OUT/$DRUG/${gene}_smoke
-    submit "pa-sub-smoke-$gene" "$(exports "$ar" "$gene" A "$out" "LIMIT=$SMOKE_N")" \
+    submit "pa-sub-smoke-$gene" "$(exports "$ar" "$gene" nohit "$out" "LIMIT=$SMOKE_N")" \
            "pa-sub-smoke-$gene-%j"
     ;;
 
@@ -151,7 +144,7 @@ submit)
     [[ -s $COHORT ]] || { echo "no recipient cohort at $COHORT" >&2; exit 1; }
     [[ -s $GROUPS_DIR/${gene}_cip_groups.csv ]] || {
         echo "no group table at $GROUPS_DIR/${gene}_cip_groups.csv — run the groups stage" >&2; exit 1; }
-    for mode in A B C D; do
+    for mode in nohit hit; do
         submit "pa-sub-$gene-$mode" "$(exports "$ar" "$gene" "$mode" "$OUT/$DRUG")" \
                "pa-sub-$gene-$mode-%j"
     done
@@ -173,7 +166,7 @@ cohort["Sample"] = cohort["Sample"].astype(str)
 reference = ("base_logit" in cohort.columns)
 failed = False
 
-for mode in ("A", "B", "C", "D"):
+for mode in ("nohit", "hit"):
     path = out_dir / f"{gene}_{mode}_substitution.csv"
     if not path.exists():
         print(f"{gene} {mode}: MISSING {path}")

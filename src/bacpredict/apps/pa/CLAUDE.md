@@ -588,25 +588,43 @@ per-protein vector, against the drug label. ESM-C answers "is it in the protein 
 genomes, often lineage-skewed. A rank in one is not comparable to a rank in the other, and quoting
 only the flattering one is how a screen gets oversold.
 
-**The number to beat** is not 0.5. `tabulate_node_genotypes_against_labels.py` writes the holdout
-AUROC of the plain indicator *"carries any catalogue variant in this gene"* — one bit, no model.
-A head that merely matches it has recovered the catalogue. That indicator is **not a ceiling**: it is
-what this catalogue, at this effect filter, achieves on these genomes.
+**The number to beat** is not 0.5, and it is not one number. `fit_catalogue_call_heads.py` one-hot
+encodes the ARDaP catalogue calls — one 1/0 column per `gene:variant`, so *gyrA* carries a bit at
+each of its point-mutation spots — and fits **the same pinned head through the same
+`fit_one_segment`** the node screen uses. Three scopes come out of one run: one specific mutation,
+all of one gene's mutations, every catalogue call. Those are what an embedding head is compared
+against, because only the feature set differs.
+
+`tabulate_node_genotypes_against_labels.py` still writes the one-bit *"carries any catalogue variant
+in this gene"* indicator and the genotype breakdown, which is what makes a head's AUROC legible —
+but it collapses every call of a gene into one column, so the per-call table is the comparator of
+record. Neither is a **ceiling**: both are what this catalogue, at this effect filter, achieves on
+these genomes.
+
+⚠ **The catalogue head has no missing values and a node head does.** Every genome gets a row and an
+untagged genome is zeros; a node head fitted carrier-only is scored on a different subset of the
+holdout for every node. Do not compare the two numbers without reading `n_holdout` on both.
 
 ### 2. Substitution — does the model *use* the gene?
 
 `engine/explain/substitute_wt_protein.py`, driven by `scripts/run_pa_node_substitution.sh`. Replace
 one node's row in the `[1, n, 960]` input with a donor vector, run the model before and after,
-tabulate the shift. Four donor pools, one GPU job each: **A** `susceptible` (phenotype pool, the
-default), **B** `all`, **C** `group` = the canonical variant — the **converse** test, and the only
-one that distinguishes "the model uses this gene" from "the model ignores it", since both give no
-change in the forward direction — and **D** `group=none`, a *genotype* wild-type pool.
+tabulate the shift.
+
+**A node has two pools of genomes and only two: where ARDaP has a catalogue hit, and where it does
+not.** No tag is a no hit — ARDaP files an off-catalogue change as `natural_variation`, which never
+reaches the tag table, and that genome belongs in `none` rather than in a pool of its own. So there
+are two donor runs per gene, one GPU job each: **`nohit`** (donor = the mean of the `none` pool —
+take the variant out) and **`hit`** (donor = the mean of the `hit` pool — put it in). The reverse
+direction is the one that distinguishes "the model uses this gene" from "the model ignores it",
+since both give no change in the forward direction. Per-variant signal is **not** a pool: it is
+columns of a design matrix, which is what `fit_catalogue_call_heads.py` is for.
 
 - The engine holds **no catalogue**. Who carries what enters as a plain `Sample,group` CSV from
   `ardap_variant_groups.py` (or `apps/tb/tbprofiler_variant_groups.py`). Build it over the **whole
-  split table** and with `--include-untagged`: ARDaP's tag table omits genomes with no hits, and
-  writes off-catalogue changes as `natural_variation`, so without both flags `none` is neither
-  complete nor wild-type.
+  split table**: ARDaP's tag table omits the 1,882 genomes with no hits, so reading it alone shrinks
+  `none` silently. The adapter also writes a descriptive `variants` column — for the genotype
+  breakdown, never as a third pool.
 - **fp32, always.** A one-protein shift can be smaller than the bf16 ULP at a confident score and
   would quantise to zero.
 - The censored-MIC arm's scalar is a log2 MIC in dilutions from the breakpoint, so the link is

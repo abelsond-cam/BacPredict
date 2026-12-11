@@ -1,39 +1,39 @@
 """ARDaP hit tags -> the ``Sample,group`` table the engine's substitution and tabulations read.
 
 The engine deliberately knows nothing about catalogues (see
-:mod:`bacpredict.engine.explain.substitute_wt_protein`), so "which genomes carry which variant of
-this gene" enters as a plain two-column CSV. This is the *P. aeruginosa* writer of that CSV, from
-ARDaP's tagged hits; ``apps/tb/tbprofiler_variant_groups.py`` is the TB one.
+:mod:`bacpredict.engine.explain.substitute_wt_protein`), so "which genomes carry a catalogue variant
+of this gene" enters as a plain CSV. This is the *P. aeruginosa* writer of that CSV, from ARDaP's
+tagged hits; ``apps/tb/tbprofiler_variant_groups.py`` is the TB one.
 
-The group label
----------------
-One label per genome, naming the **combination** of catalogue variants it carries in one gene:
+Two pools, and only two
+-----------------------
+A gene has exactly two pools of genomes, and every genome of the universe is in one of them:
 
-=========================  =====================================================================
-``none``                   no tagged variant of this gene for this drug
-``Thr83Ile``               exactly one
-``Asp87Asn+Thr83Ile``      two or more, **sorted alphabetically** and joined with ``+``
-=========================  =====================================================================
+==========  =====================================================================================
+``hit``     ARDaP has at least one catalogue variant of this gene, tagged for this drug and effect
+``none``    it does not
+==========  =====================================================================================
 
-Alphabetical rather than by codon position, because an ARDaP variant string is not guaranteed to
-parse as one and a label that silently reorders between runs is useless as a join key. The ``none``
-convention follows ``ardap_calls.py``'s mechanism field.
+**No tag is a no hit.** ARDaP files an off-catalogue change as ``natural_variation``, which never
+reaches the tag table; such a genome is a no-hit genome and belongs in ``none``. It does *not* get a
+pool of its own — a third pool would be a statistical choice dressed up as bookkeeping, and the
+comparison a donor pool exists to support is hit against no-hit.
 
-⚠ **Three ways this misleads if read as a genotype**
-----------------------------------------------------
-1. **``none`` is not wild-type.** ARDaP writes a hit as ``natural_variation`` — and so keeps it out
-   of the tag table entirely — when it matches no catalogue entry. For *gyrA* under ciprofloxacin
-   that hides ``Asp87Gly`` (31 genomes, the same codon as the resistant ``Asp87Asn``/``Tyr``/``His``)
-   and ``Ala458Val`` (4). ``--include-untagged`` adds those back from ``ardap_hits.parquet`` under an
-   ``untagged:`` prefix rather than pretending they are absence.
-2. **The tag table holds only genomes with at least one tagged hit** — 7,162 of 9,044 called
+Which specific variants a hit genome carries is kept, as a descriptive ``variants`` column, because
+per-variant signal is wanted as **columns of a design matrix**, not as extra pools:
+:mod:`bacpredict.apps.pa.fit_catalogue_call_heads` one-hot encodes exactly those calls and fits the
+pinned logistic head on them, so "this one gyrA mutation", "every gyrA mutation" and "every
+catalogue call" are three feature sets of one method rather than three groupings.
+
+⚠ **Two ways this misleads if read as a genotype**
+--------------------------------------------------
+1. **The tag table holds only genomes with at least one tagged hit** — 7,162 of 9,044 called
    genomes. The universe therefore comes from ``--universe`` (a split table, a cohort, or the calls
-   table), never from the tag table itself: read it from the tags alone and *gyrA*'s ``none`` group
+   table), never from the tag table itself: read it from the tags alone and the ``none`` pool
    silently loses 1,882 genomes.
-3. **The effect filter is a choice, and it moves the boundary.** ``--effect r`` (the default) is the
+2. **The effect filter is a choice, and it moves the boundary.** ``--effect r`` (the default) is the
    resistant catalogue. It is complete for *gyrA* and *parC* under ciprofloxacin, where every tag is
-   ``r``; for *gyrB* it drops ``Gln467Arg``, which ARDaP tags ``i`` (11 genomes). ``--effect r i``
-   keeps both.
+   ``r``; for *gyrB* it drops ``Gln467Arg``, which ARDaP tags ``i``. ``--effect r i`` keeps both.
 
 ARDaP calls against a **PAO1** reference, so every statement here is relative to PAO1.
 
@@ -61,14 +61,14 @@ from bacpredict.apps.pa.ardap_calls_report import DRUGS
 
 logger = logging.getLogger(__name__)
 
-#: Label for a genome carrying no tagged variant of the gene. Matches ``ardap_calls.py``.
+#: The pool of genomes where ARDaP has a catalogue hit in this gene.
+HIT = "hit"
+
+#: The pool of genomes where it does not — untagged natural variation included. Matches ``ardap_calls.py``.
 NO_VARIANT = "none"
 
-#: Separator between variants of a combination label.
+#: Separator between the variants of the descriptive ``variants`` column.
 COMBINATION_SEP = "+"
-
-#: Prefix marking a variant ARDaP saw but did not tag for this drug (``--include-untagged``).
-UNTAGGED_PREFIX = "untagged:"
 
 
 def variant_groups(
@@ -78,9 +78,8 @@ def variant_groups(
     universe: list[str],
     *,
     effects: tuple[str, ...] = ("r",),
-    untagged: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
-    """One ``group`` label per genome of ``universe``, naming its variants in ``gene``.
+    """The two pools of one gene, one row per genome of ``universe``.
 
     Parameters
     ----------
@@ -92,20 +91,18 @@ def variant_groups(
         Our drug name (``ciprofloxacin``); mapped to ARDaP's abbreviation through
         :data:`bacpredict.apps.pa.ardap_calls_report.DRUGS`.
     universe : list of str
-        **Every** genome that must get a row. Genomes absent from ``tags`` get :data:`NO_VARIANT`;
+        **Every** genome that must get a row. Genomes absent from ``tags`` are :data:`NO_VARIANT`;
         a genome in ``tags`` but not here is dropped. This is the argument that stops the ``none``
-        group from silently shrinking to the genomes that happened to have some other hit.
+        pool from silently shrinking to the genomes that happened to have some other hit.
     effects : tuple of str, optional
         Which ``effect`` tags count. Default ``("r",)``.
-    untagged : pandas.DataFrame, optional
-        ``ardap_hits``-shaped rows (``Sample``, ``gene``, ``variant``) for variants ARDaP did not
-        tag for this drug. Each is added to the label with the :data:`UNTAGGED_PREFIX`, so a genome
-        that is *not* catalogue-wild-type never reads as ``none``.
 
     Returns
     -------
     pandas.DataFrame
-        ``Sample``, ``group``, ``n_variants`` — one row per genome of ``universe``, in that order.
+        ``Sample``, ``group`` (:data:`HIT` or :data:`NO_VARIANT`), ``variants`` (the ``+``-joined
+        sorted variant names, empty for a no-hit genome — descriptive only, never a pool), and
+        ``n_variants``.
 
     Raises
     ------
@@ -125,17 +122,12 @@ def variant_groups(
         if variant:
             per_sample.setdefault(sample, set()).add(variant)
 
-    if untagged is not None and len(untagged):
-        extra = untagged[untagged["gene"].astype(str).str.casefold() == wanted]
-        for sample, variant in zip(extra["Sample"].astype(str), extra["variant"].astype(str), strict=True):
-            if variant:
-                per_sample.setdefault(sample, set()).add(f"{UNTAGGED_PREFIX}{variant}")
-
     rows = []
     for sample in universe:
         variants = sorted(per_sample.get(sample, ()))
         rows.append({"Sample": sample,
-                     "group": COMBINATION_SEP.join(variants) if variants else NO_VARIANT,
+                     "group": HIT if variants else NO_VARIANT,
+                     "variants": COMBINATION_SEP.join(variants),
                      "n_variants": len(variants)})
     return pd.DataFrame(rows)
 
@@ -163,35 +155,6 @@ def read_universe(path: Path, column: str = "Sample") -> list[str]:
     return list(dict.fromkeys(frame[column].astype(str)))
 
 
-def untagged_variants(hits_path: Path, gene: str) -> pd.DataFrame:
-    """Rows of ``ardap_hits`` for ``gene`` that carry no drug tag — ARDaP's ``natural_variation``.
-
-    Parameters
-    ----------
-    hits_path : pathlib.Path
-        ``ardap_hits.parquet``.
-    gene : str
-        Gene symbol, matched case-insensitively.
-
-    Returns
-    -------
-    pandas.DataFrame
-        ``Sample``, ``gene``, ``variant`` for the untagged hits; empty if the file has no column
-        that marks them.
-    """
-    hits = pd.read_parquet(hits_path)
-    wanted = gene.casefold()
-    rows = hits[hits["gene"].astype(str).str.casefold() == wanted]
-    if "natural_variation" in rows.columns:
-        rows = rows[rows["natural_variation"].astype(bool)]
-    elif "tags" in rows.columns:
-        rows = rows[~rows["tags"].astype(bool)]
-    else:
-        logger.warning("%s marks no untagged hits (no natural_variation/tags column)", hits_path)
-        return pd.DataFrame(columns=["Sample", "gene", "variant"])
-    return rows[["Sample", "gene", "variant"]].drop_duplicates()
-
-
 def main() -> None:
     """CLI entry point — write one gene's ``Sample,group`` table for one drug."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -204,19 +167,14 @@ def main() -> None:
     parser.add_argument("--universe-column", default="Sample", help="Sample column of --universe.")
     parser.add_argument("--effect", nargs="+", default=["r"],
                         help="Which effect tags count. Default r. 'r i' also keeps intermediate.")
-    parser.add_argument("--include-untagged", type=Path, default=None,
-                        help="ardap_hits.parquet — add ARDaP's natural_variation hits under an "
-                             "'untagged:' prefix, so a non-wild-type genome never reads as 'none'.")
     parser.add_argument("--out", type=Path, required=True, help="Where the Sample,group CSV is written.")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", force=True)
 
     tags = pd.read_parquet(args.hit_tags)
     universe = read_universe(args.universe, args.universe_column)
-    untagged = untagged_variants(args.include_untagged, args.gene) if args.include_untagged else None
 
-    frame = variant_groups(tags, args.gene, args.drug, universe,
-                           effects=tuple(args.effect), untagged=untagged)
+    frame = variant_groups(tags, args.gene, args.drug, universe, effects=tuple(args.effect))
     args.out.parent.mkdir(parents=True, exist_ok=True)
     frame.to_csv(args.out, index=False)
 
@@ -230,13 +188,14 @@ def main() -> None:
         "effects": args.effect,
         "universe": str(args.universe),
         "n_universe": len(universe),
-        "include_untagged": str(args.include_untagged) if args.include_untagged else None,
-        "n_carriers": int((frame["n_variants"] > 0).sum()),
+        "n_hit": int((frame["group"] == HIT).sum()),
+        "n_none": int((frame["group"] == NO_VARIANT).sum()),
         "group_counts": counts.to_dict(),
+        "variant_counts": frame.loc[frame["group"] == HIT, "variants"].value_counts().to_dict(),
     }
     args.out.with_name(f"{args.out.stem}_manifest.json").write_text(json.dumps(manifest, indent=2))
-    logger.info("wrote %s (%d genomes, %d carriers)\n%s",
-                args.out, len(frame), int((frame["n_variants"] > 0).sum()), counts.to_string())
+    logger.info("wrote %s (%d genomes, %d hit, %d none)",
+                args.out, len(frame), manifest["n_hit"], manifest["n_none"])
 
 
 if __name__ == "__main__":

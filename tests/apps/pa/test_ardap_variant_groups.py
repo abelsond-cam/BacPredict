@@ -1,4 +1,4 @@
-"""Unit tests for the ARDaP -> ``Sample,group`` adapter."""
+"""Unit tests for the ARDaP -> ``Sample,group`` adapter: two pools, and only two."""
 
 from __future__ import annotations
 
@@ -6,16 +6,16 @@ import pandas as pd
 import pytest
 
 from bacpredict.apps.pa.ardap_variant_groups import (
+    HIT,
     NO_VARIANT,
     read_universe,
-    untagged_variants,
     variant_groups,
 )
 
 TAGS = pd.DataFrame([
     # A: one gyrA variant, r, for CIP
     {"Sample": "A", "gene": "gyrA", "locus": "PA3168", "variant": "Thr83Ile", "drug": "CIP", "effect": "r"},
-    # B: two gyrA variants -> a combination label
+    # B: two gyrA variants -> one hit genome, two names in the descriptive column
     {"Sample": "B", "gene": "gyrA", "locus": "PA3168", "variant": "Thr83Ile", "drug": "CIP", "effect": "r"},
     {"Sample": "B", "gene": "gyrA", "locus": "PA3168", "variant": "Asp87Asn", "drug": "CIP", "effect": "r"},
     # C: a gyrA variant, but tagged intermediate
@@ -27,50 +27,70 @@ TAGS = pd.DataFrame([
 ])
 
 
-def test_a_combination_label_is_sorted_and_joined() -> None:
-    """A label that reorders between runs is useless as a join key, so the order is fixed."""
-    groups = variant_groups(TAGS, "gyrA", "ciprofloxacin", ["A", "B"]).set_index("Sample")["group"]
-    assert groups["A"] == "Thr83Ile"
-    assert groups["B"] == "Asp87Asn+Thr83Ile", "alphabetical, not table order"
+def test_there_are_two_pools_and_only_two() -> None:
+    """Every genome is either a hit or a no-hit; a combination is still one hit genome."""
+    frame = variant_groups(TAGS, "gyrA", "ciprofloxacin", ["A", "B", "E", "Z"]).set_index("Sample")
+    assert set(frame["group"]) == {HIT, NO_VARIANT}
+    assert frame.loc["A", "group"] == HIT
+    assert frame.loc["B", "group"] == HIT, "two variants is one hit genome, not a third pool"
+    assert frame.loc["E", "group"] == NO_VARIANT, "a parC carrier carries no gyrA variant"
+    assert frame.loc["Z", "group"] == NO_VARIANT
 
 
-def test_the_universe_is_what_fills_the_none_group() -> None:
-    """The tag table holds only genomes with some hit; reading it alone shrinks ``none`` silently.
+def test_the_variant_detail_survives_as_a_description_not_a_pool() -> None:
+    """Per-variant signal belongs in design-matrix columns, but the names must not be lost."""
+    frame = variant_groups(TAGS, "gyrA", "ciprofloxacin", ["A", "B", "Z"]).set_index("Sample")
+    assert frame.loc["A", "variants"] == "Thr83Ile"
+    assert frame.loc["B", "variants"] == "Asp87Asn+Thr83Ile", "alphabetical, not table order"
+    assert frame.loc["B", "n_variants"] == 2
+    assert frame.loc["Z", "variants"] == "", "a no-hit genome names no variant"
 
-    ``Z`` appears nowhere in the tags. It must still get a row, and that row must be ``none``.
+
+def test_untagged_natural_variation_is_a_no_hit_not_a_pool_of_its_own() -> None:
+    """No tag is a no hit. ARDaP's natural_variation never reaches the tag table, so it reads none.
+
+    This is the whole point of the two-pool design: the adapter has no third category to put an
+    off-catalogue change into, and cannot invent one.
     """
-    groups = variant_groups(TAGS, "gyrA", "ciprofloxacin", ["A", "E", "Z"]).set_index("Sample")["group"]
-    assert list(groups.index) == ["A", "E", "Z"], "every universe genome gets a row, in order"
-    assert groups["E"] == NO_VARIANT, "a parC carrier carries no gyrA variant"
-    assert groups["Z"] == NO_VARIANT
+    frame = variant_groups(TAGS, "gyrA", "ciprofloxacin", ["Z"]).set_index("Sample")
+    assert frame.loc["Z", "group"] == NO_VARIANT
+    assert frame.loc["Z", "n_variants"] == 0
+
+
+def test_the_universe_is_what_fills_the_none_pool() -> None:
+    """The tag table holds only genomes with some hit; reading it alone shrinks ``none`` silently."""
+    frame = variant_groups(TAGS, "gyrA", "ciprofloxacin", ["A", "E", "Z"])
+    assert list(frame["Sample"]) == ["A", "E", "Z"], "every universe genome gets a row, in order"
 
 
 def test_a_genome_outside_the_universe_is_dropped() -> None:
     """The universe is the authority on which genomes exist, not the tag table."""
-    groups = variant_groups(TAGS, "gyrA", "ciprofloxacin", ["A"])
-    assert list(groups["Sample"]) == ["A"]
+    frame = variant_groups(TAGS, "gyrA", "ciprofloxacin", ["A"])
+    assert list(frame["Sample"]) == ["A"]
 
 
 def test_the_drug_filter_uses_the_catalogue_abbreviation() -> None:
     """``D``'s gyrA Thr83Ile is tagged for meropenem; under ciprofloxacin it must not count."""
-    groups = variant_groups(TAGS, "gyrA", "ciprofloxacin", ["D"]).set_index("Sample")["group"]
-    assert groups["D"] == NO_VARIANT
-    groups = variant_groups(TAGS, "gyrA", "meropenem", ["D"]).set_index("Sample")["group"]
-    assert groups["D"] == "Thr83Ile"
+    cip = variant_groups(TAGS, "gyrA", "ciprofloxacin", ["D"]).set_index("Sample")
+    assert cip.loc["D", "group"] == NO_VARIANT
+    mem = variant_groups(TAGS, "gyrA", "meropenem", ["D"]).set_index("Sample")
+    assert mem.loc["D", "group"] == HIT
+    assert mem.loc["D", "variants"] == "Thr83Ile"
 
 
 def test_the_effect_filter_moves_the_boundary() -> None:
     """``--effect`` is a choice: r alone drops ARDaP's intermediate tags, and that must be visible."""
-    only_r = variant_groups(TAGS, "gyrA", "ciprofloxacin", ["C"]).set_index("Sample")["group"]
-    assert only_r["C"] == NO_VARIANT
-    with_i = variant_groups(TAGS, "gyrA", "ciprofloxacin", ["C"], effects=("r", "i")).set_index("Sample")["group"]
-    assert with_i["C"] == "Gln467Arg"
+    only_r = variant_groups(TAGS, "gyrA", "ciprofloxacin", ["C"]).set_index("Sample")
+    assert only_r.loc["C", "group"] == NO_VARIANT
+    with_i = variant_groups(TAGS, "gyrA", "ciprofloxacin", ["C"], effects=("r", "i")).set_index("Sample")
+    assert with_i.loc["C", "group"] == HIT
+    assert with_i.loc["C", "variants"] == "Gln467Arg"
 
 
 def test_gene_matching_ignores_case() -> None:
-    """ARDaP writes ``gyrA``; a caller writing ``GYRA`` must not silently get an empty table."""
-    groups = variant_groups(TAGS, "GYRA", "ciprofloxacin", ["A"]).set_index("Sample")["group"]
-    assert groups["A"] == "Thr83Ile"
+    """ARDaP writes ``gyrA``; a caller writing ``GYRA`` must not silently get an all-none table."""
+    frame = variant_groups(TAGS, "GYRA", "ciprofloxacin", ["A"]).set_index("Sample")
+    assert frame.loc["A", "group"] == HIT
 
 
 def test_an_unknown_drug_is_refused() -> None:
@@ -79,39 +99,8 @@ def test_an_unknown_drug_is_refused() -> None:
         variant_groups(TAGS, "gyrA", "levofloxacin", ["A"])
 
 
-def test_untagged_variation_is_labelled_not_hidden_in_none(tmp_path) -> None:
-    """ARDaP calls an off-catalogue change ``natural_variation`` and keeps it out of the tags.
-
-    Reading that as absence would put a genome whose gyrA is *not* wild-type into the wild-type
-    donor pool. The prefix makes it a group of its own instead.
-    """
-    hits = pd.DataFrame([
-        {"Sample": "Z", "gene": "gyrA", "locus": "PA3168", "variant": "Asp87Gly", "natural_variation": True},
-        {"Sample": "Y", "gene": "gyrA", "locus": "PA3168", "variant": "Thr83Ile", "natural_variation": False},
-        {"Sample": "Z", "gene": "ampC", "locus": "PA4110", "variant": "Gly27Asp", "natural_variation": True},
-    ])
-    path = tmp_path / "hits.parquet"
-    hits.to_parquet(path)
-
-    untagged = untagged_variants(path, "gyrA")
-    assert list(untagged["Sample"]) == ["Z"], "only the untagged gyrA row"
-
-    groups = variant_groups(TAGS, "gyrA", "ciprofloxacin", ["A", "Z"], untagged=untagged).set_index("Sample")
-    assert groups.loc["Z", "group"] == "untagged:Asp87Gly"
-    assert groups.loc["Z", "n_variants"] == 1
-    assert groups.loc["A", "group"] == "Thr83Ile", "a tagged genome is unaffected"
-
-
 def test_read_universe_preserves_order_and_deduplicates(tmp_path) -> None:
     """Row order is the output's order, and a duplicated accession must not get two rows."""
     path = tmp_path / "universe.csv"
     pd.DataFrame({"Sample": ["B", "A", "B"], "split": ["train", "holdout", "train"]}).to_csv(path, index=False)
     assert read_universe(path) == ["B", "A"]
-
-
-def test_read_universe_refuses_a_table_without_the_column(tmp_path) -> None:
-    """A missing sample column would otherwise raise far downstream, or read as an empty universe."""
-    path = tmp_path / "bad.csv"
-    pd.DataFrame({"genome": ["A"]}).to_csv(path, index=False)
-    with pytest.raises(ValueError, match="no 'Sample' column"):
-        read_universe(path)
