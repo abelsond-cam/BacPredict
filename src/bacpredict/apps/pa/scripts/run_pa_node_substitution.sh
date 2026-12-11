@@ -99,13 +99,16 @@ exports() {  # exports <checkout> <gene> <mode> <out dir> [LIMIT=n] — each nam
     printf '%s' "$s"
 }
 
-submit() {  # submit <job-name> <export string> <out-pattern> — prints the resource line it asked for
-    local name=$1 exp=$2 pattern=$3 id
+submit() {  # submit <checkout> <job-name> <export string> <out-pattern> — prints the resource line asked for
+    # The script sbatch stores is read at job START, so it must be ARRAY_REPO's copy, not this driver's:
+    # a `git pull` in the checkout the driver was run from would otherwise change a pending job's task
+    # script out from under it. pinned() has already checked the two are byte-identical.
+    local ar=$1 name=$2 exp=$3 pattern=$4 id
     mkdir -p "$LOGS"
     id=$(sbatch --parsable --job-name="$name" "${GPU_FLAGS[@]}" --nodes=1 --ntasks=1 \
             --cpus-per-task="$SUB_CORES" --mem="$SUB_MEM" --time="$SUB_TIME" \
             --output="$LOGS/$pattern.out" --error="$LOGS/$pattern.err" \
-            --export="$exp" "$TASK")
+            --export="$exp" "$ar/$TASK")
     scontrol show job "$id" |
         awk -v id="$id" -v n="$name" '/ReqTRES=/{t=$0} /TimeLimit=/{tl=$0} /Partition=/{p=$0} END{
             match(t,/ReqTRES=[^ ]*/); tr=substr(t,RSTART,RLENGTH)
@@ -134,7 +137,7 @@ smoke)
     gene=${2:?"usage: run_pa_node_substitution.sh smoke gyrA"}
     ar=$(pinned)
     out=$OUT/$DRUG/${gene}_smoke
-    submit "pa-sub-smoke-$gene" "$(exports "$ar" "$gene" nohit "$out" "LIMIT=$SMOKE_N")" \
+    submit "$ar" "pa-sub-smoke-$gene" "$(exports "$ar" "$gene" nohit "$out" "LIMIT=$SMOKE_N")" \
            "pa-sub-smoke-$gene-%j"
     ;;
 
@@ -145,7 +148,7 @@ submit)
     [[ -s $GROUPS_DIR/${gene}_cip_groups.csv ]] || {
         echo "no group table at $GROUPS_DIR/${gene}_cip_groups.csv — run the groups stage" >&2; exit 1; }
     for mode in nohit hit; do
-        submit "pa-sub-$gene-$mode" "$(exports "$ar" "$gene" "$mode" "$OUT/$DRUG")" \
+        submit "$ar" "pa-sub-$gene-$mode" "$(exports "$ar" "$gene" "$mode" "$OUT/$DRUG")" \
                "pa-sub-$gene-$mode-%j"
     done
     ;;
