@@ -552,3 +552,73 @@ therefore calls `Trainer.save_state()` after training, which writes the whole ru
   validation passes; 35 h stays under the QOS's 36 h cap.
 - A task refuses if its `results.json` already exists. A run killed at the wall resumes with
   `--resume-from-checkpoint <models>/<drug>/checkpoint-<step>`, not by resubmitting the array.
+
+## Per-Nuna-node read-outs: linear heads, then substitution
+
+Two diagnostics that ask different questions about the same gene. Both take a **Nuna node**, not a
+Bakta symbol: a node is a set of syntelogues (homology *and* genomic context), so at most one gene
+per genome belongs to it and "the same gene" means the same thing in every assembly. A node's
+identity is its id; a gene name is a display label joined downstream.
+
+**The three node ids used for ciprofloxacin are verified, not assumed.** Each was matched to PAO1 by
+genomic coordinate in `results/IG_attribution/psa/annotation/pao1_stover_node_pa_numbers.csv`, in
+both PAO1-reference genomes it covers, one-to-one in both directions: `1762` ↔ PA3168 *gyrA*,
+`2204` ↔ PA4964 *parC*, `3116` ↔ PA0004 *gyrB*. Re-verify the same way before trusting a new id.
+
+### 1. Linear heads — is the signal in the input at all?
+
+`engine/segment_amr_lr/per_segment_lr.py --segment-type node`, driven by
+`scripts/run_pa_node_linear_heads.sh`. One L2 logistic head per node over that node's 960-dim
+per-protein vector, against the drug label. ESM-C answers "is it in the protein alone"; the frozen
+(never fine-tuned) Bacformer store answers "is it in the protein *in genomic context*".
+
+- The head is the pinned one (`segment_amr_lr/fit_lr.LOGREG_KW`): standardise, L2 logistic, `C=1`,
+  lbfgs, no class weights. Selection = 5-fold out-of-fold AUROC on train carriers; reported = the
+  full-train fit on holdout carriers. `validate` is unused.
+- **Carriers only** (`carrier_only`), no zero-imputation — the right comparison for a point mutation
+  in a core gene, where presence/absence carries nothing.
+- The whole train split is fitted; the Kleb/TB ranking's 2,000-genome balanced subsample is
+  deliberately **not** applied here.
+- Stages: `heads-named <esm|bacformer>` for the three nodes, `heads-all <esm|bacformer>` for every
+  node above `--min-prevalence`, `read-heads` for the ranks.
+
+**Read every rank in both strata** (`tabulate_node_head_scores.py` writes both): **core**
+(prevalence > 0.99) is the honest comparison for a point-mutation determinant; **all fitted**
+(> 0.10) also contains accessory genes whose heads are fitted on their carriers only — a few hundred
+genomes, often lineage-skewed. A rank in one is not comparable to a rank in the other, and quoting
+only the flattering one is how a screen gets oversold.
+
+**The number to beat** is not 0.5. `tabulate_node_genotypes_against_labels.py` writes the holdout
+AUROC of the plain indicator *"carries any catalogue variant in this gene"* — one bit, no model.
+A head that merely matches it has recovered the catalogue. That indicator is **not a ceiling**: it is
+what this catalogue, at this effect filter, achieves on these genomes.
+
+### 2. Substitution — does the model *use* the gene?
+
+`engine/explain/substitute_wt_protein.py`, driven by `scripts/run_pa_node_substitution.sh`. Replace
+one node's row in the `[1, n, 960]` input with a donor vector, run the model before and after,
+tabulate the shift. Four donor pools, one GPU job each: **A** `susceptible` (phenotype pool, the
+default), **B** `all`, **C** `group` = the canonical variant — the **converse** test, and the only
+one that distinguishes "the model uses this gene" from "the model ignores it", since both give no
+change in the forward direction — and **D** `group=none`, a *genotype* wild-type pool.
+
+- The engine holds **no catalogue**. Who carries what enters as a plain `Sample,group` CSV from
+  `ardap_variant_groups.py` (or `apps/tb/tbprofiler_variant_groups.py`). Build it over the **whole
+  split table** and with `--include-untagged`: ARDaP's tag table omits genomes with no hits, and
+  writes off-catalogue changes as `natural_variation`, so without both flags `none` is neither
+  complete nor wild-type.
+- **fp32, always.** A one-protein shift can be smaller than the bf16 ULP at a confident score and
+  would quantise to zero.
+- The censored-MIC arm's scalar is a log2 MIC in dilutions from the breakpoint, so the link is
+  Φ(μ/σ) with σ from `mic_sigma.json`; `--link auto` picks it. Zero is the decision boundary for
+  both links, so `prediction_flipped` means a sign change either way.
+- Recipients are the IG run's own cohort, read from its bookkeeping CSV, so `check` can compare each
+  recomputed `base_score` against the IG run's `base_logit` — a different run of a different method.
+  That is the end-to-end proof the store, flat index, checkpoint and loader all match.
+
+**Two things that attenuate a substitution, and must be read alongside it.** The backbone
+mean-pools (`run.pooling` = `mean`), so one protein of ~6,100 moves the genome vector by at most
+‖donor − original‖/6,100 before attention effects — hence `n_proteins` in every output row. And the
+donor is *itself* a mean: each manifest records `donor_pool_rms`, the spread of the copies that went
+into it. A large spread means the "wild-type" is a blur, and `--donor sample` is the unaveraged
+comparison.
