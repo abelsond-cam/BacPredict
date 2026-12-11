@@ -241,13 +241,21 @@ def check_embeddings_exist(sample_id: str, esm_dir: Path, bacformer_dir: Path | 
 
 
 def _atomic_torch_save(obj, path: Path) -> None:
-    """``torch.save`` to a sibling ``.part`` file, then rename it into place.
+    """``torch.save`` to a unique sibling ``.part`` file, then rename it into place.
 
     ``--skip-existing`` trusts any file at the final name, so a save cut short by a wall-time kill must never
     leave one there: it would be skipped on every rerun and fail only inside a later fine-tune's DataLoader.
     The ``.part`` name matches no ``*_embeddings.pt`` glob.
+
+    ⚠ **The temp name carries the writer's pid.** With a shared ``<name>.part`` two processes writing the same
+    genome interleave their bytes into one file that is the right shape and dtype, loads without error, and is
+    rows of both — measured 2 of 3 times on a 4-way race. The losing writer also hits ``FileNotFoundError``
+    when the winner's ``finally`` unlinks the shared temp under it. ``os.replace`` is atomic per *source*, so
+    a per-process source makes the last writer win whole, which is the worst case this can have. (A store
+    directory should still never have two arrays writing it at once — see ``apps/pa/CLAUDE.md`` — this makes
+    the accident survivable rather than silent.)
     """
-    tmp = path.with_name(path.name + ".part")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.part")
     try:
         torch.save(obj, tmp)
         os.replace(tmp, path)

@@ -117,8 +117,8 @@ def shard_bounds(n_items: int, shard_index: int, n_shards: int) -> tuple[int, in
     return start, start + base + (1 if shard_index < extra else 0)
 
 
-def _assert_contig_ids_exact(store: dict, inputs: dict) -> None:
-    """Fail unless the contig ids reaching the model are the store's, value for value.
+def _assert_contig_ids_usable(store: dict, inputs: dict, *, max_contig_id: int | None) -> None:
+    """Fail unless the contig ids reaching the model are the store's, value for value, and in range.
 
     Bacformer uses them as a lookup index — ``x = x + self.contig_embeddings(contig_ids.long())`` — so a
     contig id that changed value on the way in adds **another contig's** embedding to every protein of
@@ -148,6 +148,14 @@ def _assert_contig_ids_exact(store: dict, inputs: dict) -> None:
             "embedding table with them, so this genome would be contextualised against the wrong "
             f"contigs (store max {int(source.max())}; bf16 is exact only up to 256)."
         )
+    # Out of range is an nn.Embedding index error, which on CUDA is a *sticky device-side assert*: every
+    # later call in the process fails, including the cache clear, so one bad genome would take the rest of
+    # the shard's wall time with it. Caught here it is one recorded per-genome failure.
+    if max_contig_id is not None and int(source.max()) > max_contig_id:
+        raise ValueError(
+            f"contig id {int(source.max())} exceeds the model's contig embedding table "
+            f"(max index {max_contig_id}); the forward would raise a device-side assert."
+        )
 
 
 @torch.no_grad()
@@ -169,7 +177,8 @@ def write_one_genome(
         ``dim``, ``seconds`` and, on failure, ``error``. A genome that fails is **recorded, never dropped
         silently**: the shard still exits 0 and the manifest is what the check reads.
     """
-    row: dict = {"Sample": sample_id, "status": "error", "n_proteins": None, "dim": None, "seconds": None}
+    row: dict = {"Sample": sample_id, "status": "error", "n_proteins": None, "dim": None,
+                 "input_len": None, "seconds": None}
     started = time.time()
     esm_path = Path(esm_dir) / f"{sample_id}{ESM_SUFFIX}"
     if not esm_path.exists():
@@ -179,15 +188,26 @@ def write_one_genome(
     try:
         store = torch.load(esm_path, map_location="cpu", weights_only=False)
         input_len = int(store["protein_embeddings"].shape[1])
+        row["input_len"] = input_len
         real_idx = real_protein_indices(store, input_len)
+        config = getattr(model, "config", None)
         model_dtype = next(model.parameters()).dtype
         inputs = forward_inputs(store, device, model_dtype)
-        _assert_contig_ids_exact(store, inputs)
+        _assert_contig_ids_usable(store, inputs,
+                                  max_contig_id=getattr(config, "max_token_type_embeddings", None))
         lhs = bacformer_last_hidden_state(model, inputs)
         # real_protein_rows carries the day-one guard: the output must align 1:1 with the input rows, or
         # every flat index (and so every Nuna node id) is off by an injected CLS.
         rows = real_protein_rows(lhs, real_idx.to(lhs.device), input_len=input_len)
         out = rows.to(store_dtype).cpu().contiguous()
+        # The row count is the whole contract with the Nuna flat index, so it is asserted, not assumed —
+        # a zero-row or short store is right-shaped, finite, and silently wrong.
+        if out.dim() != 2 or int(out.shape[0]) != int(real_idx.numel()) or out.shape[0] == 0:
+            raise ValueError(f"wrote {tuple(out.shape)} for {int(real_idx.numel())} real proteins")
+        hidden = getattr(config, "hidden_size", None)
+        if hidden is not None and int(out.shape[1]) != int(hidden):
+            raise ValueError(f"width {int(out.shape[1])} is not the model's hidden size {int(hidden)} "
+                             "— the output is transposed or truncated")
         if not torch.isfinite(out.float()).all():
             raise ValueError("non-finite values in last_hidden_state")
         _atomic_torch_save({"protein_embeddings": out}, Path(out_dir) / f"{sample_id}{STORE_SUFFIX}")
@@ -197,7 +217,11 @@ def write_one_genome(
         logger.warning("%s FAILED: %s", sample_id, row["error"])
     finally:
         if device.startswith("cuda"):
-            torch.cuda.empty_cache()
+            try:
+                torch.cuda.empty_cache()
+            except RuntimeError as exc:  # a sticky device-side assert would otherwise escape the except
+                logger.error("%s: CUDA is wedged (%s); this shard will fail every remaining genome",
+                             sample_id, exc)
     row["seconds"] = round(time.time() - started, 3)
     return row
 
@@ -286,6 +310,8 @@ def main() -> None:
         ap.error("--shard-index and --n-shards go together")
     if args.samples_md5 is not None and args.samples_file is None:
         ap.error("--samples-md5 needs --samples-file")
+    if args.limit is not None and args.limit < 1:
+        ap.error("--limit must be at least 1 (omit it to take the whole work list)")
 
     if args.samples_file is not None:
         samples = read_samples_file(args.samples_file, md5=args.samples_md5)
