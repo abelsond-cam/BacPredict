@@ -1,5 +1,7 @@
 # BacPredict — project state
 
+> **2026-12-11 @ this commit (`run-on-codon`) — §3.11 only** (PsA genome neighbours, Step 1): every number there recomputed from the raw artifacts by four independent verifiers with fresh code and the values withheld — all six rates, the family and gene counts, eight genomes' means against the per-gene store, and ten sketch pairs' positions against a re-sketch. All matched. Nothing else re-verified.
+>
 > **2026-12-10 @ this commit (`run-on-codon`) — §0.5 of `CLAUDE.md` and §6's one-line row only**: the branch tips read with `git cherry` and the missing lines of two reworded commits searched in this file. Nothing else re-verified.
 >
 > **2026-12-08 @ `185eedb` (`run-on-codon`) — §5's EBI Codon rows and §6's Codon decisions only**, read from the
@@ -5800,6 +5802,65 @@ models.
 - `apps/pa/RESISTANCE_DETERMINANTS.md` — the cross-catalogue write-up (CARD now; ARDaP and attribution to follow)
 - `apps/pa/scripts/card_rgi_pa.sh`
 
+### 3.11 *P. aeruginosa* — thinning the training cohort by genome neighbours (R/S concordance, then CPM)
+
+**Status.** Designed by David 2026-12-11. The aim is to thin the PsA cohort by 10–50 %, aiming low, with CPM over
+genome embeddings, and to choose how hard to thin from how well R/S calls agree inside the clusters. PsA only, no loss
+re-weighting. **Step 1 (nearest-neighbour concordance, six measures) has run for meropenem and stopped for David's
+read. Data gathered; no interpretation agreed.** Step 2 (CPM sweep) and Step 3 (per-drug graph cut where the call
+switches) are written and tested but not run. Plan: `~/.claude/plans/radiant-swimming-whale.md`.
+
+**Numbers of record — Step 1, meropenem.** Read from `$AMR/processed/psa_genome_neighbours/concordance_meropenem.csv`
+(md5 `eb23c629…`; job 52162216 @ `36923f1`), on the PsA rows of
+`pseudomonadales_st_disjoint_ardap/splits/meropenem_split.csv` (md5 `2a9a5fdf…`): 1,600 held-out genomes (705 R)
+against 4,920 train genomes (2,252 R); `validate` not used. For each held-out genome, the share of its nearest train
+genome(s) carrying its call. Chance (a random train genome) = 0.505.
+
+| arm | measure | concordance | among R | among S |
+|---|---|---|---|---|
+| a | sketchlib core + accessory (each ÷ its cohort max, Euclidean) | 0.683 | 0.596 | 0.751 |
+| b | sketchlib accessory | 0.679 | 0.603 | 0.740 |
+| c | sketchlib core | 0.556 | 0.420 | 0.664 |
+| d | Bacformer mean, all genes | 0.588 | 0.539 | 0.627 |
+| e | Bacformer mean, families ≤ 99 % penetrance | 0.634 | 0.545 | 0.705 |
+| f | Bacformer mean, families > 99 % penetrance | 0.567 | 0.482 | 0.634 |
+
+- The holdout is ST-disjoint: 0 of the 1,600 held-out genomes share an ST with a train genome (all 1,600 typed), so
+  every nearest neighbour is from another ST.
+- Ties: only arm c has them (9.6 % of held-out genomes; mean nearest set 1.33, largest 53); 25.3 % of held-out genomes
+  sit at core distance 0 from some train genome despite the different ST.
+- Inputs: `psa_genome_neighbours/sketchlib/sketchlib_dists.npz` — 9,017 genomes (the cohort with a clean call in any
+  drug's table), 40,648,636 pairs, 0 unfit, core max 0.0277, accessory max 0.422; pp-sketchlib 2.2.0, k 15–31 step 4,
+  sketch size 100,000, random-match corrected (job 52157605, 7.7 min). `psa_genome_neighbours/bacformer_means/`
+  (Nuna `penetrance_genome_means`, job 52157316): 9,044 genomes; 4,087 core families (> 99 %) and 65,425 accessory;
+  36,843,064 and 18,941,397 genes; 0 genes missing from the store.
+- Verified independently 2026-12-11 (four verifiers, fresh code, values withheld): all six rows to 4 dp; the family and gene counts from the raw assignment; the three means of 8 genomes against fresh means
+  from the per-gene store (max difference 2.8e-17); 10 sketch pairs at their own condensed position (re-sketch, 10/10).
+
+**In flight.** Nothing.
+
+**Next.** David reads Step 1. Then Step 2 on his go: `run_psa_genome_neighbours.sh cpm-sweep` — mutual k-nearest graph
+(k 15 and 30), unweighted CPM at γ 0.80–0.95, Bacformer all-genes mean beside sketchlib combined, graded on meropenem
+calls of every split (the split is redrawn after thinning). Then Step 3 (`call-switch`) at the k and γ he picks.
+
+**Caveats.**
+- Concordance is 1-NN agreement of calls, not a model score, and on an ST-disjoint holdout it measures transfer across
+  lineages only.
+- The Bacformer arms use a plain mean over 4,000–6,000 genes; the fine-tunes use the embedding differently, so these
+  rates say nothing about the fine-tunes.
+- Sketch accessory distance is k-mer content Jaccard, so assembly completeness and fragmentation enter it; not measured
+  here.
+- The Bacformer means were read from `{psa}/embeddings_made_on_codon/bacformer/` (Codon's re-make, byte-identical to
+  CSD3's on the 131 compared — Nuna `PROJECT_STATE.md` Layer 12 B0), not from the Nuna store.
+- The sketch job's `sacct` MaxRSS (67 GB, at its 64 G request) counts the job-local `/tmp` FASTA and sketch writes;
+  the process's own peak was 15.8 GB.
+
+**Owns.**
+- `engine/genomes/sketch_assemblies.py`, `engine/genomes/sketchlib/{pixi.toml,pixi.lock}`
+- `engine/splits/{nearest_neighbour_call_concordance,genome_knn_cpm}.py`
+- `apps/pa/scripts/run_psa_genome_neighbours.sh`
+- `$AMR/processed/psa_genome_neighbours/` (Nuna writes `bacformer_means/` into it)
+
 ---
 
 ## 4. Artifact dependency table
@@ -5810,6 +5871,9 @@ correct.**
 | Artifact | Produced by | Consumed by | Regenerating it invalidates |
 |---|---|---|---|
 | `<drug>_split.csv` | `engine/splits` | ladder, `ast_gwas`, ceilings, per-gene LR | **Everything** — it defines the holdout |
+| `$AMR/processed/psa_genome_neighbours/sketchlib/sketchlib_dists.npz` | `engine/genomes/sketch_assemblies` (`run_psa_genome_neighbours.sh sketch`) | §3.11 concordance, CPM sweep | §3.11's sketchlib arms |
+| `$AMR/processed/psa_genome_neighbours/bacformer_means/` | Nuna `population_bias.penetrance_genome_means` | §3.11 concordance, CPM sweep, call-switch | §3.11's Bacformer arms |
+| `$AMR/processed/psa_genome_neighbours/concordance_<drug>.csv` | `engine/splits/nearest_neighbour_call_concordance` | §3.11 Step 1 | — |
 | FT `results.json` | `engine/finetune/finetune_amr` | every quoted FT number | Every FT AUROC in §3.1 |
 | `eval_scores.npz` | `engine/finetune/evaluate` | paired CI in `collect_comparison` | The CI only |
 | per-drug ceiling CSVs (`card_ceiling/…`, `tbprofiler_gene_lr_…`) | `apps/kleb/card_determinant_lr` (CARD) · the retired TB probe (WHO) | `catalogue_ceiling_panel.csv` | The ceiling column |
@@ -5974,6 +6038,7 @@ directory was consolidated. Several of these existed nowhere else.
 
 | Date | Decision |
 |---|---|
+| 2026-12-11 | **PsA training cohort: thin it by CPM over genome embeddings, choosing how hard from within-cluster R/S concordance** (David). PsA only; no loss re-weighting; aim for 10–50 % thinning, preferring less; the split is redrawn after thinning, so the ST-disjoint split is not locked in. Step 1 is nearest-neighbour concordance under six measures (sketchlib all/accessory/core, Bacformer mean all/≤ 99 %/> 99 % penetrance); Step 2 a CPM sweep on a mutual k-nearest graph (k 15, 30; γ 0.80–0.95), Bacformer beside sketchlib; Step 3 a per-drug graph cut where the call switches. One drug (meropenem) first. Combining rule for sketchlib core + accessory: each ÷ its cohort max, then Euclidean (PopPUNK's scaling; David's pick). §3.11 |
 | 2026-12-07 | **EBI Codon is the working cluster** (CSD3 not usable). **Envs live in `/nfs/research/jlees/abelson/sw`** — the group's `/hps/software` fileset is full and no space is being requested. CSD3's envs were never copied; every env is rebuilt from the repos' locks. David, 2026-12-07. |
 | 2026-12-10 | **One line of history: `run-on-codon`** (David: *"We were all supposed to be on run-on-codon. ALL."*, and, asked whether to move BacPredict onto it with the shared checkout's unpushed commits, *"Yes"*). `run-on-codon` already held `main` and every remote branch; the local `refactor/consolidate-engine` tip's 14 unpushed commits were already on it (12 by patch, the two `PROJECT_STATE.md` commits of 2026-11-20 and 2026-11-26 reworded into §3.8) and that tip is archived as tag `archive/refactor/consolidate-engine-local`. `CLAUDE.md` §0.5 now names `run-on-codon` where it named `main`; `~/developer/BacPredict` checks out `run-on-codon`. Then (David: *"archive and remove … they should be off the tree"*) `run-on-codon` became GitHub's default and every other branch — `main`, `refactor/consolidate-engine`, `feat/mic-censored-regression`, `dev`, `restructure/flatten-to-task-folders`, `task5/defense-predictor`, `claude/unitig-amr-bacformer-comparison-y1xvch` — was tagged `archive/<branch>` at its tip (each tag checked equal to the branch on GitHub first) and removed. ⚠ CSD3's `/home/dca36/workspace/BacPredict` is on a removed branch and moves to `run-on-codon` when CSD3 is next reachable. Supersedes the 2026-11-29 one-line-`main` row and the 2026-12-07 exception below. |
 | 2026-12-07 | **The Codon port works on a branch, `run-on-codon`** (from `origin/main`, which was checked to contain every other remote branch), not on `main` — an exception to the 2026-11-29 rule below for this stage. The PsA attribution agent branches from it. Merging to `main` is David's call. David, 2026-12-07. |
