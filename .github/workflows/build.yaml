@@ -2,9 +2,9 @@ name: Check Build
 
 on:
   push:
-    branches: [main]
+    branches: [run-on-codon]
   pull_request:
-    branches: [main]
+    branches: [run-on-codon]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

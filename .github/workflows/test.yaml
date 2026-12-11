@@ -2,9 +2,9 @@ name: Test
 
 on:
   push:
-    branches: [main]
+    branches: [run-on-codon]
   pull_request:
-    branches: [main]
+    branches: [run-on-codon]
   schedule:
     - cron: "0 5 1,15 * *"
 
