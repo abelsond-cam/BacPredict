@@ -222,13 +222,98 @@ does call loss, which is what ARDaP is for (§6).
 
 ---
 
-## 6. ARDaP — to be filled in
+## 6. ARDaP
 
 ARDaP (Madden et al. 2024, *Genome Med* 16:78) is *P. aeruginosa*-specific and calls gene loss, indels and
 up-regulation, so it addresses precisely the gaps §3 identifies. Mechanics, the install, the re-derived call
 rule and the run status are in `PROJECT_STATE.md` §3.9.
 
-When its calls are collated, this section should hold the same four tables as §3–5, built by the same
+### 6a. What its calls predict, fitted — all eight drugs
+
+⚠ **This is a score, not coverage.** §5's quantity bounds a catalogue from above whatever estimator is used;
+this one says how far a particular catalogue, read a particular way, gets on held-out genomes. The two are
+the pair §1 warns are constantly confused, and both are needed: a score below a model's is only interesting
+once the coverage says whether the catalogue could ever have reached it.
+
+**Method.** One column per catalogue call — `gyrA:Thr83Ile` for a change within a gene, `rmtF:present` for
+an acquired gene, which has no variant — one-hot over every genome of the split table, so a genome ARDaP
+never tagged is a row of zeros rather than a missing row. Then the head pinned for every read-out step
+([`fit_lr.LOGREG_KW`](../../engine/segment_amr_lr/fit_lr.py): standardise, L2 logistic, `C = 1`, lbfgs, no
+class weights), fit on `train` and scored on `holdout`, both resolved through `engine.splits.load_splits`.
+It calls the identical `fit_one_segment` the per-node embedding screen calls, so **only the feature set
+differs** between this and an embedding read-out. [`fit_catalogue_call_heads.py`](fit_catalogue_call_heads.py);
+tables in `results/linear_heads/psa/<drug>/catalogue_call_head_auroc.csv`.
+
+**Direction filter: `r i s`, the standard** (David, 2026-12-11). ARDaP tags each entry `<DRUG><direction>` —
+`CIPr`, `CAZi`, `TOBs`. All three become features; the head is fitted, so an `s` column is free to take a
+negative coefficient, and nothing here calls a genome I. `s` moves nothing above 0.007 on any drug and the
+whole difference is `i` (`catalogue_effect_filter_decomposition.csv`): ceftazidime **+0.067** from its 16 `i`
+determinants, led by `ampD` loss, and amikacin **+0.044** from three, which lift 25 holdout genomes out of
+the all-zero tied block — 22 of them resistant. Drop those 25 and the `r` and `r+i` models are
+indistinguishable (0.8098 against 0.8099).
+
+**Three readings of the same determinants on one holdout**
+(`results/linear_heads/psa/catalogue_vs_finetune_by_drug.csv`). `ARDaP Level` is the catalogue's own score;
+`fitted head` is the method above; the fine-tune columns are the PsA-only v2 arms, and per drug the three are
+scored on the identical genomes (holdout `n` and `n_R` match the fine-tune's own exactly).
+
+| drug | n (R) | calls | ARDaP Level | fitted head | fine-tune, binary | fine-tune, censored MIC |
+|---|---|--:|--:|--:|--:|--:|
+| ciprofloxacin | 1,393 (882) | 50 | 0.8665 | **0.8826** | 0.8659 | 0.8559 |
+| tobramycin | 1,092 (382) | 56 | 0.8820 | 0.8833 | **0.9406** | 0.9321 |
+| imipenem | 1,122 (694) | 101 | 0.8368 | 0.8454 | **0.9152** | — |
+| amikacin | 1,200 (258) | 52 | 0.8069 | 0.8215 | **0.8946** | — |
+| meropenem | 1,507 (645) | 109 | 0.8192 | 0.8506 | 0.8809 | **0.8994** |
+| piperacillin-tazobactam | 1,199 (648) | 126 | 0.7361 | 0.7659 | **0.8601** | — |
+| ceftazidime | 1,472 (682) | 160 | 0.7934 | **0.8304** | 0.8268 | 0.8421 |
+| cefepime | 1,019 (511) | 140 | 0.7231 | 0.7176 | **0.8204** | — |
+
+**Ciprofloxacin is the only drug where the catalogue beats the model**, by +0.017 over the binary arm and
++0.027 over the censored-MIC arm. Ceftazidime edges the binary arm by +0.004 and loses to the MIC arm.
+Everywhere else the fine-tune leads by 0.03 to 0.10.
+
+**Fitting buys very little over ARDaP's own scoring** — +0.001 (tobramycin) to +0.037 (ceftazidime), and on
+cefepime it *loses* 0.006, which on 140 sparse columns, 3,343 train genomes and 276 holdout carriers reads as
+overfitting rather than as a property of the catalogue. *Hypothesis, not a result:* if learning a coefficient
+per determinant on four thousand genomes adds under 0.04, then what limits a catalogue arm is which
+determinants are in it — §5's quantity — and not how they are weighted. Re-weighting this catalogue would not
+close the gap to the fine-tune.
+
+⚠ **ARDaP's per-hit weights are a three-level code, not graded effect sizes.** Over the whole tag table they
+take four values: `r` = 100 (all 51,511 rows), `i` = 50 (two entries 100), `s` = −50 or −45. Its Level is
+therefore `100 × (r hits) + 50 × (i hits) − ~47 × (s hits)`, an unfitted equal-weight count of determinants in
+three classes. **Measured consequence:** putting those weights into the design matrix instead of a 1 changes
+nothing — |Δ holdout AUROC| ≤ 0.0007 on all eight drugs — because a constant multiplier per column is absorbed
+by the head's scaler. The catalogue's own numbers can differ from a one-hot only when used unfitted.
+
+**The individual calls.** The same run scores each call alone and each gene's calls together, so a single
+mutation is testable on its own. Carriers in the holdout are in brackets.
+
+| drug | calls | best single call (holdout carriers) | best gene (its calls) |
+|---|--:|---|---|
+| ciprofloxacin | 50 | `gyrA:Thr83Ile` 0.825 (609) | `gyrA` 0.849 (9) |
+| imipenem | 101 | `oprD:loss` 0.773 (445) | `oprD` 0.784 (22) |
+| meropenem | 109 | `oprD:loss` 0.731 (567) | `oprD` 0.736 (24) |
+| tobramycin | 56 | `aac(6')-Ib-cr:present` 0.692 (148) | `aac(6')-Ib-cr` 0.692 (1) |
+| amikacin | 52 | `aac(6')-Il:present` 0.600 (58) | `aac(6')-Il` 0.600 (1) |
+| ceftazidime | 160 | `ampD:loss` 0.563 (110) | `ampD` 0.571 (12) |
+| piperacillin-tazobactam | 126 | `PA3170:loss` 0.558 (93) | `PA3170` 0.558 (1) |
+| cefepime | 140 | `blaNDM-1:present` 0.534 (37) | `ftsI` 0.543 (15) |
+
+Second and third place, where they are worth naming: ciprofloxacin `parC:Ser87Leu` 0.723 and
+`aac(6')-Ib-cr:present` 0.598; tobramycin `ant(2'')-Ia:present` 0.592; ceftazidime `blaVIM-2:present` 0.541;
+meropenem and imipenem `blaOXA-2:present` 0.564 and 0.542. Every other call on every other drug is under 0.55.
+
+The fluoroquinolone and carbapenem rows have one call carrying nearly everything the catalogue achieves —
+`gyrA:Thr83Ile` alone is within 0.058 of all fifty ciprofloxacin calls, `oprD:loss` within 0.072 of all 101
+imipenem ones. The β-lactam and aminoglycoside rows have no such call: their best is 0.53–0.69 and the arm's
+score is assembled from many low-prevalence determinants. *Hypothesis:* the catalogue closes on the model
+where one determinant dominates, and falls behind where resistance is spread thin — which is the opposite of
+where a sequence model would be expected to struggle.
+
+### 6b. The coverage tables — still to be filled in
+
+This section should also hold the same four tables as §3–5, built by the same
 [`determinant_landscape.py`](determinant_landscape.py) from an ARDaP-supplied `Sample | feature | kind |
 drug_classes` frame, so the two catalogues are read identically. The questions it should answer:
 
@@ -260,8 +345,12 @@ gene is causal; it is evidence about the model. Keep the three readings separate
 
 ## 8. Caveats
 
-- **Every table here is descriptive and whole-cohort.** Nothing is fitted and nothing is held out, so
-  nothing here is a performance claim. The fitted numbers are in `PROJECT_STATE.md` §3.10.
+- **Every table outside §6a is descriptive and whole-cohort.** Nothing in §§2–5 is fitted and nothing is
+  held out, so nothing there is a performance claim; the CARD fitted numbers are in `PROJECT_STATE.md` §3.10.
+  **§6a is the exception** — it is fitted on `train` and scored on `holdout`, so every number in it is tied
+  to the PsA-only v2 split tables and a new holdout invalidates all of them.
+- **§6a's drug set is the eight ARDaP shares with us.** Aztreonam and levofloxacin have no ARDaP tags, so
+  they appear in §5 and not in §6a.
 - **Prevalence is not penetrance.** A determinant carried by 95 % of one ST's genomes says nothing on its own
   about whether it causes that ST's resistance.
 - **The drug → CARD-class map is a pharmacological judgment**, set in
@@ -290,5 +379,22 @@ python -m bacpredict.apps.pa.determinant_landscape \
 ```
 
 Single-process and CPU-only; it runs in well under a minute on a login node. Inputs and their md5s are
-recorded in the output's `manifest.json`. The RGI calls behind it are label-free, so a new holdout does not
+recorded in the output's `manifest.json`.
+
+§6a, from the repo root, with both its inputs local (the ARDaP tag table and the split tables); it needs no
+cluster and takes about two seconds a drug:
+
+```bash
+for d in ciprofloxacin tobramycin imipenem amikacin meropenem \
+         piperacillin-tazobactam ceftazidime cefepime; do
+  python -m bacpredict.apps.pa.fit_catalogue_call_heads \
+    --hit-tags results/IG_attribution/psa/ardap/inputs/ardap_hit_tags.parquet \
+    --drug "$d" \
+    --split-table "results/IG_attribution/psa/inputs/splits/${d}_split.csv" \
+    --out "results/linear_heads/psa/$d/catalogue_call_head_auroc.csv"
+done
+```
+
+Each run writes a manifest recording the direction filter it used, so a table built under a different filter
+is identifiable rather than indistinguishable. The RGI calls behind it are label-free, so a new holdout does not
 invalidate anything in this document — only §3.10's fitted numbers.

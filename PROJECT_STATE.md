@@ -5593,11 +5593,36 @@ comparison number yet.
     Donor modes `nohit` and `hit`. Adapters: `apps/pa/ardap_variant_groups.py`, `apps/tb/tbprofiler_variant_groups.py`.
   - **The comparator of record is the catalogue's own calls through the house head** —
     `apps/pa/fit_catalogue_call_heads.py` (David, 2026-12-11: *"we should be checking ARDaP predictive capacity using
-    our normal method — one hot embedding the catalogue calls and logistic head"*). Each ARDaP CIP-`r` call one-hot,
-    at three scopes — one variant, one gene's variants, the whole catalogue — through the same `fit_one_segment` a
-    node head uses, so only the feature set differs. Unlike a node head it has no missing values: every genome gets
-    a row, and an untagged genome's row is zeros. Results in
-    `results/linear_heads/psa/ciprofloxacin/catalogue_call_head_auroc.csv` with its `SOURCES.md`.
+    our normal method — one hot embedding the catalogue calls and logistic head"*). Each ARDaP call one-hot, at
+    three scopes — one variant, one gene's variants, the whole catalogue — through the same `fit_one_segment` a
+    node head uses, so only the feature set differs. An acquired ResFinder gene has no variant and is a column in
+    its own right (`rmtF:present`); taking ResFinder's one-field gene list whole instead made every *combination*
+    its own column and scored near chance for the aminoglycosides (`220e9e2`). Unlike a node head it has no
+    missing values: every genome gets a row, and an untagged genome's row is zeros.
+  - **Numbers of record — the catalogue head, eight drugs (2026-12-11, `ee18bc2`).** Read from
+    `results/linear_heads/psa/<drug>/catalogue_call_head_auroc.csv` and the summary
+    `results/linear_heads/psa/catalogue_vs_finetune_by_drug.csv`; argument and the full tables in
+    `apps/pa/RESISTANCE_DETERMINANTS.md` §6a. Direction filter **`r i s`** (David, 2026-12-11). Each drug's
+    holdout is the PsA-only v2 split table's, identical to the fine-tune's (`n` and `n_R` match exactly).
+
+    | drug | n (R) | ARDaP Level | fitted head | FT binary | FT censored MIC |
+    |---|---|--:|--:|--:|--:|
+    | ciprofloxacin | 1,393 (882) | 0.8665 | **0.8826** | 0.8659 | 0.8559 |
+    | tobramycin | 1,092 (382) | 0.8820 | 0.8833 | **0.9406** | 0.9321 |
+    | imipenem | 1,122 (694) | 0.8368 | 0.8454 | **0.9152** | — |
+    | amikacin | 1,200 (258) | 0.8069 | 0.8215 | **0.8946** | — |
+    | meropenem | 1,507 (645) | 0.8192 | 0.8506 | 0.8809 | **0.8994** |
+    | piperacillin-tazobactam | 1,199 (648) | 0.7361 | 0.7659 | **0.8601** | — |
+    | ceftazidime | 1,472 (682) | 0.7934 | **0.8304** | 0.8268 | 0.8421 |
+    | cefepime | 1,019 (511) | 0.7231 | 0.7176 | **0.8204** | — |
+
+    `ARDaP Level` is the catalogue's own summed-weight score, recomputed here from `ardap_hit_tags.parquet`
+    by fresh code: it matches `ardap_calls.parquet`'s `level` to **0.0 on every holdout genome** and its eight
+    AUROCs equal §3.9's `A1_rule` numbers exactly. The fitted head with `--effect r i s` independently
+    reproduces the **A2 arm** to ≤ 0.001 on all eight drugs through a different estimator path
+    (`segment_amr_lr.fit_lr.fit_one_segment` against `ref_catalogues.base.score_onehot_frame`).
+    ⚠ ARDaP's per-hit weights are a three-level code (`r` 100, `i` 50, `s` −50/−45), not graded effect sizes,
+    so putting them in the design matrix instead of a 1 changes nothing (|Δ AUROC| ≤ 0.0007, all eight).
   - **Blocked:** the zero-imputed all-node runs (ESM and frozen Bacformer) and every substitution run are written and
     pushed but unsubmitted — the Codon gateway `mitigate.ebi.ac.uk:2244` has been refusing connections since
     2026-12-11. The engine's review by an independent agent did not happen: three reviewer subagents were stopped by
