@@ -79,6 +79,13 @@ CALL_SEP = ":"
 #: silently delete the dominant mechanism for the aminoglycosides and much of the beta-lactams.
 PRESENT = "present"
 
+#: Which of ARDaP's direction tags become features. **The standard is all three** (David, 2026-12-11).
+#: A tag is ``<DRUG><direction>`` — ``CIPr``, ``CAZi``, ``TOBs`` — so this says which determinants may be
+#: columns, not how any genome is called: the head is fitted, and an ``s`` column is free to take a
+#: negative coefficient. ``i`` is where the difference lies (``s`` moves nothing above 0.007 on any drug):
+#: on ceftazidime the 16 ``i`` determinants, led by ampD loss, are worth 0.067 of holdout AUROC.
+EFFECTS = ("r", "i", "s")
+
 #: Scope names, in output order.
 SCOPES = ("variant", "gene", "all")
 
@@ -88,7 +95,7 @@ def catalogue_call_matrix(
     drug: str,
     universe: list[str],
     *,
-    effects: tuple[str, ...] = ("r",),
+    effects: tuple[str, ...] = EFFECTS,
     genes: tuple[str, ...] | None = None,
 ) -> pd.DataFrame:
     """One-hot the catalogue calls: genomes x ``gene:variant``, 1 where ARDaP tagged that call.
@@ -105,7 +112,7 @@ def catalogue_call_matrix(
         zeros — the tag table holds only genomes with at least one hit, so the universe is what
         stops the zero class from silently shrinking.
     effects : tuple of str, optional
-        Which ``effect`` tags count. Default ``("r",)``.
+        Which direction tags may become columns. Default :data:`EFFECTS`, all three.
     genes : tuple of str, optional
         Restrict to these genes (case-insensitive). Default: every gene tagged for the drug.
 
@@ -260,8 +267,9 @@ def main() -> None:
     parser.add_argument("--species", default=None, help="Species filter of the split table, if it has one.")
     parser.add_argument("--genes", nargs="+", default=None,
                         help="Restrict the matrix to these genes. Default: every gene tagged for the drug.")
-    parser.add_argument("--effect", nargs="+", default=["r"],
-                        help="Which effect tags count. Default r. 'r i' also keeps intermediate.")
+    parser.add_argument("--effect", nargs="+", default=list(EFFECTS),
+                        help="Which direction tags may become columns. Default r i s, the standard. "
+                             "Pass 'r' for resistance determinants alone.")
     parser.add_argument("--n-folds", type=int, default=5, help="Folds of the out-of-fold AUROC. Default 5.")
     parser.add_argument("--seed", type=int, default=1, help="Fold seed. Default 1.")
     parser.add_argument("--out", type=Path, required=True, help="Where the AUROC table is written.")

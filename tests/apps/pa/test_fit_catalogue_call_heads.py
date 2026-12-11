@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 
 from bacpredict.apps.pa.fit_catalogue_call_heads import (
+    EFFECTS,
     catalogue_call_matrix,
     feature_sets,
     score_feature_sets,
@@ -23,7 +24,7 @@ TAGS = pd.DataFrame([
 
 def test_each_point_mutation_is_its_own_column() -> None:
     """gyrA gets a 1/0 at each of its spots: that is what makes "one specific mutation" testable."""
-    matrix = catalogue_call_matrix(TAGS, "ciprofloxacin", ["A", "B", "C", "Z"])
+    matrix = catalogue_call_matrix(TAGS, "ciprofloxacin", ["A", "B", "C", "Z"], effects=("r",))
     assert list(matrix.columns) == ["gyrA:Asp87Asn", "gyrA:Thr83Ile", "parC:Ser87Leu"]
     assert matrix.loc["B", "gyrA:Thr83Ile"] == 1.0
     assert matrix.loc["B", "gyrA:Asp87Asn"] == 1.0, "a genome can be 1 at two spots at once"
@@ -49,18 +50,30 @@ def test_a_genome_outside_the_universe_is_dropped() -> None:
 
 
 def test_the_drug_and_effect_filters_pick_the_columns() -> None:
-    """``E``'s call is meropenem's and ``D``'s is intermediate: neither is a CIP ``r`` column."""
-    matrix = catalogue_call_matrix(TAGS, "ciprofloxacin", ["D", "E"])
-    assert "gyrA:Gln467Arg" not in matrix.columns
+    """``E``'s call is meropenem's, so it is never a ciprofloxacin column whatever the direction filter."""
+    matrix = catalogue_call_matrix(TAGS, "ciprofloxacin", ["D", "E"], effects=("r",))
+    assert "gyrA:Gln467Arg" not in matrix.columns, "D's call is tagged i, not r"
     assert matrix.to_numpy().sum() == 0.0
 
     with_i = catalogue_call_matrix(TAGS, "ciprofloxacin", ["D"], effects=("r", "i"))
     assert with_i.loc["D", "gyrA:Gln467Arg"] == 1.0
+    assert "gyrA:Thr83Ile" in with_i.columns, "E's MEM call stays out; only the drug filter removes it"
+
+
+def test_the_default_direction_filter_is_all_three_tags() -> None:
+    """The standard is r + i + s (David, 2026-12-11), so an intermediate determinant is a column by default.
+
+    A fitted head does not need the directions separated — it learns each column's sign — and dropping the
+    ``i`` determinants costs real signal: ampD loss is ceftazidime's, and ARDaP tags it ``CAZi``.
+    """
+    assert EFFECTS == ("r", "i", "s")
+    matrix = catalogue_call_matrix(TAGS, "ciprofloxacin", ["A", "D"])
+    assert matrix.loc["D", "gyrA:Gln467Arg"] == 1.0
 
 
 def test_the_gene_filter_restricts_the_matrix() -> None:
     """Asking for gyrA must not quietly bring parC's column along."""
-    matrix = catalogue_call_matrix(TAGS, "ciprofloxacin", ["A", "C"], genes=("gyrA",))
+    matrix = catalogue_call_matrix(TAGS, "ciprofloxacin", ["A", "C"], genes=("gyrA",), effects=("r",))
     assert list(matrix.columns) == ["gyrA:Asp87Asn", "gyrA:Thr83Ile"]
 
 
