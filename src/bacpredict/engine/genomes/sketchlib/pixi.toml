@@ -1,0 +1,14 @@
+# pp-sketchlib, PopPUNK's k-mer sketcher: core and accessory distances between assemblies (engine/genomes/
+# sketch_assemblies.py). Its own manifest, so adding it never re-solves the genome-build envs beside it.
+# conda-forge, not bioconda: bioconda's pp-sketchlib is stale at 1.1.0.
+#
+#   pixi install --manifest-path src/bacpredict/engine/genomes/sketchlib/pixi.toml
+#   pixi run --manifest-path src/bacpredict/engine/genomes/sketchlib/pixi.toml -- printenv CONDA_PREFIX   # <env>/bin
+[workspace]
+name = "sketchlib"
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[dependencies]
+python = "3.12.*"
+pp-sketchlib = "==2.2.0"
