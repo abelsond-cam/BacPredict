@@ -53,7 +53,15 @@ GenomeRecords = tuple[str, list[tuple[str, np.ndarray]]]
 EMBEDDING_STORES: dict[str, str] = {
     "esm": "_esm_embeddings.pt",      # ESM-C per-protein store: [1, T, dim] padded/interleaved + mask
     "baclm": "_baclm_embeddings.pt",  # baclm coding store: plain [n_cds, dim] in flat CDS order
+    # Frozen-Bacformer contextualised store: plain [n_proteins, dim] in flat CDS order, special-token and
+    # padding rows already dropped by the writer
+    # (:mod:`bacpredict.engine.embedding.write_frozen_bacformer_protein_store`). Same reader as baclm.
+    "bacformer": "_bacformer_embeddings.pt",
 }
+
+#: Store kinds whose ``protein_embeddings`` is a plain ``[n_cds, dim]`` matrix, one row per CDS in flat
+#: order, with no batch dim and no mask — so its row count must equal the parquet's CDS count exactly.
+PLAIN_ROW_STORES = frozenset({"baclm", "bacformer"})
 
 
 # ---------------------------------------------------------------------------
@@ -78,13 +86,14 @@ def _embedding_rows(store: dict, store_kind: str, n_genes: int) -> np.ndarray | 
 
     ESM-C / Bacformer-input stores pad and interleave CLS/SEP rows, so the real proteins are
     recovered via :func:`real_protein_indices`; the store caps at ``max_n_proteins`` so
-    ``n_real <= n_genes``. baclm's ``protein_embeddings`` is a plain ``[n_cds, dim]`` matrix (one
-    row per CDS in flat order, no batch dim / mask), so its row count must equal the parquet's CDS
-    count exactly — a mismatch is a flat-order break and the genome is skipped.
+    ``n_real <= n_genes``. The :data:`PLAIN_ROW_STORES` kinds (baclm, frozen Bacformer) hold a plain
+    ``[n_cds, dim]`` matrix (one row per CDS in flat order, no batch dim / mask), so their row count
+    must equal the parquet's CDS count exactly — a mismatch is a flat-order break and the genome is
+    skipped.
     """
     from bacpredict.engine.embedding.protein_pooling import real_protein_indices
 
-    if store_kind == "baclm":
+    if store_kind in PLAIN_ROW_STORES:
         prot = store["protein_embeddings"]
         if prot.dim() == 3:  # defensive: a future writer might keep a leading batch dim
             prot = prot[0]
@@ -104,7 +113,7 @@ def read_genome(
 ) -> tuple[list[str | None], np.ndarray] | None:
     """Return ``(gene_names[:n_real], embedding[n_real, dim])`` aligned in flat order, or ``None``.
 
-    ``store_kind`` selects the embedding store (``esm`` or ``baclm``); both index the same parquet
+    ``store_kind`` selects the embedding store (``esm``, ``baclm`` or ``bacformer``); all index the same parquet
     flat protein order, so the gene list is truncated to the embedding's real-protein count. Returns
     ``None`` (skip) when a file is missing or the embedding fails its flat-order guard (ESM: more real
     proteins than the parquet annotates; baclm: a CDS-count mismatch).
