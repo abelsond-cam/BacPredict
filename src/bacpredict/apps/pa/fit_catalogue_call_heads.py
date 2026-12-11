@@ -15,6 +15,14 @@ chosen effect — named ``gyrA:Thr83Ile``. A genome's cell is 1 when ARDaP tagge
 it, 0 otherwise. So *gyrA* gets a 1/0 at each of its point-mutation spots, *parC* likewise, and a
 genome with no hit anywhere is a row of zeros.
 
+An **acquired gene has no variant**: the call is the gene itself, so it is named ``rmtF:present``.
+ResFinder names every acquired gene behind the drug in one field with their accessions
+(``aac(6')-Il (aac(6')-Il_U13880), rmtF (rmtF_JQ808129)``), which
+:func:`bacpredict.apps.pa.ardap_calls_report.split_resfinder` splits into one gene each — the same
+features ``apps/pa/ardap_determinant_lr``'s A2 arm builds. ⚠ Taking that field whole instead would
+make every *combination* its own column, shared by nobody, and would score near chance for the
+aminoglycosides while the table still looked healthy.
+
 Three scopes come out of one run, each a subset of those columns:
 
 =============  ========================================================================
@@ -57,7 +65,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from bacpredict.apps.pa.ardap_calls_report import DRUGS
+from bacpredict.apps.pa.ardap_calls_report import DRUGS, split_resfinder
 from bacpredict.engine.segment_amr_lr.fit_lr import fit_one_segment
 from bacpredict.engine.splits.load_splits import load_splits
 
@@ -65,6 +73,11 @@ logger = logging.getLogger(__name__)
 
 #: Separator between gene and variant in a feature column name.
 CALL_SEP = ":"
+
+#: The variant part of a call that is a gene being present rather than a change within one. An acquired
+#: ResFinder gene has no variant: the call IS the gene. Dropping those rows for want of a variant would
+#: silently delete the dominant mechanism for the aminoglycosides and much of the beta-lactams.
+PRESENT = "present"
 
 #: Scope names, in output order.
 SCOPES = ("variant", "gene", "all")
@@ -111,15 +124,24 @@ def catalogue_call_matrix(
     abbr = DRUGS[drug]
 
     hits = tags[(tags["drug"].astype(str) == abbr) & (tags["effect"].astype(str).isin(effects))].copy()
-    hits["gene"] = hits["gene"].astype(str)
-    hits["variant"] = hits["variant"].astype(str)
+    hits["gene"] = hits["gene"].fillna("").astype(str)
+    hits["variant"] = hits["variant"].fillna("").astype(str)
     hits["Sample"] = hits["Sample"].astype(str)
+    # ResFinder files every acquired gene behind the drug in ONE field, accessions and all
+    # ("aac(6')-Il (aac(6')-Il_U13880), rmtF (rmtF_JQ808129)"). Taken whole, each combination of genes is its
+    # own column carried by a handful of genomes, and nothing is shared between them; split into one row per
+    # gene, which is what `ardap_determinant_lr`'s A2 arm already does, so the two are on the same features.
+    if "source" in hits.columns:
+        hits = split_resfinder(hits)
+        hits["gene"] = hits["gene"].fillna("").astype(str).str.strip()
     if genes is not None:
         wanted = {g.casefold() for g in genes}
         hits = hits[hits["gene"].str.casefold().isin(wanted)]
-    hits = hits[hits["variant"].str.len() > 0]
+    hits = hits[hits["gene"].str.len() > 0]
 
-    hits["call"] = hits["gene"] + CALL_SEP + hits["variant"]
+    variant = hits["variant"].str.strip()
+    hits["call"] = hits["gene"] + CALL_SEP + variant.where(variant.str.len() > 0, PRESENT)
+    hits = hits.drop_duplicates(["Sample", "call"])
     columns = sorted(hits["call"].unique())
     matrix = pd.DataFrame(0.0, index=pd.Index(universe, name="Sample"), columns=columns)
     if columns:

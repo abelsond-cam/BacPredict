@@ -134,3 +134,37 @@ def test_every_scope_comes_out_of_one_run() -> None:
     assert set(frame["scope"]) == {"variant", "gene", "all"}
     assert frame.loc[frame["scope"] == "all", "n_features"].iloc[0] == 2
     assert (frame["status"] == "ok").all()
+
+
+ACQUIRED = pd.DataFrame([
+    # ResFinder lists every acquired gene behind the drug in one field, with accessions, and no variant.
+    {"Sample": "A", "gene": "aac(6')-Il (aac(6')-Il_U13880), rmtF (rmtF_JQ808129)", "variant": "",
+     "drug": "AMK", "effect": "r", "source": "resfinder"},
+    {"Sample": "B", "gene": "rmtF (rmtF_JQ808129)", "variant": "", "drug": "AMK", "effect": "r",
+     "source": "resfinder"},
+    {"Sample": "B", "gene": "fusA1", "variant": "Thr671Ile", "drug": "AMK", "effect": "r",
+     "source": "catalogue"},
+])
+
+
+def test_an_acquired_gene_is_a_call_in_its_own_right() -> None:
+    """A ResFinder gene has no variant: the call IS the gene, and dropping it would delete the mechanism.
+
+    Aminoglycoside resistance in this cohort is mostly acquired, so a matrix built only from rows that
+    carry a variant string scores near chance for amikacin and tobramycin while looking perfectly healthy.
+    """
+    matrix = catalogue_call_matrix(ACQUIRED, "amikacin", ["A", "B", "Z"])
+    assert list(matrix.columns) == ["aac(6')-Il:present", "fusA1:Thr671Ile", "rmtF:present"]
+    assert matrix.loc["A", "aac(6')-Il:present"] == 1.0
+    assert matrix.loc["A", "rmtF:present"] == 1.0, "one field naming two genes is two calls, not one column"
+    assert matrix.loc["B", "rmtF:present"] == 1.0, "the same gene in two genomes is ONE shared column"
+    assert matrix.loc["B", "aac(6')-Il:present"] == 0.0
+    assert matrix.loc["Z"].sum() == 0.0
+
+
+def test_an_acquired_gene_and_its_variants_share_the_gene_scope() -> None:
+    """``gene`` groups on the part before the separator, so an acquired gene is a one-column gene set."""
+    matrix = catalogue_call_matrix(ACQUIRED, "amikacin", ["A", "B"])
+    by_name = {name: cols for scope, name, cols in feature_sets(list(matrix.columns)) if scope == "gene"}
+    assert by_name["rmtF"] == ["rmtF:present"]
+    assert by_name["fusA1"] == ["fusA1:Thr671Ile"]
