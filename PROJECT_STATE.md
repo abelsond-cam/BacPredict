@@ -1,6 +1,6 @@
 # BacPredict — project state
 
-> **2026-12-12 @ this commit (`run-on-codon`) — §3.11 only** (PsA genome neighbours, Steps 1 and 2): the two new concordance arms, both penetrance cuts' family and gene counts, five genomes' means against the per-gene store, the Step 2 sweep's k 15 / γ 0.80 row for both measures, the k 5 / γ 0.80 sketchlib row of the k 5–10 sweep, and the sketchlib / prune / k 10 row of the Step 3 constraint table (every column, plus the cluster-size distribution and the singleton count), each recomputed from the raw artifacts by six independent verifiers with fresh code and the values withheld. All matched. Nothing else re-verified.
+> **2026-12-12 @ this commit (`run-on-codon`) — §3.11 only** (PsA genome neighbours, Steps 1 and 2): the two new concordance arms, both penetrance cuts' family and gene counts, five genomes' means against the per-gene store, the Step 2 sweep's k 15 / γ 0.80 row for both measures, the k 5 / γ 0.80 sketchlib row of the k 5–10 sweep, and and two rows of the Step 3 constraint table — meropenem / sketchlib / prune / k 10 (every column, plus the cluster-size distribution and the singleton count) and ciprofloxacin / sketchlib / prune / k 5 — each recomputed from the raw artifacts by seven independent verifiers with fresh code and the values withheld. All matched. Nothing else re-verified.
 >
 > **2026-12-11 @ `5683aac` — §3.11 only** (PsA genome neighbours, Step 1): every number there recomputed from the raw artifacts by four independent verifiers with fresh code and the values withheld — all six rates, the family and gene counts, eight genomes' means against the per-gene store, and ten sketch pairs' positions against a re-sketch. All matched. Nothing else re-verified.
 >
@@ -5855,8 +5855,8 @@ genome embeddings, and to choose how hard to thin from how well R/S calls agree 
 re-weighting. **Step 1 (nearest-neighbour concordance) and Step 2 (the CPM sweep) have both run for meropenem and
 stopped for David's read. Data gathered; no interpretation agreed.** Step 1 ran first under six measures, then under
 eight: David added a second accessory/core pair at a 95 % penetrance cut (2026-12-12). The sweep then went down in k
-(3, 5, 10) rather than in γ, and **Step 3, the call constraint, has run for meropenem with `prune` as the rule
-of record** — also stopped for David's read. Plan: `~/.claude/plans/radiant-swimming-whale.md`.
+(3, 5, 10) rather than in γ, and **Step 3, the call constraint, has run for all ten drugs with `prune` as the rule of
+record, at k 3 and 5** — stopped for David's read. Plan: `~/.claude/plans/radiant-swimming-whale.md`.
 
 **Numbers of record — Step 1, meropenem.** Read from `$AMR/processed/psa_genome_neighbours/concordance_meropenem.csv`
 (md5 `c6f2d2823168…`; job 52240411 @ `6f02e76`, which re-ran all eight arms; arms a–f are identical to the six-arm
@@ -6029,15 +6029,72 @@ unconstrained. **`prune` is the rule of record** (David, 2026-12-12, having seen
   reduction 0.5424473446181677, 5,821 scored, within exactly 1.0 with 0 of 5,821 below it, neighbour
   0.4645249957052053 — and the whole cluster-size distribution. igraph 0.11.9, leidenalg 0.10.2.
 
+**Numbers of record — the call constraint, all ten drugs, `prune`, γ 0.80** (David, 2026-12-12: prune at k 3 and 5
+is enough). Read from `$AMR/processed/psa_genome_neighbours/thin/thin_<drug>.csv` and the matching
+`…_genomes.csv`; jobs 52742931–52742939 @ `8d91131`, 7–16 s each, plus meropenem's own rows from job 52732798.
+Each drug clusters **its own called genomes**, so the node set and the thinned list differ per drug. Within is
+exactly 1 in every one of the forty settings.
+
+*Genomes kept (= clusters), and the share of the drug's cohort thinned away:*
+
+| drug | called | % R | bf k 3 | bf k 5 | sk k 3 | sk k 5 |
+|---|---|---|---|---|---|---|
+| amikacin | 6,314 | 22 | 4,562 (27.8 %) | 4,082 (35.4 %) | 4,059 (35.7 %) | 3,457 (45.2 %) |
+| aztreonam | 5,570 | 45 | 4,142 (25.6 %) | 3,726 (33.1 %) | 3,825 (31.3 %) | 3,307 (40.6 %) |
+| cefepime | 5,365 | 49 | 3,963 (26.1 %) | 3,579 (33.3 %) | 3,702 (31.0 %) | 3,206 (40.2 %) |
+| ceftazidime | 7,492 | 47 | 5,510 (26.5 %) | 4,957 (33.8 %) | 5,108 (31.8 %) | 4,439 (40.8 %) |
+| ciprofloxacin | 7,183 | 62 | 5,251 (26.9 %) | 4,692 (34.7 %) | 4,801 (33.2 %) | 4,158 (42.1 %) |
+| imipenem | 5,797 | 64 | 4,273 (26.3 %) | 3,857 (33.5 %) | 3,932 (32.2 %) | 3,390 (41.5 %) |
+| levofloxacin | 4,175 | 55 | 3,080 (26.2 %) | 2,760 (33.9 %) | 2,821 (32.4 %) | 2,434 (41.7 %) |
+| meropenem | 7,739 | 43 | 5,671 (26.7 %) | 5,097 (34.1 %) | 5,204 (32.8 %) | 4,542 (41.3 %) |
+| piperacillin-tazobactam | 6,167 | 53 | 4,534 (26.5 %) | 4,072 (34.0 %) | 4,178 (32.2 %) | 3,622 (41.3 %) |
+| tobramycin | 5,651 | 35 | 4,014 (29.0 %) | 3,587 (36.5 %) | 3,592 (36.4 %) | 3,067 (45.7 %) |
+
+*Neighbour concordance, against the chance rate for that drug's class balance* (``p_R² + p_S²``, the rate a random
+other genome would agree at — **derived here, not in the CSV**, and necessary because % R runs from 22 to 64 so a
+raw neighbour rate is not comparable across drugs):
+
+| drug | chance | bf k 3 | bf k 5 | sk k 3 | sk k 5 |
+|---|---|---|---|---|---|
+| amikacin | 0.662 | 0.809 (+0.147) | 0.793 (+0.131) | 0.780 (+0.118) | 0.745 (+0.083) |
+| aztreonam | 0.506 | 0.639 (+0.133) | 0.595 (+0.089) | 0.529 (+0.023) | 0.469 (−0.037) |
+| cefepime | 0.500 | 0.655 (+0.155) | 0.627 (+0.126) | 0.551 (+0.050) | 0.495 (−0.005) |
+| ceftazidime | 0.501 | 0.672 (+0.171) | 0.639 (+0.138) | 0.588 (+0.087) | 0.522 (+0.021) |
+| ciprofloxacin | 0.530 | 0.711 (+0.181) | 0.684 (+0.154) | 0.583 (+0.054) | 0.534 (+0.004) |
+| imipenem | 0.538 | 0.677 (+0.139) | 0.652 (+0.114) | 0.532 (−0.005) | 0.472 (−0.066) |
+| levofloxacin | 0.505 | 0.727 (+0.222) | 0.706 (+0.201) | 0.568 (+0.063) | 0.535 (+0.030) |
+| meropenem | 0.509 | 0.688 (+0.179) | 0.661 (+0.151) | 0.613 (+0.104) | 0.555 (+0.045) |
+| piperacillin-tazobactam | 0.502 | 0.681 (+0.179) | 0.656 (+0.154) | 0.571 (+0.069) | 0.497 (−0.005) |
+| tobramycin | 0.545 | 0.825 (+0.280) | 0.797 (+0.253) | 0.779 (+0.234) | 0.735 (+0.190) |
+
+- **The thinning is near-constant across drugs** — bf k 3 0.256–0.290, bf k 5 0.331–0.365, sk k 3 0.310–0.364,
+  sk k 5 0.402–0.457 — despite cohorts from 4,175 to 7,739 genomes and % R from 22 to 64. It is a property of the
+  geometry and k, not of the drug.
+- **sketchlib sits at or just below chance on four drugs at k 5** (imipenem −0.066, aztreonam −0.037, cefepime and
+  piperacillin-tazobactam −0.005) and never exceeds +0.19; **bacformer is above chance on every drug at every k**,
+  by +0.09 to +0.28. The ordering holds for all ten drugs without exception.
+- **Edges crossing the call boundary**: 14.6–29.1 % (bf k 3), 16.1–30.8 % (bf k 5), 13.9–30.5 % (sk k 3),
+  14.3–31.2 % (sk k 5). The low end is always tobramycin and amikacin, the two most imbalanced drugs; the high end
+  aztreonam, cefepime and imipenem.
+- **Singletons are 57–72 % of the genomes kept** in every setting (bf k 3 66–72 %, bf k 5 59–65 %, sk k 3 63–69 %,
+  sk k 5 57–62 %). They are the binding constraint on how far this can thin, and they are unscored, which biases
+  `neighbour` upward.
+- Amikacin and tobramycin behave unlike the other eight on every column — least edge-crossing, most thinning,
+  highest neighbour even against their own chance rate. They are also the two most class-imbalanced. Not
+  disentangled here.
+- Verified 2026-12-12 (fresh code, values withheld): ciprofloxacin / sketchlib / k 5 to full precision — n 7,183
+  (4,467 R / 2,716 S), 6,691 edges against 9,283 unconstrained, 4,158 clusters, 2,496 singletons, largest 6,
+  reduction 0.4211332312404288, 4,687 scored, within exactly 1.0 with 0 impure clusters counted directly,
+  neighbour 0.5340302965649669. float32 and float64 constructions of the distance gave identical results.
+
 **In flight.** Nothing.
 
-**Next.** David picks the measure and k from the constrained table, then the same run goes to the other nine drugs,
-each with its own thinned list, split and folds. Open on his desk: which measure (sketchlib's clusters separate from
-their neighbours far better under the constraint; bacformer thins less at the same k but keeps more genomes), and
-which k. **Nothing downstream is built**: a thinned genome list cannot yet be fed to the trainer, because the split
-builder has no way to drop genomes from train while holding validate and holdout fixed. That is the next engine
-change, and it is not started. A keep rule other than one-per-cluster has still not been tried, and singletons —
-1,918 to 3,970 genomes depending on the setting — are what cap the thinning.
+**Next.** All ten drugs have a thinned list at four settings each; David leans to sketchlib `prune` at k 3 or 5 to
+limit population inference as hard as possible, trading away genomes. **Nothing downstream is built**: a thinned
+genome list cannot yet be fed to the trainer, because the split builder has no way to drop genomes from train while
+holding validate and holdout fixed. That is the next engine change and it is not started. A keep rule other than
+one-per-cluster has still not been tried, and singletons — 57–72 % of every setting's kept genomes — are what cap
+the thinning.
 
 **Caveats.**
 - Concordance is 1-NN agreement of calls, not a model score, and on an ST-disjoint holdout it measures transfer across
