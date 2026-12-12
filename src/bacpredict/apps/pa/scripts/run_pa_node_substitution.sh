@@ -28,22 +28,27 @@
 #   nohit  take the variant OUT: donor = mean over the 'none' pool, into every recipient.
 #   hit    put the variant IN:   donor = mean over the 'hit'  pool, into every recipient.
 #
-# THE NODE ARRAY (plan / submit-nodes) IS A DIFFERENT TEST AND ITS POOLS ARE DIFFERENT. Substituting
-# one gene answers nothing alone — a shift of 0.4 dilutions means nothing until an uninvolved gene's
-# shift is known — so the array runs a determinant and its neighbours under one treatment, and the
-# comparison between them is the measurement. 18 of the 20 nodes in the frozen-Bacformer top 20 are
-# genes NO catalogue names, so they have no hit/no-hit split at all and the pools can only be the
-# phenotype label: smean (mean over susceptible) and rmean (mean over resistant).
+# THE NODE ARRAY (plan / submit-nodes) ASKS THE SAME QUESTION OF MANY GENES AT ONCE. Substituting one
+# gene answers nothing alone — a shift of 0.4 dilutions means nothing until an uninvolved gene's
+# shift is known — so the array runs a determinant and its chromosomal neighbours under one
+# treatment, and the comparison between them is the measurement.
 #
-# ⚠ Those two pools differ by everything that separates resistant genomes from susceptible ones —
-# lineage above all — not only by a determinant. The confound is in the donor for EVERY node
-# equally, which is what lets the nodes be compared with each other and what stops any one node's
-# shift from isolating a determinant. The gene-keyed `submit <gene>` runs above, whose pools come
-# from the catalogue, are the calibration this is read against.
+# ITS DONOR POOL IS THE NUNA NODE (David, 2026-12-12: "The donor pool is calculated by nuna ... we
+# are using nuna to define the syntelogues at each of these positions and that tells us how to
+# calculate a wild type from ESM"). Nuna says which genes at that position are the same gene; the
+# wild type is the mean of THEIR ESM vectors. The set is a statement about the genes, so no
+# phenotype and no catalogue enters it, and all 20 nodes get a donor by one rule — including the 18
+# no catalogue names. The engine mode is `--donor all`, which under --nuna-node is that node's own
+# membership. A pool defined by the phenotype label would differ by lineage as well as by a
+# determinant; the engine has no such mode and a test pins its absence.
+#
+# ⚠ donor_pool_rms in each manifest says whether that wild type means anything: a node that is a
+# blur of two alleles has a mean that is neither. Nuna also names one real member per node
+# (attribution/nuna/node_representative.tsv), which `--donor sample` takes unaveraged.
 #
 # Recipients are labelled by gyrA's ARDaP groups in EVERY array task — one labelling for all twenty,
 # so each node's per-group shift is comparable with the next node's. It labels only; the donor is
-# the label-defined pool.
+# the node's own consensus.
 #
 # Which specific variants a hit genome carries is NOT a pool. Per-variant signal is measured as
 # columns of a design matrix, by apps/pa/fit_catalogue_call_heads.py.
@@ -76,7 +81,7 @@ PLAN=${PA_SUB_PLAN:-$GROUPS_DIR/node_substitution_plan.csv}
 RANKING=${PA_SUB_RANKING:-}
 LABELS_CSV=${PA_SUB_LABELS:-}
 TOPN=${PA_SUB_TOPN:-20}
-DONORS=${PA_SUB_DONORS:-smean rmean}
+DONORS=${PA_SUB_DONORS:-nodewt}
 ARRAY_LIMIT=${PA_SUB_ARRAY_LIMIT:-8}
 SMOKE_N=${SMOKE_N:-10}
 BASE_TOL=${BASE_TOL:-0.01}

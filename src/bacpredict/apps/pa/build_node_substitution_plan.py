@@ -11,15 +11,26 @@ holdout AUROC. For the frozen-Bacformer ranking that is a determinant and its ch
 neighbours, so the neighbours are the control arm, drawn by the same rule as the determinant and
 not chosen by hand.
 
-⚠ **The donor pools here are defined by the phenotype label**, not by a catalogue, because 18 of the
-20 nodes in the frozen-Bacformer top 20 are genes no catalogue names and so have no hit/no-hit
-split at all. ``smean`` takes the mean over susceptible genomes (take the determinant out) and
-``rmean`` over resistant ones (put it in). Those two pools differ by everything that separates
-resistant genomes from susceptible ones — lineage above all — and not only by a determinant. That
-confound sits in the donor for **every** node equally, which is what lets the nodes be compared
-with each other, and what stops any single node's shift from isolating a determinant on its own.
-Where a catalogue *does* name the gene, ``run_pa_node_substitution.sh submit <gene>`` runs the
-hit/no-hit pools that do isolate it, and the two can then be read against each other.
+**The donor pool is the Nuna node** (David, 2026-12-12: *"The donor pool is calculated by nuna ...
+we are using nuna to define the syntelogues at each of these positions and that tells us how to
+calculate a wild type from ESM"*). Nuna says which genes at that chromosomal position are the same
+gene; the wild type is the mean of **their** ESM vectors. The set is a statement about the genes,
+so no phenotype and no catalogue enters it, and every one of the 20 nodes gets a donor by the same
+rule — including the 18 that no catalogue names. The engine mode is ``--donor all``, which under
+``--nuna-node`` is exactly that node's membership.
+
+A pool chosen instead by the phenotype label would differ by everything separating resistant
+genomes from susceptible ones — lineage above all — and not only by a determinant; the engine has
+no such mode, and a test pins its absence. Where a catalogue *does* name the gene,
+``run_pa_node_substitution.sh submit <gene>`` splits that same node's members into hit and no-hit
+pools, which is still a statement about the genes, and the two runs are read against each other.
+
+⚠ **``donor_pool_rms`` in each run's manifest is the reading that says whether its wild type means
+anything.** A node whose members agree has a tight consensus; a node that is a blur of two alleles
+has a mean that is neither of them, and a substitution toward it is then not the counterfactual it
+looks like. Nuna also names one real member per node
+(``attribution/nuna/node_representative.tsv``), which ``--donor sample`` takes unaveraged — the
+comparison to make wherever the RMS says the mean is a blur.
 
 The plan's first six columns are positional and are read by ``pa_substitution_task.sh`` with
 ``IFS=, read``; every later column is provenance for a human and is ignored by the task. No field
@@ -28,13 +39,12 @@ may contain a comma, and ``label`` is used in a filename, so it is restricted to
 
 Example
 -------
-The frozen-Bacformer top 20, both label-defined directions, 40 array tasks::
+The frozen-Bacformer top 20, one syntelogue-consensus donor each, 20 array tasks::
 
     python -m bacpredict.apps.pa.build_node_substitution_plan \
         --ranking results/linear_heads/psa/ciprofloxacin/bacformer_frozen_imputed_zero/per_node_lr_ciprofloxacin.csv \
         --drug ciprofloxacin --top-n 20 \
         --labels results/linear_heads/psa/ciprofloxacin/determinant_neighbourhood_node_ranks.csv \
-        --donors smean rmean \
         --out results/substitution/psa/ciprofloxacin/node_substitution_plan.csv
 """
 
@@ -47,10 +57,11 @@ from pathlib import Path
 
 import pandas as pd
 
-#: Donor pools this plan can ask for, and the engine ``--donor`` mode each becomes. ``smean`` and
-#: ``rmean`` are the label-defined pair; ``allmean`` is the species consensus, which has no label in
-#: it at all and so no lineage confound, at the cost of a weaker contrast for the determinant.
-DONOR_MODES = {"smean": "susceptible", "rmean": "resistant", "allmean": "all"}
+#: Donor pools this plan can ask for, and the engine ``--donor`` mode each becomes. There is one:
+#: the Nuna node's own membership. ``all`` is the engine's name for "every genome carrying one
+#: copy", and under ``--nuna-node`` that set IS the syntelogue group, so the mean of their ESM
+#: vectors is the wild type Nuna's clustering defines. The plan's name says which it is.
+DONOR_MODES = {"nodewt": "all"}
 
 #: The six positional columns ``pa_substitution_task.sh`` reads. Order is part of the interface.
 PLAN_COLUMNS = ("task_id", "node_id", "label", "donor", "donor_group", "mode")
@@ -203,7 +214,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--top-n", type=int, default=20, help="How many nodes. Default 20.")
     parser.add_argument("--labels", type=Path, default=None,
                         help="A CSV with node_id and display_name, for readable job and file names.")
-    parser.add_argument("--donors", nargs="+", default=["smean", "rmean"],
+    parser.add_argument("--donors", nargs="+", default=["nodewt"],
                         help=f"Donor pools, in task order. Known: {sorted(DONOR_MODES)}.")
     parser.add_argument("--out", type=Path, required=True, help="Where the plan CSV is written.")
     return parser

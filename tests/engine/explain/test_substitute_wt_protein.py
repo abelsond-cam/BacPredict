@@ -11,6 +11,7 @@ import pytest
 import torch
 
 from bacpredict.engine.explain.substitute_wt_protein import (
+    DONOR_MODES,
     GeneSelector,
     NodeSelector,
     build_parser,
@@ -174,17 +175,17 @@ def test_susceptible_donor_pool_is_every_label_zero_genome() -> None:
     assert pool == ["A", "C", "E"]
 
 
-def test_resistant_donor_pool_is_every_label_one_genome() -> None:
-    """The label-defined converse: the only donor pool a gene no catalogue names can have.
+def test_no_donor_pool_is_defined_by_the_resistant_label() -> None:
+    """A pool of resistant genomes would differ from a susceptible one by lineage, not a determinant.
 
-    It is the exact complement of the susceptible pool over the same genomes, which is what makes
-    the pair a direction and not two unrelated contrasts.
+    The pool a gene no catalogue names gets is its **Nuna node's own membership** (``all`` under
+    ``--nuna-node``), which is a statement about the genes. This is a deliberate absence, so it is
+    pinned: an added ``resistant`` mode would make the lineage-confounded donor reachable again.
     """
-    pool = resolve_donor_pool(_pool_args(donor="resistant"), ["A"], LABELS, SPLIT_IDS, GROUPS, build_parser())
-    assert pool == ["B", "D"]
-    susceptible = resolve_donor_pool(_pool_args(), ["A"], LABELS, SPLIT_IDS, GROUPS, build_parser())
-    assert set(pool).isdisjoint(susceptible)
-    assert set(pool) | set(susceptible) == set(LABELS)
+    assert "resistant" not in DONOR_MODES
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["--organism", "pa", "--nuna-node", "1", "--cohort-csv", "c.csv",
+                                   "--checkpoint", "k", "--out", "o.csv", "--donor", "resistant"])
 
 
 def test_donor_pool_can_be_narrowed_to_named_splits() -> None:

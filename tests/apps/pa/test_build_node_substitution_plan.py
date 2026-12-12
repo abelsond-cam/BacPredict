@@ -51,26 +51,29 @@ def test_the_label_keeps_the_node_id_and_drops_an_unusable_symbol() -> None:
     assert node_label(1762, "gyrA/parC") == "node1762_gyrAparC", "no separator survives into a filename"
 
 
-def test_every_node_gets_every_donor_pool_and_tasks_number_from_zero() -> None:
+def test_every_node_gets_the_donor_pool_and_tasks_number_from_zero() -> None:
     """task_id indexes a SLURM array directly, so an off-by-one here silently drops a node."""
-    plan = build_plan(select_nodes(_ranking(), "cipro", 3), ["smean", "rmean"], {40: "gyrA"})
-    assert list(plan["task_id"]) == [0, 1, 2, 3, 4, 5]
-    assert plan.groupby("node_id")["mode"].apply(set).map(lambda s: s == {"smean", "rmean"}).all()
+    plan = build_plan(select_nodes(_ranking(), "cipro", 3), ["nodewt"], {40: "gyrA"})
+    assert list(plan["task_id"]) == [0, 1, 2]
     assert list(plan.columns[: len(PLAN_COLUMNS)]) == list(PLAN_COLUMNS), "positional read in bash"
-    assert set(plan["donor"]) == {"susceptible", "resistant"}
     assert plan.loc[plan["node_id"] == 40, "label"].eq("node40_gyrA").all()
 
 
-def test_the_two_label_pools_are_the_two_engine_modes() -> None:
-    """The plan's names must map onto the engine's --donor choices, not near-misses of them."""
-    assert DONOR_MODES["smean"] == "susceptible"
-    assert DONOR_MODES["rmean"] == "resistant"
+def test_the_donor_pool_is_the_nuna_node_and_no_phenotype_pool_exists() -> None:
+    """The pool is the syntelogue set Nuna named, which is a statement about the genes.
+
+    A pool defined by the phenotype label would differ by lineage as well as by a determinant, so
+    the plan must not be able to ask for one — pinned here because it is a deliberate absence.
+    """
+    assert DONOR_MODES == {"nodewt": "all"}, "'all' under --nuna-node IS that node's membership"
+    assert "susceptible" not in DONOR_MODES.values()
+    assert "resistant" not in DONOR_MODES.values()
 
 
 def test_an_unknown_donor_pool_is_refused() -> None:
     """A typo would otherwise reach sbatch and fail only once the job had started."""
     with pytest.raises(ValueError, match="unknown donor pools"):
-        build_plan(select_nodes(_ranking(), "cipro", 2), ["smean", "rmeen"], {})
+        build_plan(select_nodes(_ranking(), "cipro", 2), ["nodewt", "smean"], {})
 
 
 def test_the_written_plan_is_readable_the_way_the_task_script_reads_it(tmp_path) -> None:
@@ -89,6 +92,6 @@ def test_the_written_plan_is_readable_the_way_the_task_script_reads_it(tmp_path)
         task_id, node_id, label, donor, donor_group, mode = line.split(",")[: len(PLAN_COLUMNS)]
         assert task_id.isdigit() and node_id.isdigit()
         assert donor in set(DONOR_MODES.values()) and mode in DONOR_MODES
-        assert donor_group == "", "a label-defined pool names no group"
+        assert donor_group == "", "the node's own membership names no group"
         assert "/" not in label and " " not in label
     assert (tmp_path / "plan_manifest.json").exists()

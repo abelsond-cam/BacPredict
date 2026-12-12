@@ -5684,13 +5684,21 @@ comparison number yet.
     `results/substitution/psa/ciprofloxacin/node_substitution_plan.csv` (20 nodes x 2 donor pools = 40 array
     tasks), written by `apps/pa/build_node_substitution_plan.py` from
     `.../bacformer_frozen_imputed_zero/per_node_lr_ciprofloxacin.csv`.
-  - ⚠ **The array's donor pools are defined by the phenotype label, not by a catalogue, and that is forced:**
-    18 of those 20 nodes are genes no catalogue names, so they have no ARDaP hit/no-hit split at all. `smean`
-    (mean over susceptible) and `rmean` (mean over resistant) therefore differ by everything that separates
-    resistant genomes from susceptible ones — lineage above all — and not only by a determinant. The confound
-    is in the donor for **every** node equally, so the comparison *between* nodes survives it while no single
-    node's shift isolates a determinant. The catalogue-defined `nohit`/`hit` runs for *gyrA* and *parC* are the
-    calibration it is read against. **Not yet put to David** as of this entry.
+  - **Decision of record — the donor pool is the Nuna node** (David, 2026-12-12: *"The donor pool is calculated
+    by nuna!!! ... we are using nuna to define the syntelogues at each of these positions and that tells us how
+    to calculate a wild type from ESM"*). Nuna says which genes at a position are the same gene; the wild type
+    is the mean of **their** ESM vectors. The pool is a statement about the genes, so no phenotype and no
+    catalogue enters it, and all 20 nodes get a donor by one rule — including the 18 no catalogue names. The
+    engine mode is `--donor all`, which under `--nuna-node` is that node's own membership; **one task per node,
+    20 not 40.** ⚠ I had first proposed pools defined by the phenotype label (`susceptible`/`resistant` means)
+    and David rejected it: such a pool differs by lineage as well as by a determinant. That mode was removed
+    from `engine/explain/substitute_wt_protein.py` in the same session it was added (`cd61330` added it,
+    the next commit removed it) and a test now pins its absence.
+  - `donor_pool_rms` in each run's manifest is the reading that says whether a node's wild type means anything —
+    a node that is a blur of two alleles has a mean that is neither. Nuna also names one real member per node
+    (`$AMR/.../attribution/nuna/node_representative.tsv`, 69,512 rows), which `--donor sample` takes unaveraged.
+    The catalogue-defined `nohit`/`hit` runs for *gyrA* and *parC* split that same node's members and are the
+    calibration the array is read against.
 
 **Next.** E's read of record waits for the ARDaP-steered ST-disjoint split and its arm 0 / arm B models (§3.8, the
 holdout's agent); then `score_ardap_arms.sh` on that design, with the final ST→stratum table. The pseudogene store's
