@@ -74,7 +74,14 @@ set -euo pipefail
 ROOT=${BACPREDICT_AMR_ROOT:-$HOME/rds/rds-floto-bacterial-4k08a2yyQLw/david/amr_prediction}
 ESM=${PA_ESM_DIR:-$ROOT/processed/esm_with_pseudogenes}
 PARQ=${PA_PARQUET_DIR:-$ROOT/processed/protein_sequences_with_pseudogenes}
-MODELS=${PA_MODELS:-$ROOT/processed/cross_species_psaonly_v2/models}
+# ⛔ The CENSORED-MIC arm, not the binary fine-tune. This driver exists to sit beside the IG runs,
+# and those attributed the censored-MIC model
+# (results/IG_attribution/psa/model_performance/psaonly_mic_censored_interval/ciprofloxacin_results.json
+# records its checkpoint_dir). Pointed at cross_species_psaonly_v2/models instead, everything still
+# runs — the link silently becomes sigmoid instead of Phi(mu/sigma) — and the only thing that says
+# so is `check`/`check-nodes` finding each genome's base score nowhere near the IG bookkeeping's
+# base_logit. Measured 2026-12-12 on a 10-genome smoke: max |diff| 4.62.
+MODELS=${PA_MODELS:-$ROOT/processed/psaonly_mic/models/censored_interval}
 NUNA=${PA_NUNA:-$ROOT/processed/paeruginosa_cabbage_v2/nuna/nuna_assignments_L7n00.parquet}
 SPLITS=${PA_SPLITS:-$ROOT/processed/cross_species_psaonly_v2/splits}
 OUT=${PA_SUB_OUT:-$ROOT/processed/paeruginosa_cabbage_v2/substitution}

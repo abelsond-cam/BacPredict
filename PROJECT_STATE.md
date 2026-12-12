@@ -5698,6 +5698,25 @@ comparison number yet.
     (`susceptible`/`resistant` means as a pair) and David rejected it; the mode was removed from
     `engine/explain/substitute_wt_protein.py` in the same session it was added (`cd61330` added it, `7f56533`
     removed it) and a test pins its absence.
+  - ⚠ **The substitution runs against the CENSORED-MIC arm, not the binary fine-tune** — the model the IG runs
+    attributed (`results/IG_attribution/psa/model_performance/psaonly_mic_censored_interval/ciprofloxacin_results.json`
+    names its `checkpoint_dir`), so that every genome has IG and substitution side by side. The driver's default
+    `PA_MODELS` pointed at `cross_species_psaonly_v2/models` and a 10-genome smoke (job `52749623`) ran against
+    the binary model: everything completed, the link silently became sigmoid instead of Phi(mu/sigma), and the
+    only thing that said so was each genome's base score against the IG bookkeeping — **max |diff| 4.62**. The
+    default is corrected and that check is why it was caught before the array ran.
+  - **First smoke readings, *gyrA* node 1762** (10 genomes, binary model, so the shifts are NOT of record):
+    donor pool **2,669 susceptible genomes, 2,663 contributing one copy**; donor L2 **0.7379**, `donor_pool_rms`
+    **0.0094** — 1.3% of the vector's own length, so the susceptible consensus is a consensus and not a blur.
+    `donor_distance` took 4 distinct values over 10 genomes, the modal one shared by 7 wild-type carriers
+    (identical protein → identical ESM vector) and the largest belonging to the one ARDaP-hit genome. Nuna's
+    own reading: 7,183 genomes, 55,784,461 assignment rows, 0 excluded, 0 multi-copy at this node.
+  - ⚠ **The swap is not the same size at every node, so raw shifts are not comparable between nodes.** The donor
+    is the susceptible consensus, so a conserved gene's carriers already sit at it: for *gyrA* the median
+    `donor_distance` is 0.0012 against a vector length of 0.74, about **0.2%**. `median_donor_distance` and
+    `donor_l2` are therefore reported beside every shift by `apps/pa/tabulate_node_substitution_shifts.py`.
+    **Whether and how to normalise one by the other is a statistical choice and is David's** — nothing here
+    divides them.
   - `donor_pool_rms` in each run's manifest is the reading that says whether a node's wild type means anything —
     a node that is a blur of two alleles has a mean that is neither. Nuna also names one real member per node
     (`$AMR/.../attribution/nuna/node_representative.tsv`, 69,512 rows), which `--donor sample` takes unaveraged.
@@ -5755,7 +5774,7 @@ the `NunaNodeLocator` rows of `engine/embedding/segment_locator.py`; `--segment-
 `engine/segment_amr_lr/scripts/per_segment_lr_task.sh`; `engine/explain/substitute_wt_protein.py`;
 `apps/pa/{ardap_variant_groups,build_node_substitution_plan,fit_catalogue_call_heads,
 tabulate_node_genotypes_against_labels,tabulate_node_head_scores,
-tabulate_node_head_scores_by_locus_distance}.py`; `apps/tb/tbprofiler_variant_groups.py`;
+tabulate_node_head_scores_by_locus_distance,tabulate_node_substitution_shifts}.py`; `apps/tb/tbprofiler_variant_groups.py`;
 `apps/pa/scripts/{run_pa_node_linear_heads.sh,run_pa_node_substitution.sh,pa_substitution_task.sh}`;
 `$AMR/processed/bacformer_frozen_with_pseudogenes/`;
 `$AMR/processed/paeruginosa_cabbage_v2/{nuna,linear_heads,substitution}/`;
