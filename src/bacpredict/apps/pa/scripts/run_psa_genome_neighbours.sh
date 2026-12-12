@@ -7,14 +7,15 @@
 #
 #   sketch        CPU job: every cohort assembly out of its Bakta GFF3, sketched by pp-sketchlib, all pairs compared
 #                 → $OUT/sketchlib/sketchlib_dists.npz. Installs the sketchlib pixi env first if it is absent.
-#   concordance   CPU job: the six-arm nearest-neighbour concordance for $DRUG → $OUT/concordance_$DRUG.csv.
-#                 Needs the sketch and the Bacformer means (Nuna's setup/codon/build_genome_means_by_penetrance.sbatch,
-#                 writing $OUT/bacformer_means).
+#   concordance   CPU job: the eight-arm nearest-neighbour concordance for $DRUG → $OUT/concordance_$DRUG.csv.
+#                 Needs the sketch and both Bacformer means dirs (Nuna's
+#                 setup/codon/build_genome_means_by_penetrance.sbatch, run once per penetrance cut, writing
+#                 $OUT/bacformer_means at > 99 % and $OUT/bacformer_means_p95 at >= 95 %).
 #   cpm-sweep     CPU job: CPM on the k-nearest graph, Bacformer and sketchlib, k = $KS, γ = $GAMMAS, graded on $DRUG.
 #   call-switch   CPU job: $DRUG's graph cut where the call switches, at K and GAMMA → the thinned genome list.
 #
 # The cohort is every genome with a clean call in any of $SPLITS's tables; held-out and train are $DRUG's table's.
-# Overrides: PSA_SPLITS, PSA_GFF_DIR, PSA_NEIGHBOURS_OUT, DRUG, KS, GAMMAS, K, GAMMA, MEASURE.
+# Overrides: PSA_SPLITS, PSA_GFF_DIR, PSA_NEIGHBOURS_OUT, MEANS, MEANS_P95, DRUG, KS, GAMMAS, K, GAMMA, MEASURE.
 # Cluster: BACPREDICT_CPU_{ACCOUNT,PARTITION}, BACPREDICT_LOGS — Codon's profile sets them.
 set -euo pipefail
 
@@ -22,6 +23,8 @@ ROOT=${BACPREDICT_AMR_ROOT:?the AMR root (Codon profile: BACPREDICT_AMR_ROOT)}
 SPLITS=${PSA_SPLITS:-$ROOT/processed/pseudomonadales_st_disjoint_ardap/splits}
 GFF_DIR=${PSA_GFF_DIR:-$ROOT/raw/bakta}
 OUT=${PSA_NEIGHBOURS_OUT:-$ROOT/processed/psa_genome_neighbours}
+MEANS=${MEANS:-$OUT/bacformer_means}
+MEANS_P95=${MEANS_P95:-$OUT/bacformer_means_p95}
 DRUG=${DRUG:-meropenem}
 LOGS=${BACPREDICT_LOGS:?the logs root (Codon profile: BACPREDICT_LOGS)}
 CPU_PARTITION=${BACPREDICT_CPU_PARTITION-standard}
@@ -75,15 +78,16 @@ case $stage in
     concordance)
         /usr/bin/time -v "$PY" -m bacpredict.engine.splits.nearest_neighbour_call_concordance \
             --split-table "$SPLITS/${DRUG}_split.csv" --species paeruginosa \
-            --sketch-npz "$OUT/sketchlib/sketchlib_dists.npz" --means-dir "$OUT/bacformer_means" \
+            --sketch-npz "$OUT/sketchlib/sketchlib_dists.npz" \
+            --means-dir "bacformer=$MEANS" --means-dir "bacformer_p95=$MEANS_P95" \
             --out "$OUT/concordance_${DRUG}.csv" ;;
     cpm-sweep)
         /usr/bin/time -v "$PY" -m bacpredict.engine.splits.genome_knn_cpm sweep --split-dir "$SPLITS" --drug "$DRUG" \
-            --species paeruginosa --sketch-npz "$OUT/sketchlib/sketchlib_dists.npz" --means-dir "$OUT/bacformer_means" \
+            --species paeruginosa --sketch-npz "$OUT/sketchlib/sketchlib_dists.npz" --means-dir "$MEANS" \
             --k "${KS:-15,30}" --gamma "${GAMMAS:-0.8,0.85,0.9,0.95}" --out-dir "$OUT/cpm" ;;
     call-switch)
         /usr/bin/time -v "$PY" -m bacpredict.engine.splits.genome_knn_cpm call-switch --split-dir "$SPLITS" \
             --drug "$DRUG" --species paeruginosa --sketch-npz "$OUT/sketchlib/sketchlib_dists.npz" \
-            --means-dir "$OUT/bacformer_means" --measure "${MEASURE:-bacformer}" --k "${K:?}" --gamma "${GAMMA:?}" \
+            --means-dir "$MEANS" --measure "${MEASURE:-bacformer}" --k "${K:?}" --gamma "${GAMMA:?}" \
             --out-dir "$OUT/call_switch" ;;
 esac

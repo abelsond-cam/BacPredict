@@ -1,27 +1,34 @@
-r"""How often a held-out genome's nearest training genome has the same R/S call, under six genome measures.
+r"""How often a held-out genome's nearest training genome has the same R/S call, under eight genome measures.
 
 For each held-out genome with a call, find the nearest called **train** genome under the measure and ask whether
 its call is the same. Concordance is the share of held-out genomes for which it is. When several train genomes
 tie for nearest, the genome scores the share of them that carry its call (the rule of
 :mod:`holdout_lookup_baseline`). ``validate`` is not used.
 
-The six arms (David, 2026-12-11):
+The arms (a–f David 2026-12-11, g–h 2026-12-12):
 
-====  =========  ======================================================================================
-arm   source     distance
-====  =========  ======================================================================================
-a     sketchlib  core and accessory combined: each divided by its largest value over the cohort's pairs,
-                 then the straight-line distance (PopPUNK's scaling of the two axes)
-b     sketchlib  accessory distance
-c     sketchlib  core distance
-d     Bacformer  1 − cosine of the mean embedding over all genes
-e     Bacformer  1 − cosine of the mean over genes in families carried by ≤ 99 % of genomes
-f     Bacformer  1 − cosine of the mean over genes in families carried by > 99 % of genomes
-====  =========  ======================================================================================
+====  =============  ==================================================================================
+arm   source         distance
+====  =============  ==================================================================================
+a     sketchlib      core and accessory combined: each divided by its largest value over the cohort's
+                     pairs, then the straight-line distance (PopPUNK's scaling of the two axes)
+b     sketchlib      accessory distance
+c     sketchlib      core distance
+d     bacformer      1 − cosine of the mean embedding over all genes
+e     bacformer      1 − cosine of the mean over genes in families carried by ≤ 99 % of genomes
+f     bacformer      1 − cosine of the mean over genes in families carried by > 99 % of genomes
+g     bacformer_p95  the same as e, at the 95 % cut: families carried by < 95 % of genomes
+h     bacformer_p95  the same as f, at the 95 % cut: families carried by ≥ 95 % of genomes
+====  =============  ==================================================================================
 
-The sketchlib distances come from :mod:`bacpredict.engine.genomes.sketch_assemblies`; the Bacformer means from
-Nuna's ``population_bias.penetrance_genome_means``. Calls and splits come from :func:`load_splits` and nowhere
-else. A genome the measure has no vector or sketch for is dropped, and counted.
+An arm's source names where its distances come from: ``sketchlib`` a
+:mod:`bacpredict.engine.genomes.sketch_assemblies` ``.npz``, and each ``bacformer*`` key a directory of
+genome means from Nuna's ``population_bias.penetrance_genome_means``. The penetrance cut is a property of that
+directory, not of this module, so the two cuts are two directories and ``--means-dir`` is given once per cut
+as ``KEY=PATH`` (a bare path is the ``bacformer`` key). Each directory's ``summary.json`` records its own cut.
+
+Calls and splits come from :func:`load_splits` and nowhere else. A genome a source has no vector or sketch for
+is dropped from that arm, and counted.
 
 Example
 -------
@@ -29,7 +36,9 @@ Example
 
     python -m bacpredict.engine.splits.nearest_neighbour_call_concordance \
         --split-table $SPLITS/meropenem_split.csv --species paeruginosa \
-        --sketch-npz $OUT/sketchlib/sketchlib_dists.npz --means-dir $OUT/bacformer_means --out concordance.csv
+        --sketch-npz $OUT/sketchlib/sketchlib_dists.npz \
+        --means-dir bacformer=$OUT/bacformer_means --means-dir bacformer_p95=$OUT/bacformer_means_p95 \
+        --out concordance.csv
 """
 
 from __future__ import annotations
@@ -42,7 +51,10 @@ import pandas as pd
 
 from bacpredict.engine.splits.load_splits import load_splits
 
-#: arm -> (source, measure within the source)
+#: The source key a bare ``--means-dir`` path is given.
+DEFAULT_MEANS_KEY = "bacformer"
+
+#: arm -> (source key, measure within the source)
 ARMS = {
     "a": ("sketchlib", "core_accessory"),
     "b": ("sketchlib", "accessory"),
@@ -50,6 +62,8 @@ ARMS = {
     "d": ("bacformer", "all"),
     "e": ("bacformer", "accessory"),
     "f": ("bacformer", "core"),
+    "g": ("bacformer_p95", "accessory"),
+    "h": ("bacformer_p95", "core"),
 }
 
 #: Two distances closer than this are a tie. Identical genomes give cosine distances of ~1e-16, not 0.
@@ -114,13 +128,35 @@ class BacformerMeans:
         return 1.0 - V[r] @ V[c].T
 
 
-def load_sources(sketch_npz: str | Path | None, means_dir: str | Path | None) -> dict:
-    """``{"sketchlib": SketchDistances, "bacformer": BacformerMeans}`` for the inputs given."""
-    out = {}
+def parse_means_dirs(values: list[str] | str | Path | None) -> dict[str, Path]:
+    """``KEY=PATH`` strings (or one bare path, under :data:`DEFAULT_MEANS_KEY`) → ``{key: path}``."""
+    if values is None:
+        return {}
+    if isinstance(values, (str, Path)):
+        values = [str(values)]
+    out: dict[str, Path] = {}
+    for v in values:
+        key, sep, path = str(v).partition("=")
+        if not sep:
+            key, path = DEFAULT_MEANS_KEY, str(v)
+        if key in out:
+            raise ValueError(f"--means-dir {key} given twice")
+        out[key] = Path(path)
+    return out
+
+
+def load_sources(sketch_npz: str | Path | None, means_dirs: dict[str, Path] | str | Path | None) -> dict:
+    """``{"sketchlib": SketchDistances, <means key>: BacformerMeans, …}`` for the inputs given.
+
+    ``means_dirs`` is a ``{key: dir}`` mapping, or one bare path under :data:`DEFAULT_MEANS_KEY`.
+    """
+    out: dict = {}
     if sketch_npz is not None:
         out["sketchlib"] = SketchDistances(sketch_npz)
-    if means_dir is not None:
-        out["bacformer"] = BacformerMeans(means_dir)
+    if not isinstance(means_dirs, dict):
+        means_dirs = parse_means_dirs(means_dirs)
+    for key, d in means_dirs.items():
+        out[key] = BacformerMeans(d)
     return out
 
 
@@ -138,7 +174,11 @@ def concordance_table(split_table: str | Path, species: str | None, sources: dic
     label_map, train_ids, _validate, holdout_ids = load_splits(split_table, species=species)
     rows = []
     for arm in arms:
+        if arm not in ARMS:
+            raise ValueError(f"no arm {arm!r}; the arms are {', '.join(ARMS)}")
         source, measure = ARMS[arm]
+        if source not in sources:
+            raise ValueError(f"arm {arm} needs the {source!r} source, which was not given")
         src = sources[source]
         have = set(src.samples)
         train = [s for s in train_ids if s in have]
@@ -176,14 +216,19 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--split-table", required=True, type=Path)
     ap.add_argument("--species", default=None)
     ap.add_argument("--sketch-npz", type=Path, default=None)
-    ap.add_argument("--means-dir", type=Path, default=None)
+    ap.add_argument(
+        "--means-dir",
+        action="append",
+        default=None,
+        metavar="KEY=PATH",
+        help=f"a genome-means dir, once per penetrance cut; a bare path is {DEFAULT_MEANS_KEY!r}",
+    )
     ap.add_argument("--arms", default=",".join(ARMS))
     ap.add_argument("--out", required=True, type=Path)
     args = ap.parse_args(argv)
 
-    table = concordance_table(
-        args.split_table, args.species, load_sources(args.sketch_npz, args.means_dir), args.arms.split(",")
-    )
+    sources = load_sources(args.sketch_npz, parse_means_dirs(args.means_dir))
+    table = concordance_table(args.split_table, args.species, sources, args.arms.split(","))
     table.insert(0, "split_table", str(args.split_table))
     args.out.parent.mkdir(parents=True, exist_ok=True)
     table.to_csv(args.out, index=False)
