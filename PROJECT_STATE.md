@@ -5572,9 +5572,10 @@ comparison number yet.
   design). AUROC needs no threshold, so a fine-tune trained on EUCAST labels is read against CLSI labels without
   retraining; for the MIC arm (arm B, §3.8) the score is monotone in the predicted MIC, so its ranking is the same at
   either breakpoint.
-- **Is the gyrA / parC signal in the embeddings at all? — code landed 2026-12-11, nothing run yet.** Plan
+- **Is the gyrA / parC signal in the embeddings at all? — code landed 2026-12-11; both zero-imputed all-node
+  runs completed 2026-12-11 and are read below. Substitution not yet run.** Plan
   `~/.claude/plans/reflective-percolating-dewdrop.md` (approved 2026-12-10); commits `5a9d71c` … `cdbf299`. Four
-  pieces, each tested and ruff-clean. **No numbers here until David has read them.**
+  pieces, each tested and ruff-clean.
   - **A linear head per Nuna node** — `engine/embedding/nuna_assignments.py` (the one reader of a Nuna assignment
     table), `NunaNodeLocator` in `engine/embedding/segment_locator.py`, and `per_segment_lr --segment-type node`.
     One pinned L2 head on one node's 960-dim vector against the cipro label, over ESM and over a new
@@ -5627,10 +5628,53 @@ comparison number yet.
     (`segment_amr_lr.fit_lr.fit_one_segment` against `ref_catalogues.base.score_onehot_frame`).
     ⚠ ARDaP's per-hit weights are a three-level code (`r` 100, `i` 50, `s` −50/−45), not graded effect sizes,
     so putting them in the design matrix instead of a 1 changes nothing (|Δ AUROC| ≤ 0.0007, all eight).
-  - **Blocked:** the zero-imputed all-node runs (ESM and frozen Bacformer) and every substitution run are written and
-    pushed but unsubmitted — the Codon gateway `mitigate.ebi.ac.uk:2244` has been refusing connections since
-    2026-12-11. The engine's review by an independent agent did not happen: three reviewer subagents were stopped by
-    Opus 5.5 safeguards with a `[bio]` flag. The conventions checklist was run by hand instead.
+  - **Numbers of record — the per-node heads, ciprofloxacin, 7,724 nodes (2026-12-11, code `6a5e30e`).** Zero-imputed,
+    so every node is fitted on the same 4,522 train genomes and scored on the same 1,393 holdout genomes at the same
+    63.3% base rate. Read from `results/linear_heads/psa/ciprofloxacin/{esm,bacformer_frozen}_imputed_zero/
+    per_node_lr_ciprofloxacin.csv`; provenance (Codon paths, md5s, job ids) in that directory's `SOURCES.md`; the
+    argument and every table in `results/IG_attribution/ig_attribution_variant_group_method.md` §6.
+    - **ESM — the determinant is first of 7,724 and nothing is close.** *gyrA* (node 1762) **0.8423, rank 1**, the
+      only node clearing 0.80; *parC* (2204) **0.7656, rank 2**; rank 3 is 0.7366 and ranks 3–20 lie in a band
+      0.014 wide. **So the information is in what the model is shown.** The ESM *gyrA* head matches the plain
+      one-bit ARDaP indicator for that gene (0.8424) to 0.0001, and is **above** it for *parC* (indicator 0.7437)
+      and *gyrB* (head 0.5753, indicator 0.5298).
+    - **Frozen Bacformer ranks loci, not genes.** **19 of its top 20 nodes lie within 5 PAO1 PA numbers of *gyrA*,
+      *parC*, *mexZ* or *oprD***, against **43 of 5,496 (0.56%)** PA-numbered nodes genome-wide; the 20th has no
+      GenBank CDS and lies in the PA3163–PA3165 gap. The determinant leads none of its own loci: *gyrA* is 3rd
+      behind two neighbours, *parC* 17th behind five. ESM's count on the same test is **3 of 20**, all three being
+      the determinants themselves.
+    - **Three measured effects, from `node_head_score_distribution.csv` and
+      `node_head_scores_by_locus_distance.csv`** (built by `apps/pa/tabulate_node_head_scores_by_locus_distance.py`;
+      anchors passed on the command line, fixed before the tables were built):
+
+      | | ESM | frozen Bacformer |
+      |---|--:|--:|
+      | median holdout AUROC, all 7,724 nodes | 0.5719 | **0.6928** |
+      | … over the 4,097 core nodes (prevalence > 0.99) | 0.5752 | **0.7018** |
+      | … over the 5,334 nodes > 20 PA from every determinant | 0.5853 | **0.7003** |
+      | nodes at or above 0.70 | 134 | **2,903** |
+      | best single node | **0.8423** (*gyrA*) | 0.8359 (*mtnA*, PA3169) |
+      | spatial autocorrelation r, node vs its ±3-PA neighbours, measured > 20 PA from every determinant | 0.268 | **0.718** |
+
+      Bacformer beats ESM on **6,707 of the 7,724 nodes**, median difference **+0.0784**. The local peak at a
+      determinant is flat to **±3 genes** (median 0.7645 and 0.7624 against the 0.7003 floor), half gone by ±4–5
+      (0.7397) and back to the floor by ±6–10 (0.7119); ESM has **no** peak away from distance 0 — its distance-1
+      median, 0.5698, is at or below its own 0.5852 background.
+    - ⚠ **What this is not.** No null is fitted and no test is run: these are descriptive statistics of how linearly
+      readable the label is from one gene's vector, arranged by chromosomal position. The store is the
+      **never-fine-tuned** Bacformer, not the arm B censored-MIC fine-tune the IG runs attribute; and IG attributes
+      to the **input** slot (`protein_embeddings`, the ESM vector) from a cohort-mean baseline, not to the output
+      vector measured here. Both gaps are written into §6.3 of the method document, together with one cheap test
+      proposed and deliberately not run.
+    - **David's reading (2026-12-12), recorded as his:** *"It is really powerful information about the frozen
+      Bacformer embeddings carrying information about the regions. None as strongly as a single gene in ESM, but
+      multiple genes all carrying the information. That must affect the frozen mean prediction — Bacformer does
+      better on this than ESM and this must be part of it."* ⚠ **The genome-mean comparison itself has not been run
+      and no genome-level AUROC for either store is quoted here.**
+  - **Still to run:** every substitution run (written, pushed, GPU, unsubmitted). The engine's review by an
+    independent agent did not happen: three reviewer subagents were stopped by Opus 5.5 safeguards with a `[bio]`
+    flag, so the conventions checklist was run by hand instead. The Codon gateway refused connections for most of
+    2026-12-11 and is back.
 
 **Next.** E's read of record waits for the ARDaP-steered ST-disjoint split and its arm 0 / arm B models (§3.8, the
 holdout's agent); then `score_ardap_arms.sh` on that design, with the final ST→stratum table. The pseudogene store's
@@ -5682,7 +5726,7 @@ the `NunaNodeLocator` rows of `engine/embedding/segment_locator.py`; `--segment-
 `engine/segment_amr_lr/per_segment_lr.py` and the absence modes in `engine/segment_amr_lr/fit_lr.py` +
 `engine/segment_amr_lr/scripts/per_segment_lr_task.sh`; `engine/explain/substitute_wt_protein.py`;
 `apps/pa/{ardap_variant_groups,fit_catalogue_call_heads,tabulate_node_genotypes_against_labels,
-tabulate_node_head_scores}.py`; `apps/tb/tbprofiler_variant_groups.py`;
+tabulate_node_head_scores,tabulate_node_head_scores_by_locus_distance}.py`; `apps/tb/tbprofiler_variant_groups.py`;
 `apps/pa/scripts/{run_pa_node_linear_heads.sh,run_pa_node_substitution.sh,pa_substitution_task.sh}`;
 `$AMR/processed/bacformer_frozen_with_pseudogenes/`;
 `$AMR/processed/paeruginosa_cabbage_v2/{nuna,linear_heads,substitution}/`;
