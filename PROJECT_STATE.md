@@ -1,6 +1,6 @@
 # BacPredict — project state
 
-> **2026-12-12 @ this commit (`run-on-codon`) — §3.11 only** (PsA genome neighbours, Steps 1 and 2): the two new concordance arms, both penetrance cuts' family and gene counts, five genomes' means against the per-gene store, and the Step 2 sweep's k 15 / γ 0.80 row for both measures, each recomputed from the raw artifacts by four independent verifiers with fresh code and the values withheld. All matched. Nothing else re-verified.
+> **2026-12-12 @ this commit (`run-on-codon`) — §3.11 only** (PsA genome neighbours, Steps 1 and 2): the two new concordance arms, both penetrance cuts' family and gene counts, five genomes' means against the per-gene store, the Step 2 sweep's k 15 / γ 0.80 row for both measures, and the k 5 / γ 0.80 sketchlib row of the k 5–10 sweep, each recomputed from the raw artifacts by five independent verifiers with fresh code and the values withheld. All matched. Nothing else re-verified.
 >
 > **2026-12-11 @ `5683aac` — §3.11 only** (PsA genome neighbours, Step 1): every number there recomputed from the raw artifacts by four independent verifiers with fresh code and the values withheld — all six rates, the family and gene counts, eight genomes' means against the per-gene store, and ten sketch pairs' positions against a re-sketch. All matched. Nothing else re-verified.
 >
@@ -5884,7 +5884,42 @@ the same score against all called members of the cluster holding its nearest cal
 | sketchlib | 30 | 0.90 | 2,081 | 0.769 | 0.763 | 0.685 | 0.078 | 6,908 | 31 |
 | sketchlib | 30 | 0.95 | 2,109 | 0.766 | 0.762 | 0.683 | 0.080 | 6,909 | 31 |
 
-- **Every setting thins past the 10–50 % target**: the least is 0.556 (bacformer, k 15, γ 0.95), the most 0.779.
+**Numbers of record — the same sweep at k 5 and 10, γ 0.80** (David, 2026-12-12: k is the lever, so take it down).
+Read from `$AMR/processed/psa_genome_neighbours/cpm_k5_k10/cpm_sweep_meropenem.csv` (md5 `59b89b71dfad…`; job
+52730568 @ `3875c21`, 22 s). Its own directory, so the 16-row table above is untouched. Same cohort, same
+definitions. The bacformer rows are byte-identical to an earlier bacformer-only run of the same two k (job 52646069,
+13 s), which is a reproducibility check on the partition.
+
+| measure | k | γ | clusters | reduction | within | neighbour | gap | n scored | largest | edges |
+|---|---|---|---|---|---|---|---|---|---|---|
+| bacformer | 5 | 0.80 | 5,476 | 0.393 | 0.759 | 0.706 | 0.053 | 4,869 | 6 | 9,455 |
+| bacformer | 10 | 0.80 | 4,509 | 0.500 | 0.738 | 0.704 | 0.034 | 5,738 | 11 | 19,827 |
+| sketchlib | 5 | 0.80 | 4,675 | 0.482 | 0.779 | 0.712 | 0.067 | 5,258 | 6 | 11,301 |
+| sketchlib | 10 | 0.80 | 3,535 | 0.608 | 0.776 | 0.682 | 0.094 | 6,028 | 11 | 23,647 |
+
+- **k 5 and 10 reach the 10–50 % target**: bacformer 0.393 at k 5 and 0.500 at k 10; sketchlib 0.482 at k 5. Only
+  sketchlib k 10 (0.608) still overshoots.
+- **The cost is coverage.** `n scored` falls as k falls — bacformer scores 4,869 of the 7,739 called genomes at k 5
+  against 6,149 at k 15 — because more genomes land in singletons or in clusters holding no second call. Rates at
+  different k are therefore not computed on the same genomes.
+- **Bacformer's gap widens as k falls** (0.020 at k 15 → 0.034 at k 10 → 0.053 at k 5) while sketchlib's peaks at
+  k 10 (0.094) and narrows at k 5 (0.067), so the two measures converge at small k but sketchlib still leads.
+- By cluster size (within / neighbour): **bacformer k 5** size 2 0.720 / 0.681 (1,666 clusters, 2,552 scored), 3–5
+  0.799 / 0.734 (785, 2,263), 6–10 0.963 / 0.713 (10, 54). **bacformer k 10** size 2 0.677 / 0.654, 3–5 0.749 / 0.721,
+  6–10 0.867 / 0.780 (117, 776), 11–20 0.818 / 0.830 (4, 44 — negative gap on 44 genomes). **sketchlib k 5** size 2
+  0.781 / 0.729 (886, 1,414), 3–5 0.768 / 0.703 (1,024, 3,252), 6–10 0.829 / 0.718 (121, 592). **sketchlib k 10**
+  size 2 0.763 / 0.706, 3–5 0.751 / 0.688, 6–10 0.798 / 0.677 (364, 2,395), 11–20 0.810 / 0.621 (45, 426).
+- Singletons stay the dominant cost: 2,644 of sketchlib k 5's 4,675 clusters (verified count).
+
+**Numbers of record — the sketch distances themselves.** Read from
+`$AMR/processed/psa_genome_neighbours/sketchlib/sketchlib_summary.json`: 9,017 genomes, 40,648,636 pairs, **0 unfit**;
+**max core 0.027718**, **max accessory 0.421996**; 92,237 pairs at core distance exactly 0, 6,663 at accessory exactly
+0, 141 at both. pp-sketchlib v2.2.0, k = 15,19,23,27,31, sketch size 100,000, random-match correction on. The core
+axis therefore spans 0–2.8 % across the whole species cohort while the accessory axis spans 15× that, which is why
+arm (c) is the weakest arm and the only one with ties, and why arm (a) is within 0.004 of arm (b).
+
+- **Every γ setting in the 16-row table thins past the 10–50 % target**: the least is 0.556 (bacformer, k 15, γ 0.95),
+  the most 0.779.
 - **γ barely moves anything** over 0.80–0.95 — 1 % of the bacformer clusters, 4 % of the sketchlib ones — because on a
   mutual k-nearest graph a cluster is capped near k + 1 and is already close to a clique, so CPM's γ·n(n−1)/2 penalty
   only bites at the margin. The edge set does not depend on γ at all (k 15: 30,445 bacformer / 36,326 sketchlib edges;
@@ -5899,8 +5934,10 @@ the same score against all called members of the cluster holding its nearest cal
 **In flight.** Nothing.
 
 **Next.** David reads Steps 1 and 2 together and picks the measure, k and γ. Then Step 3 (`call-switch`) at his
-choice. Open on his desk: every setting thins harder than the 10–50 % he asked for, and γ does not discriminate, so
-the knob to sweep next is k (or a per-cluster keep rule other than one-per-cluster) — neither is decided.
+choice; `--measure sketchlib` is already a supported choice there, and the combined core + accessory distance is the
+one to use for it because core alone ties on 92,237 pairs and would cut the walk arbitrarily. Open on his desk:
+which measure, and which k — k 5 and 10 reach the 10–50 % band, at the cost of scoring fewer genomes. A keep rule
+other than one-per-cluster has still not been tried.
 
 **Caveats.**
 - Concordance is 1-NN agreement of calls, not a model score, and on an ST-disjoint holdout it measures transfer across
@@ -5917,6 +5954,11 @@ the knob to sweep next is k (or a per-cluster keep rule other than one-per-clust
   with itself). The plan's wording was “matches their own cluster's majority”; excluding self is the implementation's
   reading of it, and it lowers every within number.
 - `reduction` assumes **one genome kept per cluster**, singletons included. No other keep rule has been tried.
+- `n scored` changes with k, so **within and neighbour are not computed on the same genomes across k**. A rate that
+  rises as k falls may be the rate rising or the scored set narrowing onto easier genomes; the two are not separated
+  here.
+- The sweep's output file is named for the drug alone, so two sweeps at different k must be given different
+  `SWEEP_OUT_DIR`s or the second overwrites the first.
 - The CPM partition can move with the `igraph`/`leidenalg` build. The verifier reproduced the k 15, γ 0.80 row exactly
   on igraph 0.11.9 / leidenalg 0.10.2, the same versions the job ran.
 - Step 2's grading uses **every** split's meropenem calls, train and holdout alike, so it is a description of the
@@ -5945,6 +5987,7 @@ correct.**
 | `$AMR/processed/psa_genome_neighbours/bacformer_means_p95/` | Nuna `population_bias.penetrance_genome_means` at `--core-p 0.95 --core-inclusive` | §3.11 arms g, h | §3.11's g and h arms |
 | `$AMR/processed/psa_genome_neighbours/concordance_<drug>.csv` | `engine/splits/nearest_neighbour_call_concordance` | §3.11 Step 1 | — |
 | `$AMR/processed/psa_genome_neighbours/cpm/cpm_sweep_<drug>.csv` | `engine/splits/genome_knn_cpm sweep` | §3.11 Step 2 | — |
+| `$AMR/processed/psa_genome_neighbours/cpm_k5_k10/cpm_sweep_<drug>.csv` | the same, `KS=5,10 GAMMAS=0.8` | §3.11 Step 2 | — |
 | FT `results.json` | `engine/finetune/finetune_amr` | every quoted FT number | Every FT AUROC in §3.1 |
 | `eval_scores.npz` | `engine/finetune/evaluate` | paired CI in `collect_comparison` | The CI only |
 | per-drug ceiling CSVs (`card_ceiling/…`, `tbprofiler_gene_lr_…`) | `apps/kleb/card_determinant_lr` (CARD) · the retired TB probe (WHO) | `catalogue_ceiling_panel.csv` | The ceiling column |
@@ -6109,6 +6152,7 @@ directory was consolidated. Several of these existed nowhere else.
 
 | Date | Decision |
 |---|---|
+| 2026-12-12 | **The CPM sweep goes down in k, not in γ** (David): k 5 and 10 at γ 0.80, Bacformer and sketchlib both, after γ 0.80–0.95 moved almost nothing and every k 15/30 setting thinned past the 10–50 % target. Each sweep writes to its own `SWEEP_OUT_DIR`. §3.11 |
 | 2026-12-12 | **Two more Step 1 arms, at a 95 % penetrance cut** (David): Bacformer mean over families < 95 % (arm g) and ≥ 95 % (arm h), beside the 99 % pair. The cut is a property of the genome-means directory, so each cut is its own directory and `--means-dir` is given once per cut. §3.11 |
 | 2026-12-11 | **PsA training cohort: thin it by CPM over genome embeddings, choosing how hard from within-cluster R/S concordance** (David). PsA only; no loss re-weighting; aim for 10–50 % thinning, preferring less; the split is redrawn after thinning, so the ST-disjoint split is not locked in. Step 1 is nearest-neighbour concordance under six measures (sketchlib all/accessory/core, Bacformer mean all/≤ 99 %/> 99 % penetrance); Step 2 a CPM sweep on a mutual k-nearest graph (k 15, 30; γ 0.80–0.95), Bacformer beside sketchlib; Step 3 a per-drug graph cut where the call switches. One drug (meropenem) first. Combining rule for sketchlib core + accessory: each ÷ its cohort max, then Euclidean (PopPUNK's scaling; David's pick). §3.11 |
 | 2026-12-07 | **EBI Codon is the working cluster** (CSD3 not usable). **Envs live in `/nfs/research/jlees/abelson/sw`** — the group's `/hps/software` fileset is full and no space is being requested. CSD3's envs were never copied; every env is rebuilt from the repos' locks. David, 2026-12-07. |
