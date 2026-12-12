@@ -11,19 +11,30 @@ holdout AUROC. For the frozen-Bacformer ranking that is a determinant and its ch
 neighbours, so the neighbours are the control arm, drawn by the same rule as the determinant and
 not chosen by hand.
 
-**The donor pool is the Nuna node** (David, 2026-12-12: *"The donor pool is calculated by nuna ...
-we are using nuna to define the syntelogues at each of these positions and that tells us how to
-calculate a wild type from ESM"*). Nuna says which genes at that chromosomal position are the same
-gene; the wild type is the mean of **their** ESM vectors. The set is a statement about the genes,
-so no phenotype and no catalogue enters it, and every one of the 20 nodes gets a donor by the same
-rule — including the 18 that no catalogue names. The engine mode is ``--donor all``, which under
-``--nuna-node`` is exactly that node's membership.
+**The wild type is the ESM consensus over the node's syntelogues in susceptible genomes**
+(David, 2026-12-12: *"The donor pool is calculated by nuna ... we are using nuna to define the
+syntelogues at each of these positions and that tells us how to calculate a wild type from ESM"*,
+then *"I would prefer the wild type to be the ESM consensus over the syntelogue set from the
+sensitive genomes only"*). Two things define it, and they are different things:
 
-A pool chosen instead by the phenotype label would differ by everything separating resistant
-genomes from susceptible ones — lineage above all — and not only by a determinant; the engine has
-no such mode, and a test pins its absence. Where a catalogue *does* name the gene,
-``run_pa_node_substitution.sh submit <gene>`` splits that same node's members into hit and no-hit
-pools, which is still a statement about the genes, and the two runs are read against each other.
+* **Nuna says which genes are the same gene.** The node is the syntelogue set at that chromosomal
+  position — a statement about the genes, with no phenotype and no catalogue in it. That is what
+  makes a donor available for all 20 nodes by one rule, including the 18 no catalogue names.
+* **Susceptible genomes say which of those copies are wild type.** The mean is taken over the
+  members carried by label-0 genomes only, so the consensus is not diluted by the very alleles the
+  substitution is meant to remove.
+
+The engine mode is ``--donor susceptible``, which under ``--nuna-node`` means exactly that: the
+node's members, from susceptible genomes. ⚠ The converse — a pool of *resistant* genomes — is NOT
+available and that is deliberate: it would differ by everything separating resistant genomes from
+susceptible ones, lineage above all, and not only by a determinant. A test pins its absence. Where
+a catalogue *does* name the gene, ``run_pa_node_substitution.sh submit <gene>`` splits the node's
+own members into hit and no-hit pools, which stays a statement about the genes, and the two runs
+are read against each other.
+
+The pool is drawn from every split of the drug's split table, as the approved plan specifies. The
+donor is an input, not a fitted object, and carries no label beyond "susceptible";
+``--donor-pool-splits train`` narrows it to the training genomes if that is ever wanted.
 
 ⚠ **``donor_pool_rms`` in each run's manifest is the reading that says whether its wild type means
 anything.** A node whose members agree has a tight consensus; a node that is a blur of two alleles
@@ -39,7 +50,7 @@ may contain a comma, and ``label`` is used in a filename, so it is restricted to
 
 Example
 -------
-The frozen-Bacformer top 20, one syntelogue-consensus donor each, 20 array tasks::
+The frozen-Bacformer top 20, one wild-type donor each, 20 array tasks::
 
     python -m bacpredict.apps.pa.build_node_substitution_plan \
         --ranking results/linear_heads/psa/ciprofloxacin/bacformer_frozen_imputed_zero/per_node_lr_ciprofloxacin.csv \
@@ -57,11 +68,11 @@ from pathlib import Path
 
 import pandas as pd
 
-#: Donor pools this plan can ask for, and the engine ``--donor`` mode each becomes. There is one:
-#: the Nuna node's own membership. ``all`` is the engine's name for "every genome carrying one
-#: copy", and under ``--nuna-node`` that set IS the syntelogue group, so the mean of their ESM
-#: vectors is the wild type Nuna's clustering defines. The plan's name says which it is.
-DONOR_MODES = {"nodewt": "all"}
+#: Donor pools this plan can ask for, and the engine ``--donor`` mode each becomes. There is one.
+#: ``susceptible`` is the engine's name for "every label-0 genome of the pool splits", and under
+#: ``--nuna-node`` the copy taken from each is that node's — so the pair is Nuna for *which gene*
+#: and the phenotype for *which copies are wild type*. ``nodewt`` names the result, not the flag.
+DONOR_MODES = {"nodewt": "susceptible"}
 
 #: The six positional columns ``pa_substitution_task.sh`` reads. Order is part of the interface.
 PLAN_COLUMNS = ("task_id", "node_id", "label", "donor", "donor_group", "mode")

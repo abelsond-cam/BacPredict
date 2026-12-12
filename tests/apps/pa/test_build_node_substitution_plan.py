@@ -59,15 +59,16 @@ def test_every_node_gets_the_donor_pool_and_tasks_number_from_zero() -> None:
     assert plan.loc[plan["node_id"] == 40, "label"].eq("node40_gyrA").all()
 
 
-def test_the_donor_pool_is_the_nuna_node_and_no_phenotype_pool_exists() -> None:
-    """The pool is the syntelogue set Nuna named, which is a statement about the genes.
+def test_the_wild_type_is_the_susceptible_consensus_over_the_nuna_node() -> None:
+    """Nuna says which gene; susceptible genomes say which of its copies are wild type.
 
-    A pool defined by the phenotype label would differ by lineage as well as by a determinant, so
-    the plan must not be able to ask for one — pinned here because it is a deliberate absence.
+    Taking the mean over *every* carrier instead would dilute the consensus with the very alleles
+    the substitution removes. Taking it over resistant carriers would differ by lineage as well as
+    by a determinant, and no such mode exists — pinned here because it is a deliberate absence.
     """
-    assert DONOR_MODES == {"nodewt": "all"}, "'all' under --nuna-node IS that node's membership"
-    assert "susceptible" not in DONOR_MODES.values()
+    assert DONOR_MODES == {"nodewt": "susceptible"}
     assert "resistant" not in DONOR_MODES.values()
+    assert "all" not in DONOR_MODES.values(), "a consensus over every carrier is not a wild type"
 
 
 def test_an_unknown_donor_pool_is_refused() -> None:
@@ -92,6 +93,6 @@ def test_the_written_plan_is_readable_the_way_the_task_script_reads_it(tmp_path)
         task_id, node_id, label, donor, donor_group, mode = line.split(",")[: len(PLAN_COLUMNS)]
         assert task_id.isdigit() and node_id.isdigit()
         assert donor in set(DONOR_MODES.values()) and mode in DONOR_MODES
-        assert donor_group == "", "the node's own membership names no group"
+        assert donor_group == "", "the wild-type pool names no catalogue group"
         assert "/" not in label and " " not in label
     assert (tmp_path / "plan_manifest.json").exists()

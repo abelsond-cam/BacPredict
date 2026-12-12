@@ -5684,16 +5684,20 @@ comparison number yet.
     `results/substitution/psa/ciprofloxacin/node_substitution_plan.csv` (20 nodes x 2 donor pools = 40 array
     tasks), written by `apps/pa/build_node_substitution_plan.py` from
     `.../bacformer_frozen_imputed_zero/per_node_lr_ciprofloxacin.csv`.
-  - **Decision of record — the donor pool is the Nuna node** (David, 2026-12-12: *"The donor pool is calculated
-    by nuna!!! ... we are using nuna to define the syntelogues at each of these positions and that tells us how
-    to calculate a wild type from ESM"*). Nuna says which genes at a position are the same gene; the wild type
-    is the mean of **their** ESM vectors. The pool is a statement about the genes, so no phenotype and no
-    catalogue enters it, and all 20 nodes get a donor by one rule — including the 18 no catalogue names. The
-    engine mode is `--donor all`, which under `--nuna-node` is that node's own membership; **one task per node,
-    20 not 40.** ⚠ I had first proposed pools defined by the phenotype label (`susceptible`/`resistant` means)
-    and David rejected it: such a pool differs by lineage as well as by a determinant. That mode was removed
-    from `engine/explain/substitute_wt_protein.py` in the same session it was added (`cd61330` added it,
-    the next commit removed it) and a test now pins its absence.
+  - **Decision of record — the wild type is the ESM consensus over the node's syntelogues in susceptible
+    genomes** (David, 2026-12-12: *"The donor pool is calculated by nuna!!! ... we are using nuna to define the
+    syntelogues at each of these positions and that tells us how to calculate a wild type from ESM"*, then
+    *"I would prefer the wild type to be the ESM consensus over the syntelogue set from the sensitive genomes
+    only"*). Two things define it: **Nuna** says which genes are the same gene — the syntelogue set at that
+    position, a statement about the genes with no phenotype in it, which is what makes a donor available for
+    all 20 nodes including the 18 no catalogue names — and **susceptible genomes** say which of those copies
+    are wild type, so the consensus is not diluted by the alleles being removed. The engine mode is
+    `--donor susceptible` under `--nuna-node`; **one task per node, 20 not 40**; the pool is drawn from every
+    split of the drug's table, as the approved plan specifies. ⚠ A pool of *resistant* genomes is deliberately
+    unavailable — it would differ by lineage as well as by a determinant. I had proposed exactly that
+    (`susceptible`/`resistant` means as a pair) and David rejected it; the mode was removed from
+    `engine/explain/substitute_wt_protein.py` in the same session it was added (`cd61330` added it, `7f56533`
+    removed it) and a test pins its absence.
   - `donor_pool_rms` in each run's manifest is the reading that says whether a node's wild type means anything —
     a node that is a blur of two alleles has a mean that is neither. Nuna also names one real member per node
     (`$AMR/.../attribution/nuna/node_representative.tsv`, 69,512 rows), which `--donor sample` takes unaveraged.

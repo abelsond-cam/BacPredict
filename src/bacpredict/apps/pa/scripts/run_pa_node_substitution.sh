@@ -33,14 +33,19 @@
 # shift is known — so the array runs a determinant and its chromosomal neighbours under one
 # treatment, and the comparison between them is the measurement.
 #
-# ITS DONOR POOL IS THE NUNA NODE (David, 2026-12-12: "The donor pool is calculated by nuna ... we
-# are using nuna to define the syntelogues at each of these positions and that tells us how to
-# calculate a wild type from ESM"). Nuna says which genes at that position are the same gene; the
-# wild type is the mean of THEIR ESM vectors. The set is a statement about the genes, so no
-# phenotype and no catalogue enters it, and all 20 nodes get a donor by one rule — including the 18
-# no catalogue names. The engine mode is `--donor all`, which under --nuna-node is that node's own
-# membership. A pool defined by the phenotype label would differ by lineage as well as by a
-# determinant; the engine has no such mode and a test pins its absence.
+# ITS WILD TYPE IS THE ESM CONSENSUS OVER THE NODE'S SYNTELOGUES IN SUSCEPTIBLE GENOMES (David,
+# 2026-12-12: "The donor pool is calculated by nuna ... we are using nuna to define the syntelogues
+# at each of these positions and that tells us how to calculate a wild type from ESM", then "I would
+# prefer the wild type to be the ESM consensus over the syntelogue set from the sensitive genomes
+# only"). Two different things define it: NUNA says which genes are the same gene — the syntelogue
+# set, a statement about the genes with no phenotype in it, which is what makes a donor available
+# for all 20 nodes including the 18 no catalogue names — and SUSCEPTIBLE GENOMES say which of those
+# copies are wild type, so the consensus is not diluted by the alleles being removed. The engine
+# mode is `--donor susceptible`, which under --nuna-node is exactly that pair.
+#
+# The converse, a pool of RESISTANT genomes, is deliberately unavailable: it would differ by
+# everything separating resistant genomes from susceptible ones, lineage above all, not only by a
+# determinant. The engine has no such mode and a test pins its absence.
 #
 # ⚠ donor_pool_rms in each manifest says whether that wild type means anything: a node that is a
 # blur of two alleles has a mean that is neither. Nuna also names one real member per node
@@ -48,7 +53,7 @@
 #
 # Recipients are labelled by gyrA's ARDaP groups in EVERY array task — one labelling for all twenty,
 # so each node's per-group shift is comparable with the next node's. It labels only; the donor is
-# the node's own consensus.
+# the node's susceptible consensus.
 #
 # Which specific variants a hit genome carries is NOT a pool. Per-variant signal is measured as
 # columns of a design matrix, by apps/pa/fit_catalogue_call_heads.py.
@@ -92,6 +97,13 @@ GPU_PARTITION=${BACPREDICT_GPU_PARTITION-ampere}
 GPU_FLAGS=(--account="${BACPREDICT_GPU_ACCOUNT:-FLOTO-SL2-GPU}" ${GPU_PARTITION:+--partition="$GPU_PARTITION"}
            --gres="${BACPREDICT_GPU_GRES:-gpu:1}")
 TASK=src/bacpredict/apps/pa/scripts/pa_substitution_task.sh
+
+# ⛔ Every inline stage runs python THIS way. The venv has bacpredict installed from the SHARED
+# checkout, so a bare `.venv/bin/python -m bacpredict...` imports that checkout's code, not this
+# worktree's — which on Codon meant `groups` died with "No module named
+# bacpredict.apps.pa.ardap_variant_groups" while the file sat right there. The task script has
+# always set PYTHONPATH and checks what it imported; the driver did not.
+repo_python() { PYTHONPATH="$REPO/src" "$REPO/.venv/bin/python" "$@"; }
 REPO=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 cd "$REPO"
 
@@ -188,7 +200,7 @@ groups)
     : "${PA_ARDAP_TAGS:?set PA_ARDAP_TAGS to ardap_hit_tags.parquet}"
     mkdir -p "$GROUPS_DIR"
     for gene in gyrA parC gyrB; do
-        "$REPO/.venv/bin/python" -m bacpredict.apps.pa.ardap_variant_groups \
+        repo_python -m bacpredict.apps.pa.ardap_variant_groups \
             --hit-tags "$PA_ARDAP_TAGS" --gene "$gene" --drug "$DRUG" \
             --universe "$SPLITS/${DRUG}_split.csv" \
             --out "$GROUPS_DIR/${gene}_cip_groups.csv"
@@ -217,7 +229,7 @@ submit)
 
 check)
     gene=${2:?"usage: run_pa_node_substitution.sh check gyrA"}
-    "$REPO/.venv/bin/python" - "$OUT/$DRUG" "$gene" "$COHORT" "$BASE_TOL" <<'PY'
+    repo_python - "$OUT/$DRUG" "$gene" "$COHORT" "$BASE_TOL" <<'PY'
 """Row counts, status counts, and the base score against the IG run's own bookkeeping."""
 import json
 import sys
@@ -282,7 +294,7 @@ plan)
     : "${RANKING:?set PA_SUB_RANKING to a per_node_lr_<drug>.csv}"
     mkdir -p "$GROUPS_DIR"
     # shellcheck disable=SC2086  # DONORS is a deliberate word list
-    "$REPO/.venv/bin/python" -m bacpredict.apps.pa.build_node_substitution_plan \
+    repo_python -m bacpredict.apps.pa.build_node_substitution_plan \
         --ranking "$RANKING" --drug "$DRUG" --top-n "$TOPN" \
         ${LABELS_CSV:+--labels "$LABELS_CSV"} --donors $DONORS --out "$PLAN"
     ;;
@@ -309,7 +321,7 @@ submit-nodes)
 
 check-nodes)
     [[ -s $PLAN ]] || { echo "no plan at $PLAN" >&2; exit 1; }
-    "$REPO/.venv/bin/python" - "$OUT/$DRUG/nodes" "$PLAN" "$COHORT" "$BASE_TOL" <<'PY'
+    repo_python - "$OUT/$DRUG/nodes" "$PLAN" "$COHORT" "$BASE_TOL" <<'PY'
 """Every plan row's output, read side by side — one node's shift means nothing on its own."""
 import json
 import sys
