@@ -25,6 +25,8 @@
 #   REPO          the checkout to run (default ~/workspace/BacPredict). For a long array, a detached worktree at
 #                 the submitting SHA with .venv symlinked to the shared env; its src/ goes first on PYTHONPATH.
 #   EXPECT_SHA    optional: refuse to run (exit 3) if REPO's HEAD is not it
+#   LOG_ROOT      optional: where the per-task working directory goes (default CSD3's hpc-work logs). On another
+#                 cluster set it, and pass -o/-e and --account on the sbatch line: they override the header's.
 #
 # Each task takes [start, end) of the FULL sorted parquet list (or of SAMPLES), and --skip-existing then filters
 # within that slice, so a requeued task resumes. Without SAMPLES the parquet directory must be complete before
@@ -89,7 +91,7 @@ START=$(( TASK * CHUNK ))
 END=$(( START + CHUNK < TOTAL ? START + CHUNK : TOTAL ))
 
 # generate_embeddings writes its error log to the working directory: keep it out of the repo and the store
-RUN_DIR=/rds/user/dca36/hpc-work/logs/esm_embeddings_${SLURM_ARRAY_JOB_ID:-local}_${TASK}
+RUN_DIR=${LOG_ROOT:-/rds/user/dca36/hpc-work/logs}/esm_embeddings_${SLURM_ARRAY_JOB_ID:-${SLURM_JOB_ID:-local}}_${TASK}
 mkdir -p "$RUN_DIR" "$ESM_DIR"
 cd "$RUN_DIR"
 echo "[$(date -Is)] host=$(hostname) gpu=${CUDA_VISIBLE_DEVICES:-none} task=$TASK/$NT files=[$START,$END) of $TOTAL" \
