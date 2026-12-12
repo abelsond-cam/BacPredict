@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from scipy.spatial.distance import squareform
 
-from bacpredict.engine.genomes.sketch_assemblies import read_query_dist, write_assembly
+from bacpredict.engine.genomes.sketch_assemblies import assembly_files, read_query_dist, write_assembly
 
 
 def test_write_assembly_copies_the_fasta_section(tmp_path: Path):
@@ -43,3 +43,10 @@ def test_read_query_dist_refuses_a_non_self_query(tmp_path: Path):
         pickle.dump([["a"], ["b", "c"], False], fh)
     with pytest.raises(ValueError, match="self"):
         read_query_dist(tmp_path / "d")
+
+
+def test_assembly_files_separates_the_genomes_that_have_a_file(tmp_path: Path):
+    for name in ("a.fna.gz", "c.fna.gz", "b.fna.gz.part"):
+        (tmp_path / name).write_text("")
+    found, missing = assembly_files(["a", "b", "c"], tmp_path, ".fna.gz")
+    assert found == {"a": tmp_path / "a.fna.gz", "c": tmp_path / "c.fna.gz"} and missing == ["b"]
