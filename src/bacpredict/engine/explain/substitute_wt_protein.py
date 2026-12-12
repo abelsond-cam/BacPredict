@@ -29,15 +29,23 @@ rather than one arbitrary genome's copy, so a single odd assembly cannot define 
 ``--donor``        donor pool
 =================  =========================================================================
 ``susceptible``    every pool genome whose split-table label is 0 — **the default**
+``resistant``      every pool genome whose split-table label is 1 — the label-defined converse
 ``all``            every pool genome carrying one copy, susceptible or resistant
 ``group``          every pool genome in ``--donor-group`` of ``--genome-groups``
 ``sample``         one genome, ``--donor-sample``; no averaging at all
 =================  =========================================================================
 
 ``--donor-pool-splits`` limits which splits the pool is drawn from (default: every split of the
-table). ``group`` is how the **converse** test runs — splice a *mutant* copy into every genome and
-ask whether they flip to resistant. The converse is the stronger direction, because a no-op in the
-forward direction is also what a model ignoring the gene entirely would produce.
+table). ``group`` and ``resistant`` are how the **converse** test runs — splice a *mutant* copy into
+every genome and ask whether they flip to resistant. The converse is the stronger direction, because
+a no-op in the forward direction is also what a model ignoring the gene entirely would produce.
+
+⚠ ``susceptible`` and ``resistant`` define their pools by the **phenotype label**, which is the only
+donor definition available for a gene no catalogue names. Those two pools differ by whatever else
+separates resistant genomes from susceptible ones — lineage above all — and not only by a
+determinant. That confound is in the donor for *every* gene equally, so the comparison **between**
+genes survives it while any single gene's shift does not isolate a determinant. Where a catalogue
+does name the gene, ``--donor group`` over a hit/no-hit table is the pool that does.
 
 ⚠ **The donor is itself a mean.** ``n_donors`` and the pool's own spread (``donor_pool_rms``, in the
 manifest) say how tight that consensus is. A donor far from every pool member is a blurred average,
@@ -125,7 +133,7 @@ logger = logging.getLogger(__name__)
 
 #: Donor-pool modes. ``susceptible`` is the default because the forward test's whole point is to
 #: hand a genome the copy a susceptible genome carries.
-DONOR_MODES = ("susceptible", "all", "group", "sample")
+DONOR_MODES = ("susceptible", "resistant", "all", "group", "sample")
 
 #: Written where the model is a censored-MIC arm; its presence is what ``--link auto`` keys on.
 MIC_SIGMA_FILE = "mic_sigma.json"
@@ -433,7 +441,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Sample,group CSV from an organism adapter; labels recipients and defines "
                              "--donor group.")
     parser.add_argument("--donor", choices=DONOR_MODES, default="susceptible",
-                        help="Donor pool. Default: every susceptible genome of the pool splits.")
+                        help="Donor pool. Default: every susceptible genome of the pool splits. "
+                             "susceptible/resistant define the pool by phenotype label, the only "
+                             "donor available for a gene no catalogue names.")
     parser.add_argument("--donor-group", default=None, help="The --genome-groups group to draw donors from.")
     parser.add_argument("--donor-sample", default=None, help="One genome's copy as the donor; no averaging.")
     parser.add_argument("--donor-pool-splits", nargs="*", default=None,
@@ -504,6 +514,8 @@ def resolve_donor_pool(
         return pool
     if args.donor == "susceptible":
         return [s for s in pool if label_map.get(s) == 0]
+    if args.donor == "resistant":
+        return [s for s in pool if label_map.get(s) == 1]
     # group
     if not args.donor_group:
         parser.error("--donor group needs --donor-group")

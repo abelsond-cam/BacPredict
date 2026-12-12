@@ -5675,6 +5675,22 @@ comparison number yet.
     independent agent did not happen: three reviewer subagents were stopped by Opus 5.5 safeguards with a `[bio]`
     flag, so the conventions checklist was run by hand instead. The Codon gateway refused connections for most of
     2026-12-11 and is back.
+  - **Substitution is the next attribution method, and it is run over many nodes, not one** (David, 2026-12-12:
+    *"the first to do is substitution. It has already been done in TB. It makes absolute sense. If that does not
+    pick up anything compared to the neighbouring genes ... then we can be pretty confident it is the model. I
+    wouldn't then bother trying to find other attribution methods."*). The nodes are the **frozen-Bacformer
+    imputed-zero top 20**, so a determinant and its chromosomal neighbours are drawn by one rule and the
+    neighbours are the control arm; the plan is
+    `results/substitution/psa/ciprofloxacin/node_substitution_plan.csv` (20 nodes x 2 donor pools = 40 array
+    tasks), written by `apps/pa/build_node_substitution_plan.py` from
+    `.../bacformer_frozen_imputed_zero/per_node_lr_ciprofloxacin.csv`.
+  - ⚠ **The array's donor pools are defined by the phenotype label, not by a catalogue, and that is forced:**
+    18 of those 20 nodes are genes no catalogue names, so they have no ARDaP hit/no-hit split at all. `smean`
+    (mean over susceptible) and `rmean` (mean over resistant) therefore differ by everything that separates
+    resistant genomes from susceptible ones — lineage above all — and not only by a determinant. The confound
+    is in the donor for **every** node equally, so the comparison *between* nodes survives it while no single
+    node's shift isolates a determinant. The catalogue-defined `nohit`/`hit` runs for *gyrA* and *parC* are the
+    calibration it is read against. **Not yet put to David** as of this entry.
 
 **Next.** E's read of record waits for the ARDaP-steered ST-disjoint split and its arm 0 / arm B models (§3.8, the
 holdout's agent); then `score_ardap_arms.sh` on that design, with the final ST→stratum table. The pseudogene store's
@@ -5725,8 +5741,9 @@ write_frozen_bacformer_protein_store.py}` and `engine/embedding/scripts/bacforme
 the `NunaNodeLocator` rows of `engine/embedding/segment_locator.py`; `--segment-type node` in
 `engine/segment_amr_lr/per_segment_lr.py` and the absence modes in `engine/segment_amr_lr/fit_lr.py` +
 `engine/segment_amr_lr/scripts/per_segment_lr_task.sh`; `engine/explain/substitute_wt_protein.py`;
-`apps/pa/{ardap_variant_groups,fit_catalogue_call_heads,tabulate_node_genotypes_against_labels,
-tabulate_node_head_scores,tabulate_node_head_scores_by_locus_distance}.py`; `apps/tb/tbprofiler_variant_groups.py`;
+`apps/pa/{ardap_variant_groups,build_node_substitution_plan,fit_catalogue_call_heads,
+tabulate_node_genotypes_against_labels,tabulate_node_head_scores,
+tabulate_node_head_scores_by_locus_distance}.py`; `apps/tb/tbprofiler_variant_groups.py`;
 `apps/pa/scripts/{run_pa_node_linear_heads.sh,run_pa_node_substitution.sh,pa_substitution_task.sh}`;
 `$AMR/processed/bacformer_frozen_with_pseudogenes/`;
 `$AMR/processed/paeruginosa_cabbage_v2/{nuna,linear_heads,substitution}/`;

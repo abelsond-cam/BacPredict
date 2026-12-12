@@ -10,6 +10,11 @@
 #   smoke <gene>      GPU: SMOKE_N (10) recipients, donor mode nohit only. Read it before the full
 #                     run — it reports s/genome, the donor pool's spread, and the link chosen.
 #   submit <gene>     GPU: the two donor modes of one gene, as two jobs.
+#   plan              CPU, inline: the top-N nodes of a per-node head ranking -> the array plan.
+#   smoke-nodes       GPU: SMOKE_N recipients for array task 0 only. Read it before submit-nodes.
+#   submit-nodes      GPU: the whole plan as ONE array, task_id -> --array index.
+#   check-nodes       every plan row's output: row count, statuses, and the shift per recipient
+#                     group, with the nodes side by side — which is the only way to read them.
 #   check <gene>      every output's row count and status counts, and — the real check — each
 #                     genome's base score against the IG run's own bookkeeping. Exits 1 on a
 #                     mismatch above $BASE_TOL.
@@ -23,6 +28,23 @@
 #   nohit  take the variant OUT: donor = mean over the 'none' pool, into every recipient.
 #   hit    put the variant IN:   donor = mean over the 'hit'  pool, into every recipient.
 #
+# THE NODE ARRAY (plan / submit-nodes) IS A DIFFERENT TEST AND ITS POOLS ARE DIFFERENT. Substituting
+# one gene answers nothing alone — a shift of 0.4 dilutions means nothing until an uninvolved gene's
+# shift is known — so the array runs a determinant and its neighbours under one treatment, and the
+# comparison between them is the measurement. 18 of the 20 nodes in the frozen-Bacformer top 20 are
+# genes NO catalogue names, so they have no hit/no-hit split at all and the pools can only be the
+# phenotype label: smean (mean over susceptible) and rmean (mean over resistant).
+#
+# ⚠ Those two pools differ by everything that separates resistant genomes from susceptible ones —
+# lineage above all — not only by a determinant. The confound is in the donor for EVERY node
+# equally, which is what lets the nodes be compared with each other and what stops any one node's
+# shift from isolating a determinant. The gene-keyed `submit <gene>` runs above, whose pools come
+# from the catalogue, are the calibration this is read against.
+#
+# Recipients are labelled by gyrA's ARDaP groups in EVERY array task — one labelling for all twenty,
+# so each node's per-group shift is comparable with the next node's. It labels only; the donor is
+# the label-defined pool.
+#
 # Which specific variants a hit genome carries is NOT a pool. Per-variant signal is measured as
 # columns of a design matrix, by apps/pa/fit_catalogue_call_heads.py.
 #
@@ -31,7 +53,8 @@
 # number produced by a different run of a different method.
 #
 # Overrides: PA_SUB_OUT, PA_SUB_COHORT, PA_SUB_GROUPS, PA_ESM_DIR, PA_PARQUET_DIR, PA_MODELS,
-# PA_NUNA, PA_SPLITS, PA_DRUG, SUB_TIME, SUB_MEM, SUB_CORES, SMOKE_N, BASE_TOL, PA_SUB_LOGS.
+# PA_NUNA, PA_SPLITS, PA_DRUG, SUB_TIME, SUB_MEM, SUB_CORES, SMOKE_N, BASE_TOL, PA_SUB_LOGS,
+# PA_SUB_PLAN, PA_SUB_RANKING, PA_SUB_LABELS, PA_SUB_TOPN, PA_SUB_DONORS, PA_SUB_ARRAY_LIMIT.
 # Cluster: BACPREDICT_{GPU,CPU}_{ACCOUNT,PARTITION}, BACPREDICT_GPU_GRES, BACPREDICT_LOGS — CSD3's
 # when unset; Codon's profile (~/.bashrc.d/codon_env.sh) sets them. A partition variable set but
 # EMPTY drops --partition: Codon's submit plugin refuses any partition named *gpu* and routes a
@@ -49,6 +72,12 @@ GROUPS_DIR=${PA_SUB_GROUPS:-$OUT/inputs}
 COHORT=${PA_SUB_COHORT:-$OUT/inputs/ciprofloxacin_ig_recipients.csv}
 DRUG=${PA_DRUG:-ciprofloxacin}
 LOGS=${PA_SUB_LOGS:-${BACPREDICT_LOGS:-/rds/user/dca36/hpc-work/logs}}
+PLAN=${PA_SUB_PLAN:-$GROUPS_DIR/node_substitution_plan.csv}
+RANKING=${PA_SUB_RANKING:-}
+LABELS_CSV=${PA_SUB_LABELS:-}
+TOPN=${PA_SUB_TOPN:-20}
+DONORS=${PA_SUB_DONORS:-smean rmean}
+ARRAY_LIMIT=${PA_SUB_ARRAY_LIMIT:-8}
 SMOKE_N=${SMOKE_N:-10}
 BASE_TOL=${BASE_TOL:-0.01}
 SUB_TIME=${SUB_TIME:-02:00:00}
@@ -117,7 +146,35 @@ submit() {  # submit <checkout> <job-name> <export string> <out-pattern> — pri
             printf "JOB %s %-28s | GPU x1 | %s | %s | %s\n", id, n, tr, tm, pt}'
 }
 
-stage=${1:?"usage: run_pa_node_substitution.sh groups|smoke <gene>|submit <gene>|check <gene>"}
+submit_array() {  # submit_array <checkout> <job-name> <export string> <out-pattern> <range>
+    # One array, not N jobs: the plan is the record of what each index does, and %ARRAY_LIMIT keeps
+    # the GPUs taken at once bounded so this cannot swamp the account the way N jobs would.
+    local ar=$1 name=$2 exp=$3 pattern=$4 range=$5 id
+    mkdir -p "$LOGS"
+    id=$(sbatch --parsable --job-name="$name" "${GPU_FLAGS[@]}" --array="$range%$ARRAY_LIMIT" \
+            --nodes=1 --ntasks=1 --cpus-per-task="$SUB_CORES" --mem="$SUB_MEM" --time="$SUB_TIME" \
+            --output="$LOGS/$pattern.out" --error="$LOGS/$pattern.err" \
+            --export="$exp" "$ar/$TASK")
+    scontrol show job "${id%%_*}" | head -40 |
+        awk -v id="$id" -v n="$name" -v r="$range" -v c="$ARRAY_LIMIT" '
+            /ReqTRES=/{t=$0} /TimeLimit=/{tl=$0} /Partition=/{p=$0} END{
+            match(t,/ReqTRES=[^ ]*/); tr=substr(t,RSTART,RLENGTH)
+            match(tl,/TimeLimit=[^ ]*/); tm=substr(tl,RSTART,RLENGTH)
+            match(p,/Partition=[^ ]*/); pt=substr(p,RSTART,RLENGTH)
+            printf "JOB %s %-24s | GPU x1 per task | array %s (%s at once) | %s | %s | %s\n",
+                   id, n, r, c, tr, tm, pt}'
+}
+
+array_exports() {  # array_exports <checkout> <plan> <out dir> [LIMIT=n] — the plan supplies NODE etc
+    local ar=$1 plan=$2 out=$3 limit=${4-} s
+    limit=${limit#LIMIT=}
+    s="ALL,REPO=$ar,EXPECT_SHA=$(git -C "$ar" rev-parse HEAD),ESM=$ESM,PARQ=$PARQ,NUNA=$NUNA"
+    s+=",PLAN=$plan,COHORT=$COHORT,SPLIT_TABLE=$SPLITS/${DRUG}_split.csv"
+    s+=",GROUPS=$GROUPS_DIR/gyrA_cip_groups.csv,CHECKPOINT=$MODELS/$DRUG,OUT_DIR=$out,LIMIT=$limit"
+    printf '%s' "$s"
+}
+
+stage=${1:?"usage: run_pa_node_substitution.sh groups|smoke <gene>|submit <gene>|check <gene>|plan|smoke-nodes|submit-nodes|check-nodes"}
 case $stage in
 
 groups)
@@ -211,6 +268,97 @@ for mode in ("nohit", "hit"):
         n_flipped=("prediction_flipped", "sum"))
     print(by.sort_values("n", ascending=False).head(12).to_string())
 
+print("\nVERDICT:", "PROBLEMS ABOVE" if failed else "ALL CHECKS PASSED")
+sys.exit(1 if failed else 0)
+PY
+    ;;
+
+plan)
+    : "${RANKING:?set PA_SUB_RANKING to a per_node_lr_<drug>.csv}"
+    mkdir -p "$GROUPS_DIR"
+    # shellcheck disable=SC2086  # DONORS is a deliberate word list
+    "$REPO/.venv/bin/python" -m bacpredict.apps.pa.build_node_substitution_plan \
+        --ranking "$RANKING" --drug "$DRUG" --top-n "$TOPN" \
+        ${LABELS_CSV:+--labels "$LABELS_CSV"} --donors $DONORS --out "$PLAN"
+    ;;
+
+smoke-nodes)
+    ar=$(pinned)
+    [[ -s $PLAN ]] || { echo "no plan at $PLAN — run the plan stage" >&2; exit 1; }
+    submit_array "$ar" "pa-sub-nodes-smoke" \
+        "$(array_exports "$ar" "$PLAN" "$OUT/$DRUG/nodes_smoke" "LIMIT=$SMOKE_N")" \
+        "pa-sub-nodes-smoke-%A_%a" "0-0"
+    ;;
+
+submit-nodes)
+    ar=$(pinned)
+    [[ -s $COHORT ]] || { echo "no recipient cohort at $COHORT" >&2; exit 1; }
+    [[ -s $PLAN ]] || { echo "no plan at $PLAN — run the plan stage" >&2; exit 1; }
+    [[ -s $GROUPS_DIR/gyrA_cip_groups.csv ]] || {
+        echo "no gyrA group table for recipient labelling — run the groups stage" >&2; exit 1; }
+    last=$(( $(tail -n +2 "$PLAN" | wc -l) - 1 ))
+    [[ $last -ge 0 ]] || { echo "the plan has no rows" >&2; exit 1; }
+    submit_array "$ar" "pa-sub-nodes" "$(array_exports "$ar" "$PLAN" "$OUT/$DRUG/nodes")" \
+        "pa-sub-nodes-%A_%a" "0-$last"
+    ;;
+
+check-nodes)
+    [[ -s $PLAN ]] || { echo "no plan at $PLAN" >&2; exit 1; }
+    "$REPO/.venv/bin/python" - "$OUT/$DRUG/nodes" "$PLAN" "$COHORT" "$BASE_TOL" <<'PY'
+"""Every plan row's output, read side by side — one node's shift means nothing on its own."""
+import json
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+out_dir, plan_path = Path(sys.argv[1]), Path(sys.argv[2])
+cohort_path, tol = Path(sys.argv[3]), float(sys.argv[4])
+plan = pd.read_csv(plan_path)
+cohort = pd.read_csv(cohort_path)
+cohort["Sample"] = cohort["Sample"].astype(str)
+reference = "base_logit" in cohort.columns
+failed = False
+rows = []
+
+for row in plan.itertuples():
+    path = out_dir / f"{row.label}_{row.mode}_substitution.csv"
+    if not path.exists():
+        print(f"task {row.task_id} {row.label} {row.mode}: MISSING {path}")
+        failed = True
+        continue
+    frame = pd.read_csv(path)
+    frame["Sample"] = frame["Sample"].astype(str)
+    manifest = json.loads((out_dir / f"{row.label}_{row.mode}_substitution_manifest.json").read_text())
+    ok = frame[frame["status"] == "ok"]
+    if len(frame) != len(cohort):
+        print(f"   {row.label} {row.mode}: ROW COUNT {len(frame)} != cohort {len(cohort)}")
+        failed = True
+    base_gap = float("nan")
+    if reference:
+        merged = ok.merge(cohort[["Sample", "base_logit"]], on="Sample", how="inner")
+        if len(merged):
+            base_gap = float((merged["base_score"] - merged["base_logit"]).abs().max())
+        if not (base_gap <= tol):
+            print(f"   {row.label} {row.mode}: BASE SCORE MISMATCH max |diff| {base_gap}")
+            failed = True
+    resistant = ok.loc[ok["ast_label"] == 1, "delta_score"]
+    susceptible = ok.loc[ok["ast_label"] == 0, "delta_score"]
+    rows.append({
+        "node": row.node_id, "label": row.label, "mode": row.mode,
+        "head_rank": row.head_rank, "head_auroc": row.head_auroc,
+        "n_ok": len(ok), "n_donors": manifest["n_donors_used"],
+        "pool_rms": round(manifest["donor_pool_rms"], 3),
+        "median_delta": round(float(ok["delta_score"].median()), 4),
+        "median_delta_R": round(float(resistant.median()), 4) if len(resistant) else None,
+        "median_delta_S": round(float(susceptible.median()), 4) if len(susceptible) else None,
+        "n_flipped": int(ok["prediction_flipped"].sum()),
+        "max_base_gap": round(base_gap, 6),
+    })
+
+if rows:
+    table = pd.DataFrame(rows).sort_values(["mode", "head_rank"])
+    print(table.to_string(index=False))
 print("\nVERDICT:", "PROBLEMS ABOVE" if failed else "ALL CHECKS PASSED")
 sys.exit(1 if failed else 0)
 PY

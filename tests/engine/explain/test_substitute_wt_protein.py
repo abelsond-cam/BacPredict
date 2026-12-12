@@ -174,6 +174,19 @@ def test_susceptible_donor_pool_is_every_label_zero_genome() -> None:
     assert pool == ["A", "C", "E"]
 
 
+def test_resistant_donor_pool_is_every_label_one_genome() -> None:
+    """The label-defined converse: the only donor pool a gene no catalogue names can have.
+
+    It is the exact complement of the susceptible pool over the same genomes, which is what makes
+    the pair a direction and not two unrelated contrasts.
+    """
+    pool = resolve_donor_pool(_pool_args(donor="resistant"), ["A"], LABELS, SPLIT_IDS, GROUPS, build_parser())
+    assert pool == ["B", "D"]
+    susceptible = resolve_donor_pool(_pool_args(), ["A"], LABELS, SPLIT_IDS, GROUPS, build_parser())
+    assert set(pool).isdisjoint(susceptible)
+    assert set(pool) | set(susceptible) == set(LABELS)
+
+
 def test_donor_pool_can_be_narrowed_to_named_splits() -> None:
     """A wild-type consensus drawn only from train must not quietly include the holdout."""
     pool = resolve_donor_pool(
