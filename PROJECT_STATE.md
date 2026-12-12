@@ -1,6 +1,6 @@
 # BacPredict — project state
 
-> **2026-12-12 @ this commit (`run-on-codon`) — §3.11 only** (PsA genome neighbours, Steps 1 and 2): the two new concordance arms, both penetrance cuts' family and gene counts, five genomes' means against the per-gene store, the Step 2 sweep's k 15 / γ 0.80 row for both measures, and the k 5 / γ 0.80 sketchlib row of the k 5–10 sweep, each recomputed from the raw artifacts by five independent verifiers with fresh code and the values withheld. All matched. Nothing else re-verified.
+> **2026-12-12 @ this commit (`run-on-codon`) — §3.11 only** (PsA genome neighbours, Steps 1 and 2): the two new concordance arms, both penetrance cuts' family and gene counts, five genomes' means against the per-gene store, the Step 2 sweep's k 15 / γ 0.80 row for both measures, the k 5 / γ 0.80 sketchlib row of the k 5–10 sweep, and the sketchlib / prune / k 10 row of the Step 3 constraint table (every column, plus the cluster-size distribution and the singleton count), each recomputed from the raw artifacts by six independent verifiers with fresh code and the values withheld. All matched. Nothing else re-verified.
 >
 > **2026-12-11 @ `5683aac` — §3.11 only** (PsA genome neighbours, Step 1): every number there recomputed from the raw artifacts by four independent verifiers with fresh code and the values withheld — all six rates, the family and gene counts, eight genomes' means against the per-gene store, and ten sketch pairs' positions against a re-sketch. All matched. Nothing else re-verified.
 >
@@ -5810,8 +5810,9 @@ models.
 genome embeddings, and to choose how hard to thin from how well R/S calls agree inside the clusters. PsA only, no loss
 re-weighting. **Step 1 (nearest-neighbour concordance) and Step 2 (the CPM sweep) have both run for meropenem and
 stopped for David's read. Data gathered; no interpretation agreed.** Step 1 ran first under six measures, then under
-eight: David added a second accessory/core pair at a 95 % penetrance cut (2026-12-12). Step 3 (the per-drug graph cut
-where the call switches) is written and tested but not run. Plan: `~/.claude/plans/radiant-swimming-whale.md`.
+eight: David added a second accessory/core pair at a 95 % penetrance cut (2026-12-12). The sweep then went down in k
+(3, 5, 10) rather than in γ, and **Step 3, the call constraint, has run for meropenem with `prune` as the rule
+of record** — also stopped for David's read. Plan: `~/.claude/plans/radiant-swimming-whale.md`.
 
 **Numbers of record — Step 1, meropenem.** Read from `$AMR/processed/psa_genome_neighbours/concordance_meropenem.csv`
 (md5 `c6f2d2823168…`; job 52240411 @ `6f02e76`, which re-ran all eight arms; arms a–f are identical to the six-arm
@@ -5931,13 +5932,68 @@ arm (c) is the weakest arm and the only one with ties, and why arm (a) is within
   11–20 0.797 / 0.688. At k 30 bacformer's 21+ bin (22 clusters, 549 genomes) is 0.921 / 0.815, while its 3–5 bin
   is 0.650 / 0.665 — the only negative gap in the sweep.
 
+**Numbers of record — Step 3, the call constraint, meropenem.** Read from
+`$AMR/processed/psa_genome_neighbours/thin/thin_meropenem.csv` (md5 `b00276ed617b…`; job 52732798 @ `8d91131`,
+27 s). **Node set: meropenem's 7,739 called genomes** (3,347 R, 4,392 S), not the 9,017 cohort — a genome with no
+call for the drug can be neither kept nor dropped by it, and the constraint is undefined for it. So `none` here is
+**not** the same baseline as the sweep tables above, which cluster all 9,017. γ 0.80 throughout. `prune` drops every
+discordant neighbour and keeps the concordant ones behind it; `halt` stops each walk at the first discordant
+neighbour (Nuna's ρ-walk rule, `edge_rule="mutual"`, with the ρ ceiling replaced by the call test); `none` is
+unconstrained. **`prune` is the rule of record** (David, 2026-12-12, having seen both).
+
+| measure | rule | k | clusters | reduction | within | neighbour | scored | edges | dropped |
+|---|---|---|---|---|---|---|---|---|---|
+| bacformer | none | 3 | 5,268 | 0.319 | 0.751 | 0.707 | 4,457 | 4,744 | 0 |
+| bacformer | **prune** | 3 | 5,671 | **0.267** | **1.000** | 0.688 | 3,769 | 3,619 | 1,125 |
+| bacformer | halt | 3 | 6,065 | 0.216 | 1.000 | 0.798 | 3,030 | 2,966 | 1,778 |
+| bacformer | none | 5 | 4,656 | 0.398 | 0.749 | 0.702 | 5,196 | 8,212 | 0 |
+| bacformer | **prune** | 5 | 5,097 | **0.341** | **1.000** | 0.661 | 4,543 | 6,121 | 2,091 |
+| bacformer | halt | 5 | 5,798 | 0.251 | 1.000 | 0.804 | 3,324 | 4,397 | 3,815 |
+| bacformer | none | 10 | 3,806 | 0.508 | 0.727 | 0.701 | 6,074 | 17,358 | 0 |
+| bacformer | **prune** | 10 | 4,290 | **0.446** | **1.000** | 0.628 | 5,470 | 12,673 | 4,685 |
+| bacformer | halt | 10 | 5,552 | 0.283 | 1.000 | 0.808 | 3,512 | 7,188 | 10,170 |
+| sketchlib | none | 3 | 4,743 | 0.387 | 0.775 | 0.709 | 4,810 | 5,561 | 0 |
+| sketchlib | **prune** | 3 | 5,204 | **0.328** | **1.000** | 0.613 | 4,245 | 4,274 | 1,287 |
+| sketchlib | halt | 3 | 5,565 | 0.281 | 1.000 | 0.718 | 3,615 | 3,709 | 1,852 |
+| sketchlib | none | 5 | 4,056 | 0.476 | 0.771 | 0.703 | 5,426 | 9,650 | 0 |
+| sketchlib | **prune** | 5 | 4,542 | **0.413** | **1.000** | 0.555 | 4,939 | 7,282 | 2,368 |
+| sketchlib | halt | 5 | 5,239 | 0.323 | 1.000 | 0.700 | 3,905 | 5,597 | 4,053 |
+| sketchlib | none | 10 | 3,036 | 0.608 | 0.777 | 0.696 | 6,212 | 20,261 | 0 |
+| sketchlib | **prune** | 10 | 3,541 | **0.542** | **1.000** | **0.465** | 5,821 | 14,883 | 5,378 |
+| sketchlib | halt | 10 | 4,871 | 0.371 | 1.000 | 0.673 | 4,199 | 9,124 | 11,137 |
+
+- **Within is exactly 1 under both constrained rules**, by construction: a Leiden community is connected, and a
+  constrained graph has no edge between genomes of different call, so no cluster can straddle the boundary.
+- **A quarter of the mutual k-nearest links cross a meropenem call boundary** — 23.7 %, 25.5 %, 27.0 % at k 3, 5, 10
+  for bacformer, 23.1 %, 24.5 %, 26.5 % for sketchlib. Near-identical for the two measures and rising slowly with k.
+- **Every `prune` setting lands in the 10–50 % band** except sketchlib k 10 (0.542): bacformer 0.267 / 0.341 / 0.446,
+  sketchlib 0.328 / 0.413 at k 3 / 5 / 10.
+- **Neighbour concordance separates the two measures sharply under the constraint**, while `none` has them within
+  0.013 of each other at every k. sketchlib falls to 0.465 at k 10 — below the 0.505 a random genome gives — while
+  bacformer only reaches 0.628. Part of the fall is mechanical (a discordant neighbour is guaranteed to be outside
+  the cluster, so it is more likely to be the nearest one outside), but that bias applies to both measures equally.
+- **Singletons are what cap the thinning.** Under `prune`: bacformer 3,970 / 3,196 / 2,269 singletons at k 3 / 5 / 10,
+  sketchlib 3,494 / 2,800 / 1,918. At sketchlib k 10, 1,918 of 3,541 kept genomes are singletons.
+- By cluster size, `prune`, neighbour concordance (clusters, genomes): **bacformer k 10** size 2 0.595 (1,283,
+  2,566), 3–5 0.655 (655, 2,302), 6–10 0.656 (80, 569), 11–20 0.879 (3, 33). **sketchlib k 10** size 2 0.492 (683,
+  1,366), 3–5 0.470 (693, 2,557), 6–10 0.408 (235, 1,766), 11–20 0.833 (12, 132). **sketchlib k 5** size 2 0.514,
+  3–5 0.552, 6–10 0.872 (43, 258). **bacformer k 5** size 2 0.614, 3–5 0.728, 6–10 0.714 (7, 42).
+- Per setting, `thin_meropenem_<measure>_<rule>_k<k>_g<γ>_genomes.csv` holds every genome's cluster, call and
+  whether it is the medoid — the genome a thinned training set would keep.
+- Verified 2026-12-12 (fresh code, values withheld): the sketchlib / `prune` / k 10 row to full precision — n 7,739
+  (3,347 R / 4,392 S), 14,883 edges against 20,261 unconstrained, 3,541 clusters, 1,918 singletons, largest 11,
+  reduction 0.5424473446181677, 5,821 scored, within exactly 1.0 with 0 of 5,821 below it, neighbour
+  0.4645249957052053 — and the whole cluster-size distribution. igraph 0.11.9, leidenalg 0.10.2.
+
 **In flight.** Nothing.
 
-**Next.** David reads Steps 1 and 2 together and picks the measure, k and γ. Then Step 3 (`call-switch`) at his
-choice; `--measure sketchlib` is already a supported choice there, and the combined core + accessory distance is the
-one to use for it because core alone ties on 92,237 pairs and would cut the walk arbitrarily. Open on his desk:
-which measure, and which k — k 5 and 10 reach the 10–50 % band, at the cost of scoring fewer genomes. A keep rule
-other than one-per-cluster has still not been tried.
+**Next.** David picks the measure and k from the constrained table, then the same run goes to the other nine drugs,
+each with its own thinned list, split and folds. Open on his desk: which measure (sketchlib's clusters separate from
+their neighbours far better under the constraint; bacformer thins less at the same k but keeps more genomes), and
+which k. **Nothing downstream is built**: a thinned genome list cannot yet be fed to the trainer, because the split
+builder has no way to drop genomes from train while holding validate and holdout fixed. That is the next engine
+change, and it is not started. A keep rule other than one-per-cluster has still not been tried, and singletons —
+1,918 to 3,970 genomes depending on the setting — are what cap the thinning.
 
 **Caveats.**
 - Concordance is 1-NN agreement of calls, not a model score, and on an ST-disjoint holdout it measures transfer across
@@ -5959,6 +6015,14 @@ other than one-per-cluster has still not been tried.
   here.
 - The sweep's output file is named for the drug alone, so two sweeps at different k must be given different
   `SWEEP_OUT_DIR`s or the second overwrites the first.
+- **Within = 1 under the constraint is a tautology, not a result.** The informative columns there are `reduction`,
+  `neighbour` and the singleton count.
+- **Neighbour concordance is biased by the constraint**, downward because a discordant genome cannot share a cluster
+  and so is more often the nearest one outside, and upward because singletons are unscored and a singleton is exactly
+  a genome whose neighbourhood is discordant. Neither bias is quantified; the measures are compared to each other
+  under the same bias, not to an absolute.
+- The constrained node set is per drug, so each drug yields its own thinned list, its own split and its own folds.
+  Only meropenem has been run.
 - The CPM partition can move with the `igraph`/`leidenalg` build. The verifier reproduced the k 15, γ 0.80 row exactly
   on igraph 0.11.9 / leidenalg 0.10.2, the same versions the job ran.
 - Step 2's grading uses **every** split's meropenem calls, train and holdout alike, so it is a description of the
@@ -5968,7 +6032,7 @@ other than one-per-cluster has still not been tried.
 
 **Owns.**
 - `engine/genomes/sketch_assemblies.py`, `engine/genomes/sketchlib/{pixi.toml,pixi.lock}`
-- `engine/splits/{nearest_neighbour_call_concordance,genome_knn_cpm}.py`
+- `engine/splits/{nearest_neighbour_call_concordance,genome_knn_cpm,thin_population_by_cpm}.py`
 - `apps/pa/scripts/run_psa_genome_neighbours.sh`
 - `$AMR/processed/psa_genome_neighbours/` (Nuna writes `bacformer_means/` into it)
 
@@ -5988,6 +6052,7 @@ correct.**
 | `$AMR/processed/psa_genome_neighbours/concordance_<drug>.csv` | `engine/splits/nearest_neighbour_call_concordance` | §3.11 Step 1 | — |
 | `$AMR/processed/psa_genome_neighbours/cpm/cpm_sweep_<drug>.csv` | `engine/splits/genome_knn_cpm sweep` | §3.11 Step 2 | — |
 | `$AMR/processed/psa_genome_neighbours/cpm_k5_k10/cpm_sweep_<drug>.csv` | the same, `KS=5,10 GAMMAS=0.8` | §3.11 Step 2 | — |
+| `$AMR/processed/psa_genome_neighbours/thin/thin_<drug>.csv` + `…_genomes.csv` | `engine/splits/thin_population_by_cpm` | §3.11 Step 3; the thinned training set | the drug's split and folds |
 | FT `results.json` | `engine/finetune/finetune_amr` | every quoted FT number | Every FT AUROC in §3.1 |
 | `eval_scores.npz` | `engine/finetune/evaluate` | paired CI in `collect_comparison` | The CI only |
 | per-drug ceiling CSVs (`card_ceiling/…`, `tbprofiler_gene_lr_…`) | `apps/kleb/card_determinant_lr` (CARD) · the retired TB probe (WHO) | `catalogue_ceiling_panel.csv` | The ceiling column |
@@ -6152,6 +6217,7 @@ directory was consolidated. Several of these existed nowhere else.
 
 | Date | Decision |
 |---|---|
+| 2026-12-12 | **The cluster graph is constrained by the call, by pruning** (David): an edge to a genome with a different call is dropped, and the concordant neighbours behind it are kept. Not Nuna's ρ rule of halting the walk at the first discordant neighbour, which was run beside it and thins far less. Within-cluster concordance is then 1 by construction, so `reduction`, `neighbour` and the singleton count carry the information. Per drug, over that drug's called genomes. §3.11 |
 | 2026-12-12 | **The CPM sweep goes down in k, not in γ** (David): k 5 and 10 at γ 0.80, Bacformer and sketchlib both, after γ 0.80–0.95 moved almost nothing and every k 15/30 setting thinned past the 10–50 % target. Each sweep writes to its own `SWEEP_OUT_DIR`. §3.11 |
 | 2026-12-12 | **Two more Step 1 arms, at a 95 % penetrance cut** (David): Bacformer mean over families < 95 % (arm g) and ≥ 95 % (arm h), beside the 99 % pair. The cut is a property of the genome-means directory, so each cut is its own directory and `--means-dir` is given once per cut. §3.11 |
 | 2026-12-11 | **PsA training cohort: thin it by CPM over genome embeddings, choosing how hard from within-cluster R/S concordance** (David). PsA only; no loss re-weighting; aim for 10–50 % thinning, preferring less; the split is redrawn after thinning, so the ST-disjoint split is not locked in. Step 1 is nearest-neighbour concordance under six measures (sketchlib all/accessory/core, Bacformer mean all/≤ 99 %/> 99 % penetrance); Step 2 a CPM sweep on a mutual k-nearest graph (k 15, 30; γ 0.80–0.95), Bacformer beside sketchlib; Step 3 a per-drug graph cut where the call switches. One drug (meropenem) first. Combining rule for sketchlib core + accessory: each ÷ its cohort max, then Euclidean (PopPUNK's scaling; David's pick). §3.11 |

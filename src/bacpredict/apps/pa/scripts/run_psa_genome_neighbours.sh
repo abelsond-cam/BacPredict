@@ -15,7 +15,8 @@
 #                 cpm_sweep_$DRUG.csv under $SWEEP_OUT_DIR, so a sweep at other k keeps its own directory and
 #                 leaves the recorded one alone.
 #   call-switch   CPU job: $DRUG's graph cut where the call switches, at K and GAMMA → the thinned genome list.
-#   thin          CPU job: the call constraint on $DRUG's called genomes — rules $RULES (none, prune, halt) over
+#   thin          CPU job: the call constraint on $DRUG's called genomes — rules $RULES (prune is the rule of
+#                 record, none the baseline, halt the Nuna walk rule, kept selectable) over
 #                 k = $KS at γ = $GAMMAS, both measures → $OUT/thin/thin_$DRUG.csv and a kept-genome list each.
 #
 # The cohort is every genome with a clean call in any of $SPLITS's tables; held-out and train are $DRUG's table's.
@@ -99,6 +100,6 @@ case $stage in
     thin)
         /usr/bin/time -v "$PY" -m bacpredict.engine.splits.thin_population_by_cpm --split-dir "$SPLITS" \
             --drug "$DRUG" --species paeruginosa --sketch-npz "$OUT/sketchlib/sketchlib_dists.npz" \
-            --means-dir "$MEANS" --measures "${MEASURES:-bacformer,sketchlib}" --rules "${RULES:-none,prune,halt}" \
+            --means-dir "$MEANS" --measures "${MEASURES:-bacformer,sketchlib}" --rules "${RULES:-none,prune}" \
             --k "${KS:-3,5,10}" --gamma "${GAMMAS:-0.8}" --out-dir "${THIN_OUT_DIR:-$OUT/thin}" ;;
 esac

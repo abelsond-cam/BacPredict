@@ -23,10 +23,10 @@ the rows compare; they do **not** compare with `genome_knn_cpm sweep`, which clu
     (``nuna.tl.cluster.rho_walk``, ``edge_rule="mutual"``) with "ρ stays under the ceiling" replaced by "the
     call does not change": each walk is independent, and an edge forms where both ends accepted the other.
 
-``prune`` and ``halt`` differ only when a discordant genome sorts ahead of a concordant one, and that is the
-whole question: ``prune`` reaches across a phenotype boundary to a more distant concordant genome, ``halt``
-treats the boundary as the edge of the cluster. David's words of 2026-12-12 describe ``prune``; the Nuna rule
-he pointed at is ``halt``. Both are run so the difference is measured rather than assumed.
+``prune`` and ``halt`` differ only when a discordant genome sorts ahead of a concordant one: ``prune`` reaches
+across a phenotype boundary to a more distant concordant genome, ``halt`` treats the boundary as the edge of
+the cluster. **``prune`` is the rule of record** (David, 2026-12-12, having seen both); ``halt`` is kept
+selectable because it is the Nuna rule and the comparison is on file.
 
 After the edges, everything is the sweep's machinery unchanged — mutual k-nearest, unweighted CPM
 (``leidenalg`` ``CPMVertexPartition``, unit node sizes, ``n_iterations=-1``, seed 0), the same within and
@@ -142,7 +142,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--sketch-npz", type=Path, default=None)
     ap.add_argument("--means-dir", type=Path, default=None)
     ap.add_argument("--measures", default="bacformer,sketchlib")
-    ap.add_argument("--rules", default=",".join(RULES))
+    ap.add_argument("--rules", default="none,prune")  # prune is the rule of record; halt stays selectable
     ap.add_argument("--k", default="3,5,10")
     ap.add_argument("--gamma", default="0.8")
     ap.add_argument("--seed", type=int, default=0)
