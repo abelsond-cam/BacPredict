@@ -1,5 +1,7 @@
 # BacPredict — project state
 
+> **2026-12-13 @ this commit (`run-on-codon`) — §3.11's thinned split tables only**: every count in that table re-read from the two `split_manifest.json` files; `check-splits` PASS at both k; tobramycin's two tables rebuilt row for row by an independent verifier with fresh code. The Codon GPU account cap in §5 read from `sacctmgr` and `squeue`. Nothing else re-verified.
+>
 > **2026-12-12 @ this commit (`run-on-codon`) — §3.11 only** (PsA genome neighbours, Steps 1 and 2): the two new concordance arms, both penetrance cuts' family and gene counts, five genomes' means against the per-gene store, the Step 2 sweep's k 15 / γ 0.80 row for both measures, the k 5 / γ 0.80 sketchlib row of the k 5–10 sweep, and four rows of the Step 3 constraint table — meropenem / sketchlib / prune / k 10 (every column, plus the cluster-size distribution and the singleton count), ciprofloxacin / sketchlib / prune / k 5, amikacin / bacformer / prune / k 4, and levofloxacin / sketchlib / prune / k 6 / γ 0.70 — each recomputed from the raw artifacts by nine independent verifiers with fresh code and the values withheld. All matched. The k 6 check matched only after a misstatement in its brief was corrected: it had been told to scale each sketch axis by the cohort's own maximum, where the code scales by the global 9,017-genome maximum (see the ⚠ note in §3.11). The code was not changed. The γ 0.85/0.90 duplication was checked differently, by whole-file comparison rather than by a verifier: 240 rows and 40 per-genome files against their γ 0.80 counterparts, zero mismatches. Nothing else re-verified.
 >
 > **2026-12-11 @ `5683aac` — §3.11 only** (PsA genome neighbours, Step 1): every number there recomputed from the raw artifacts by four independent verifiers with fresh code and the values withheld — all six rates, the family and gene counts, eight genomes' means against the per-gene store, and ten sketch pairs' positions against a re-sketch. All matched. Nothing else re-verified.
@@ -6209,17 +6211,58 @@ neighbour 0.51322569563723808 — all six differ from the global-scaled values a
 each drug a slightly different metric, so the cross-drug tables would no longer be comparable.** Not decided by
 David; flagged 2026-12-12.
 
-**In flight.** Nothing.
+**Numbers of record — the thinned split tables, sketchlib `prune`, k 4 and k 6** (David, 2026-12-12: *"Reduce the
+training and validation by k = 4 and k = 6 CPM models. Leave the test set unaffected BUT keep a test_thinned set"*).
+Read from `$AMR/processed/thinned_random_holdout/psaonly/sketchlib_prune_k{4,6}/splits/split_manifest.json`
+(`tables.<drug>.counts`; manifest md5 `fc1b6761…` for k 4, `466ffe96…` for k 6; built at `f7760d9` from
+`cross_species_psaonly_v2/splits`, arm 0's random folds, manifest md5 `9ace7562…`). Each cell is source → k 4 / k 6.
 
-**Next.** David's stated next step is to design the folds and start re-running models. All ten drugs have a thinned
-list at seven settings each (bacformer and sketchlib at k 3, 4, 5; sketchlib also at k 6). David leans to
-sketchlib `prune`, to limit population inference as hard as possible, and is weighing k against the genomes it
-costs; k 4 and k 6 interpolate the ladder exactly, so the choice is a straight trade, not a knee. **γ is not a lever
-at all** — 0.70 through 0.95 give the same partition — so k and the keep rule are the only knobs. **Nothing downstream is
-built**: a thinned genome list cannot yet be fed to the trainer, because the split builder has no way to drop
-genomes from train while holding validate and holdout fixed. That is the next engine change and it is not started.
-A keep rule other than one-per-cluster has still not been tried, and singletons — 57–72 % of every setting's kept
-genomes — are what cap the thinning.
+| drug | train | train % R | validate | test (whole) | `test_thinned` | ST155 holdout | of it thinned |
+|---|---|---|---|---|---|---|---|
+| ciprofloxacin | 4,522 → 2,824 / 2,429 | 61.8 → 60.7 / 60.9 | 1,145 → 700 / 600 | 1,393 | 847 / 758 | 123 | 74 / 67 |
+| ceftazidime | 4,658 → 2,965 / 2,570 | 48.4 → 49.2 / 49.9 | 1,157 → 725 / 635 | 1,472 | 900 / 807 | 205 | 147 / 135 |
+| meropenem | 4,822 → 3,033 / 2,627 | 43.5 → 43.9 / 44.5 | 1,203 → 742 / 659 | 1,507 | 911 / 802 | 207 | 150 / 136 |
+| tobramycin | 3,562 → 2,098 / 1,787 | 35.0 → 37.6 / 38.8 | 884 → 509 / 433 | 1,092 | 624 / 540 | 113 | 68 / 62 |
+| amikacin | 4,030 → 2,392 / 2,029 | 21.8 → 24.5 / 25.6 | 967 → 560 / 484 | 1,200 | 706 / 606 | 117 | 70 / 64 |
+| aztreonam | 3,490 → 2,215 / 1,923 | 44.1 → 45.6 / 45.8 | 884 → 567 / 501 | 1,097 | 697 / 604 | 99 | 67 / 60 |
+| cefepime | 3,343 → 2,126 / 1,819 | 48.8 → 49.6 / 49.5 | 821 → 522 / 468 | 1,019 | 646 / 581 | 182 | 128 / 117 |
+| imipenem | 3,674 → 2,315 / 1,997 | 64.2 → 62.7 / 62.1 | 895 → 546 / 483 | 1,122 | 698 / 605 | 106 | 65 / 62 |
+| levofloxacin | 2,584 → 1,612 / 1,403 | 56.2 → 55.5 / 55.7 | 630 → 379 / 323 | 789 | 490 / 435 | 172 | 117 / 104 |
+| piperacillin-tazobactam | 3,883 → 2,447 / 2,107 | 52.7 → 52.9 / 53.4 | 979 → 610 / 543 | 1,199 | 757 / 638 | 106 | 69 / 63 |
+
+- **How a list meets the splits (David, 2026-12-12: cohort-wide lists).** The clusters were drawn over all of a
+  drug's called genomes, every split together. A train or validate genome stays only if it is its cluster's
+  representative; test and ST155 rows all stay; a `thinned_keep` column flags the representatives in every split, and
+  on the test rows that flag is `test_thinned`. Built by `engine/splits/apply_thinning_to_split_tables.py`, which
+  refuses a list that does not cover exactly the table's scoreable genomes with exactly their calls (it held for all
+  ten drugs at both k). Read back with `load_splits` (unchanged) and the new `load_thinned_split_ids`.
+- **The k 6 lists are the γ 0.70 ones** (`thin_k6/`), the same partition as γ 0.80.
+- **Checked on Codon** (`train_pa_thinned_models.sh check-splits`, both k: PASS): the test and ST155 sets are the
+  source's genome for genome, train and validate are subsets with unchanged labels, and every genome has an
+  embedding (8,011 distinct genomes at k 4, 7,655 at k 6, none missing).
+- **Independently recomputed, tobramycin, both k** (verifier, fresh code, no repo imports): the expected table rebuilt
+  from the raw list and the source table equals the written one row for row (3,812 rows at k 4, 3,425 at k 6, zero
+  differing), with the counts above.
+- ⚠ **The full test set is not cluster-disjoint from thinned train; `test_thinned` is.** Same verifier, tobramycin:
+  no kept train genome shares a cluster with a kept validate or a `test_thinned` genome, but **259 of the 2,098
+  kept train genomes at k 4 (283 of 1,787 at k 6) share a cluster with some genome of the full test set** — a test
+  genome that is not its cluster's representative can have its representative in train. So a model's score on the
+  full test set still contains same-cluster, same-call pairs; its score on `test_thinned` does not.
+
+**In flight (2026-12-13).**
+- **Stage A, the two-link smoke** (meropenem, k 4, 10 genomes, binary and MIC interval; link 1 is given a 5-minute
+  wall so that link 2 has to resume) is queued on Codon and has not started: every GPU job of account `jlees` waits on
+  the account cap (§5). Stage C — 16 chains of 4-hour links, the four attribution drugs × {binary, MIC interval} ×
+  {k 4, k 6}, each with its unthinned comparator's own recipe — is submitted only after it passes.
+- **Acinetobacter and the Enterobacterales are being staged, sketched and thinned by the same rule** (David,
+  2026-12-12: every species is thinned, within its own species), ahead of their embeddings, which are on CSD3 only.
+
+**Next.** (1) Stage C for PsA alone, then the read-out per drug and model type — unthinned comparator, k 4 and k 6
+models, each scored on the full test set and on both `test_thinned` subsets — and stop for David's read. (2) The
+thinned Pseudomonadales tables and their sizes. (3) For the three-order cohort (PsA + Acinetobacter +
+Enterobacterales, with an unthinned null balanced to PsA's rate): exact sizes, GPU-hours, and the cost of
+re-embedding on Codon against waiting for CSD3 — David's decision. A keep rule other than one-per-cluster has still
+not been tried, and singletons — 57–72 % of every setting's kept genomes — are what cap the thinning.
 
 **Caveats.**
 - Concordance is 1-NN agreement of calls, not a model score, and on an ST-disjoint holdout it measures transfer across
@@ -6261,9 +6304,15 @@ genomes — are what cap the thinning.
 
 **Owns.**
 - `engine/genomes/sketch_assemblies.py`, `engine/genomes/sketchlib/{pixi.toml,pixi.lock}`
+- `engine/genomes/stage_assemblies.py`
 - `engine/splits/{nearest_neighbour_call_concordance,genome_knn_cpm,thin_population_by_cpm}.py`
-- `apps/pa/scripts/run_psa_genome_neighbours.sh`
-- `$AMR/processed/psa_genome_neighbours/` (Nuna writes `bacformer_means/` into it)
+- `engine/splits/{apply_thinning_to_split_tables,balance_species_to_reference_rate}.py`, and
+  `load_thinned_split_ids` in `engine/splits/load_splits.py`
+- `engine/finetune/score_thinned_holdout.py`; the `RESUME` chain-link path of
+  `engine/finetune/scripts/finetune_amr_array.sh`
+- `apps/pa/scripts/{run_psa_genome_neighbours,train_pa_thinned_models}.sh`
+- `$AMR/processed/psa_genome_neighbours/` (Nuna writes `bacformer_means/` into it),
+  `$AMR/processed/{acinetobacter,enterobacterales}_genome_neighbours/`, `$AMR/processed/thinned_random_holdout/`
 
 ---
 
@@ -6363,6 +6412,13 @@ ESM-C in `$HF_HOME` = `/nfs/research/jlees/abelson/hpc_work/cache/hf` (job 49926
 (jobs 49926757; 49926758 on an **A100 80GB PCIe**, 49928432 on an H200). How to run a job there, and the submit
 rules that differ from CSD3 (no GPU partition named; ≤ 4 h schedules at once): `setup/codon/README.md`. Where each
 dataset landed: `/nfs/research/jlees/abelson/DATA_MAP.md` (the copy's record, not repeated here).
+
+⚠ **Codon's GPU cap is per ACCOUNT, and the account is the whole group's.** QOS `gpu_queues` sets
+`MaxTRESPerAccount = cpu=205, gres/gpu=16, mem=2400G` (`sacctmgr show qos gpu_queues`, read 2026-12-12): at most 16
+GPUs across every running GPU job of account `jlees`, whoever submitted it and whichever GPU type it asks for. A job
+over the cap pends with reason `MaxGRESPerAccount`, however short its wall. Read 2026-12-12 23:50 UTC: all 16 were
+held by this user's own Nuna arrays, so a 5-minute BacPredict smoke waited behind them. Every GPU estimate for work
+here has to be divided across whatever else the account is running.
 
 **Data roots.** Code resolves the root through `bacpredict.engine.config.resolve_data_root()`
 (`--data-root` → `$BACPREDICT_DATA_ROOT` → `$SCRATCHDIR` → CSD3 path → error).

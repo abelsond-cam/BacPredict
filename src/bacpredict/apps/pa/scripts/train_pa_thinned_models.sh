@@ -5,6 +5,7 @@
 # Codon login node, FROM A DETACHED WORKTREE AT THE SHA TO RUN with BacPredict's venv linked as .venv:
 #
 #   bash src/bacpredict/apps/pa/scripts/train_pa_thinned_models.sh splits        # thinned tables, all ten drugs, each k
+#   bash .../train_pa_thinned_models.sh pool           # COHORT=pseudomonadales_enterobacterales only: its source tables
 #   bash .../train_pa_thinned_models.sh check-splits   # what the trainer will read, and the pairing with the source
 #   bash .../train_pa_thinned_models.sh smoke          # Stage A as a TWO-LINK chain, each model type
 #   bash .../train_pa_thinned_models.sh overfit        # Stage B, and proof that link 2 resumed
@@ -19,6 +20,20 @@
 #   pseudomonadales  source pseudomonadales_random_holdout/splits: the same PsA rows plus Acinetobacter, train-only.
 #                    Each species is thinned by its own list. Comparator: the unthinned MIC models there. There is
 #                    no unthinned binary Pseudomonadales model.
+#   pseudomonadales_enterobacterales
+#                    PsA + Acinetobacter + the five Enterobacterales units (salmonella, ecoli_shigella, kpsc,
+#                    enterobacter, entero_minor), every species but PsA train-only. Its source tables do not exist
+#                    until `pool` builds them (engine/splits/build_amr_holdout_splits, PsA pinned from and asserted
+#                    against cross_species_cabbage_v2/splits_all10, i.e. arm 0's rows). `splits` then writes, for
+#                    the drugs in ONLY (default the four attribution drugs):
+#                      unthinned_balanced/splits        THE NULL: the source, every other species balanced to PsA's
+#                                                       train resistance rate (engine/splits/
+#                                                       balance_species_to_reference_rate; David, 2026-11-25)
+#                      sketchlib_prune_k<k>/splits      thinned (each species by its own list), THEN balanced to
+#                                                       thinned-PsA's rate (David, 2026-12-12: thin, then balance)
+#                    ⚠ A genome with no assembly to sketch (reads-built, portal-only) has no cluster and is
+#                    dropped from the thinned arms; the null keeps it. Training this cohort needs the other
+#                    species' embeddings and MIC interval tables, which are not on Codon (check-splits says so).
 #
 # TWO MODEL TYPES, EACH WITH ITS COMPARATOR'S OWN RECIPE (read from the comparators' results.json, 2026-12-12):
 #   binary   BCE on the R/S call. Evaluate every half epoch, patience 30 (= 15 epochs), 40-epoch schedule. Half an
@@ -65,7 +80,14 @@ MODEL_REVISION=84f85c37a05e55559142b842c1569e265183b554
 
 COHORT=${COHORT:-psaonly}
 PSA_THIN=$P/psa_genome_neighbours
-AC_THIN=$P/acinetobacter_genome_neighbours
+T=$P/thinned_random_holdout/$COHORT
+ENTERO_UNITS=(salmonella ecoli_shigella kpsc enterobacter entero_minor)
+OTHER_SPECIES=()   # the train-only species of the cohort, each thinned by <species>_genome_neighbours' lists
+DRUGS_ALL=(amikacin cefepime ceftazidime ciprofloxacin meropenem tobramycin imipenem levofloxacin
+           piperacillin-tazobactam aztreonam)
+DRUGS=(ciprofloxacin ceftazidime meropenem tobramycin)
+if [[ -n ${ONLY:-} ]]; then IFS=, read -r -a DRUGS <<<"$ONLY"; fi
+SPLIT_DRUGS=("${DRUGS_ALL[@]}")   # the drugs `splits` writes tables for
 case $COHORT in
 psaonly)
     SOURCE=$P/cross_species_psaonly_v2/splits
@@ -75,17 +97,21 @@ psaonly)
 pseudomonadales)
     SOURCE=$P/pseudomonadales_random_holdout/splits
     INTERVALS=$P/pseudomonadales_random_holdout/intervals
+    OTHER_SPECIES=(acinetobacter)
     BASE_binary=
     BASE_mic=$P/pseudomonadales_random_holdout/models/censored_interval ;;
-*) echo "unknown COHORT $COHORT (psaonly, pseudomonadales)"; exit 2 ;;
+pseudomonadales_enterobacterales)
+    SOURCE=$P/pseudomonadales_enterobacterales_random_holdout/splits   # written by `pool`
+    INTERVALS=$P/pseudomonadales_enterobacterales_random_holdout/intervals
+    OTHER_SPECIES=(acinetobacter "${ENTERO_UNITS[@]}")
+    NULL_SPLITS=$T/unthinned_balanced/splits
+    SPLIT_DRUGS=("${DRUGS[@]}")   # the other species are thinned for these drugs only
+    BASE_binary=$T/unthinned_balanced/models/binary
+    BASE_mic=$T/unthinned_balanced/models/censored_interval ;;
+*) echo "unknown COHORT $COHORT (psaonly, pseudomonadales, pseudomonadales_enterobacterales)"; exit 2 ;;
 esac
-T=$P/thinned_random_holdout/$COHORT
 read -r -a K_LIST <<<"${KS:-4 6}"
 read -r -a TYPES <<<"${MODEL_TYPES:-binary mic}"
-DRUGS_ALL=(amikacin cefepime ceftazidime ciprofloxacin meropenem tobramycin imipenem levofloxacin
-           piperacillin-tazobactam aztreonam)
-DRUGS=(ciprofloxacin ceftazidime meropenem tobramycin)
-if [[ -n ${ONLY:-} ]]; then IFS=, read -r -a DRUGS <<<"$ONLY"; fi
 LINKS=${LINKS:-4}
 LINK_TIME=${LINK_TIME:-04:00:00}
 CORES=${TRAIN_CORES:-8}
@@ -106,11 +132,12 @@ list_args() {  # the thinned list of each species for k = $1. PsA's k 6 lists we
         *) psa="$PSA_THIN/thin/thin_{drug}_sketchlib_prune_k${k}_g0.8_genomes.csv" ;;
     esac
     echo --list "paeruginosa=$psa"
-    if [[ $COHORT == pseudomonadales ]]; then
-        echo --list "acinetobacter=$AC_THIN/thin/thin_{drug}_sketchlib_prune_k${k}_g0.8_genomes.csv"
-        # genomes with no assembly to sketch have no cluster: they are dropped from train and counted
-        [[ -z ${ALLOW_UNLISTED_ACINETOBACTER:-} ]] || echo --allow-unlisted acinetobacter
-    fi
+    local sp
+    for sp in ${OTHER_SPECIES[@]+"${OTHER_SPECIES[@]}"}; do
+        echo --list "$sp=$P/${sp}_genome_neighbours/thin/thin_{drug}_sketchlib_prune_k${k}_g0.8_genomes.csv"
+        # a genome with no assembly to sketch has no cluster: it is dropped from train and counted in the manifest
+        echo --allow-unlisted "$sp"
+    done
 }
 need_tables() {  # $1 = k, then drugs: the thinned tables, and the interval tables when a MIC model is asked for
     local k=$1 d s; shift
@@ -187,20 +214,56 @@ chain() {  # $1 = job name, $2 = OUT_ROOT, $3 = drug, $4 = k, $5 = model type, $
 
 cd "$HERE"
 case "${1:-}" in
+pool)
+    # The source tables of the three-order cohort: PsA exactly as arm 0 has it (pinned from the draw arm 0 was cut
+    # from, and asserted against it), every other species entirely in train. The same builder call as
+    # train_pseudomonadales_random_holdout_models.sh's, with the five Enterobacterales units added.
+    [[ $COHORT == pseudomonadales_enterobacterales ]] || { echo "pool is for COHORT=pseudomonadales_enterobacterales"; exit 2; }
+    clean_worktree
+    pin=$P/cross_species_cabbage_v2/splits_all10
+    en=$P/enterobacterales_cabbage_v2
+    args=(--species "paeruginosa=$P/paeruginosa_cabbage_v2/binary_ast.csv,$P/pseudomonadales_random_holdout/splits/eligible_paeruginosa.csv,$P/paeruginosa_cabbage_v2/genomes/genome_qc.csv"
+          --species "acinetobacter=$P/pseudomonadales_cabbage_v2/labels/binary_ast.csv,$P/pseudomonadales_random_holdout/splits/eligible_acinetobacter.csv,$P/pseudomonadales_cabbage_v2/genomes/genome_qc.csv"
+          --all-train acinetobacter)
+    for u in "${ENTERO_UNITS[@]}"; do
+        args+=(--species "$u=$en/binary_ast.csv,$P/cross_species_cabbage_v2/splits/eligible_$u.csv,$en/genomes/genome_qc.csv"
+               --all-train "$u")
+    done
+    "$PY" -m bacpredict.engine.splits.build_amr_holdout_splits "${args[@]}" \
+        --holdout-st paeruginosa=paeruginosa:155 \
+        --exclude "$HERE/src/bacpredict/apps/pa/excluded_genomes.tsv" \
+        --exclude "$HERE/src/bacpredict/apps/pa/excluded_genomes_cabbage_v2.tsv" \
+        --exclude "$HERE/src/bacpredict/apps/entero/excluded_genomes_cabbage_v2.tsv" \
+        --groups "$HERE/src/bacpredict/apps/pa/duplicate_isolate_groups.csv" \
+        --pin-from "paeruginosa=$pin" --assert-same-as "paeruginosa=$pin" --seed 1 \
+        --drugs "${DRUGS_ALL[@]}" --out-dir "$SOURCE" ${OVERWRITE:+--overwrite}
+    ;;
 splits)
     clean_worktree
+    [[ -s $SOURCE/split_manifest.json ]] || { echo "no $SOURCE/split_manifest.json${NULL_SPLITS:+: run pool first}"; exit 1; }
+    if [[ -n ${NULL_SPLITS:-} ]]; then
+        echo "=== the null: unthinned, balanced to PsA's rate -> $NULL_SPLITS"
+        "$PY" -m bacpredict.engine.splits.balance_species_to_reference_rate --split-dir "$SOURCE" \
+            --reference paeruginosa --seed 1 --drugs "${SPLIT_DRUGS[@]}" --out-dir "$NULL_SPLITS" ${OVERWRITE:+--overwrite}
+    fi
     for k in "${K_LIST[@]}"; do
-        echo "=== k $k -> $(splits_of "$k")"
+        thinned=$(splits_of "$k"); [[ -z ${NULL_SPLITS:-} ]] || thinned=$T/sketchlib_prune_k$k/splits_before_balancing
+        echo "=== k $k -> $thinned"
         # shellcheck disable=SC2046  # list_args prints one argument per line, none with spaces
         "$PY" -m bacpredict.engine.splits.apply_thinning_to_split_tables --split-dir "$SOURCE" \
-            $(list_args "$k") --drugs "${DRUGS_ALL[@]}" --out-dir "$(splits_of "$k")" ${OVERWRITE:+--overwrite}
+            $(list_args "$k") --drugs "${SPLIT_DRUGS[@]}" --out-dir "$thinned" ${OVERWRITE:+--overwrite}
+        if [[ -n ${NULL_SPLITS:-} ]]; then
+            echo "=== k $k, balanced to thinned PsA's rate -> $(splits_of "$k")"
+            "$PY" -m bacpredict.engine.splits.balance_species_to_reference_rate --split-dir "$thinned" \
+                --reference paeruginosa --seed 1 --drugs "${SPLIT_DRUGS[@]}" --out-dir "$(splits_of "$k")" ${OVERWRITE:+--overwrite}
+        fi
     done
     ;;
 check-splits)
     for k in "${K_LIST[@]}"; do
-        need_tables "$k" "${DRUGS_ALL[@]}"
+        need_tables "$k" "${SPLIT_DRUGS[@]}"
         echo "=== k $k: $(splits_of "$k")"
-        "$PY" - "$SOURCE" "$(splits_of "$k")" "$ESM" "$INTERVALS" "${DRUGS_ALL[@]}" <<'EOF'
+        "$PY" - "$SOURCE" "$(splits_of "$k")" "$ESM" "$INTERVALS" "${SPLIT_DRUGS[@]}" <<'EOF'
 import os, sys
 import pandas as pd
 from bacpredict.engine.splits.load_splits import load_split_ids, load_splits, load_thinned_split_ids
