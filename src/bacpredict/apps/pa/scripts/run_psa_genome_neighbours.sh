@@ -15,10 +15,12 @@
 #                 cpm_sweep_$DRUG.csv under $SWEEP_OUT_DIR, so a sweep at other k keeps its own directory and
 #                 leaves the recorded one alone.
 #   call-switch   CPU job: $DRUG's graph cut where the call switches, at K and GAMMA → the thinned genome list.
+#   thin          CPU job: the call constraint on $DRUG's called genomes — rules $RULES (none, prune, halt) over
+#                 k = $KS at γ = $GAMMAS, both measures → $OUT/thin/thin_$DRUG.csv and a kept-genome list each.
 #
 # The cohort is every genome with a clean call in any of $SPLITS's tables; held-out and train are $DRUG's table's.
-# Overrides: PSA_SPLITS, PSA_GFF_DIR, PSA_NEIGHBOURS_OUT, MEANS, MEANS_P95, DRUG, MEASURES, KS, GAMMAS,
-# SWEEP_OUT_DIR, K, GAMMA, MEASURE.
+# Overrides: PSA_SPLITS, PSA_GFF_DIR, PSA_NEIGHBOURS_OUT, MEANS, MEANS_P95, DRUG, MEASURES, RULES, KS, GAMMAS,
+# SWEEP_OUT_DIR, THIN_OUT_DIR, K, GAMMA, MEASURE.
 # Cluster: BACPREDICT_CPU_{ACCOUNT,PARTITION}, BACPREDICT_LOGS — Codon's profile sets them.
 set -euo pipefail
 
@@ -36,7 +38,7 @@ REPO=${REPO:-$(git -C "$(dirname "$0")" rev-parse --show-toplevel)}
 PY="$REPO/.venv/bin/python"
 SKETCH_MANIFEST="$REPO/src/bacpredict/engine/genomes/sketchlib/pixi.toml"
 
-stage=${1:?usage: $0 <sketch|concordance|cpm-sweep|call-switch>}
+stage=${1:?usage: $0 <sketch|concordance|cpm-sweep|call-switch|thin>}
 
 if [[ ${2:-} != --run ]]; then
     [[ -x $PY ]] || { echo "no venv at $PY — link BacPredict's venv as $REPO/.venv"; exit 2; }
@@ -49,7 +51,7 @@ if [[ ${2:-} != --run ]]; then
             [[ -x $SKETCHLIB_BIN/sketchlib ]] || { echo "no sketchlib in $SKETCHLIB_BIN"; exit 2; }
             export SKETCHLIB_BIN
             res=(--cpus-per-task=32 --mem=64G --time=03:00:00) ;;  # ~1 h estimated: extract, sketch, 40.7 M pairs
-        concordance|cpm-sweep|call-switch)
+        concordance|cpm-sweep|call-switch|thin)
             res=(--cpus-per-task=8 --mem=32G --time=01:00:00) ;;   # minutes; two 9,017² float64 matrices
         *) echo "unknown stage $stage"; exit 2 ;;
     esac
@@ -94,4 +96,9 @@ case $stage in
             --drug "$DRUG" --species paeruginosa --sketch-npz "$OUT/sketchlib/sketchlib_dists.npz" \
             --means-dir "$MEANS" --measure "${MEASURE:-bacformer}" --k "${K:?}" --gamma "${GAMMA:?}" \
             --out-dir "$OUT/call_switch" ;;
+    thin)
+        /usr/bin/time -v "$PY" -m bacpredict.engine.splits.thin_population_by_cpm --split-dir "$SPLITS" \
+            --drug "$DRUG" --species paeruginosa --sketch-npz "$OUT/sketchlib/sketchlib_dists.npz" \
+            --means-dir "$MEANS" --measures "${MEASURES:-bacformer,sketchlib}" --rules "${RULES:-none,prune,halt}" \
+            --k "${KS:-3,5,10}" --gamma "${GAMMAS:-0.8}" --out-dir "${THIN_OUT_DIR:-$OUT/thin}" ;;
 esac
