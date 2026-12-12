@@ -11,11 +11,14 @@
 #                 Needs the sketch and both Bacformer means dirs (Nuna's
 #                 setup/codon/build_genome_means_by_penetrance.sbatch, run once per penetrance cut, writing
 #                 $OUT/bacformer_means at > 99 % and $OUT/bacformer_means_p95 at >= 95 %).
-#   cpm-sweep     CPU job: CPM on the k-nearest graph, Bacformer and sketchlib, k = $KS, γ = $GAMMAS, graded on $DRUG.
+#   cpm-sweep     CPU job: CPM on the k-nearest graph, $MEASURES, k = $KS, γ = $GAMMAS, graded on $DRUG. It writes
+#                 cpm_sweep_$DRUG.csv under $SWEEP_OUT_DIR, so a sweep at other k keeps its own directory and
+#                 leaves the recorded one alone.
 #   call-switch   CPU job: $DRUG's graph cut where the call switches, at K and GAMMA → the thinned genome list.
 #
 # The cohort is every genome with a clean call in any of $SPLITS's tables; held-out and train are $DRUG's table's.
-# Overrides: PSA_SPLITS, PSA_GFF_DIR, PSA_NEIGHBOURS_OUT, MEANS, MEANS_P95, DRUG, KS, GAMMAS, K, GAMMA, MEASURE.
+# Overrides: PSA_SPLITS, PSA_GFF_DIR, PSA_NEIGHBOURS_OUT, MEANS, MEANS_P95, DRUG, MEASURES, KS, GAMMAS,
+# SWEEP_OUT_DIR, K, GAMMA, MEASURE.
 # Cluster: BACPREDICT_CPU_{ACCOUNT,PARTITION}, BACPREDICT_LOGS — Codon's profile sets them.
 set -euo pipefail
 
@@ -84,7 +87,8 @@ case $stage in
     cpm-sweep)
         /usr/bin/time -v "$PY" -m bacpredict.engine.splits.genome_knn_cpm sweep --split-dir "$SPLITS" --drug "$DRUG" \
             --species paeruginosa --sketch-npz "$OUT/sketchlib/sketchlib_dists.npz" --means-dir "$MEANS" \
-            --k "${KS:-15,30}" --gamma "${GAMMAS:-0.8,0.85,0.9,0.95}" --out-dir "$OUT/cpm" ;;
+            --measures "${MEASURES:-bacformer,sketchlib}" \
+            --k "${KS:-15,30}" --gamma "${GAMMAS:-0.8,0.85,0.9,0.95}" --out-dir "${SWEEP_OUT_DIR:-$OUT/cpm}" ;;
     call-switch)
         /usr/bin/time -v "$PY" -m bacpredict.engine.splits.genome_knn_cpm call-switch --split-dir "$SPLITS" \
             --drug "$DRUG" --species paeruginosa --sketch-npz "$OUT/sketchlib/sketchlib_dists.npz" \
