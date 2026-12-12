@@ -1,6 +1,6 @@
 # BacPredict — project state
 
-> **2026-12-12 @ this commit (`run-on-codon`) — §3.11 only** (PsA genome neighbours, Steps 1 and 2): the two new concordance arms, both penetrance cuts' family and gene counts, five genomes' means against the per-gene store, the Step 2 sweep's k 15 / γ 0.80 row for both measures, the k 5 / γ 0.80 sketchlib row of the k 5–10 sweep, and and three rows of the Step 3 constraint table — meropenem / sketchlib / prune / k 10 (every column, plus the cluster-size distribution and the singleton count), ciprofloxacin / sketchlib / prune / k 5, and amikacin / bacformer / prune / k 4 — each recomputed from the raw artifacts by eight independent verifiers with fresh code and the values withheld. All matched. Nothing else re-verified.
+> **2026-12-12 @ this commit (`run-on-codon`) — §3.11 only** (PsA genome neighbours, Steps 1 and 2): the two new concordance arms, both penetrance cuts' family and gene counts, five genomes' means against the per-gene store, the Step 2 sweep's k 15 / γ 0.80 row for both measures, the k 5 / γ 0.80 sketchlib row of the k 5–10 sweep, and four rows of the Step 3 constraint table — meropenem / sketchlib / prune / k 10 (every column, plus the cluster-size distribution and the singleton count), ciprofloxacin / sketchlib / prune / k 5, amikacin / bacformer / prune / k 4, and levofloxacin / sketchlib / prune / k 6 / γ 0.70 — each recomputed from the raw artifacts by nine independent verifiers with fresh code and the values withheld. All matched. The k 6 check matched only after a misstatement in its brief was corrected: it had been told to scale each sketch axis by the cohort's own maximum, where the code scales by the global 9,017-genome maximum (see the ⚠ note in §3.11). The code was not changed. The γ 0.85/0.90 duplication was checked differently, by whole-file comparison rather than by a verifier: 240 rows and 40 per-genome files against their γ 0.80 counterparts, zero mismatches. Nothing else re-verified.
 >
 > **2026-12-11 @ `5683aac` — §3.11 only** (PsA genome neighbours, Step 1): every number there recomputed from the raw artifacts by four independent verifiers with fresh code and the values withheld — all six rates, the family and gene counts, eight genomes' means against the per-gene store, and ten sketch pairs' positions against a re-sketch. All matched. Nothing else re-verified.
 >
@@ -5885,7 +5885,8 @@ re-weighting. **Step 1 (nearest-neighbour concordance) and Step 2 (the CPM sweep
 stopped for David's read. Data gathered; no interpretation agreed.** Step 1 ran first under six measures, then under
 eight: David added a second accessory/core pair at a 95 % penetrance cut (2026-12-12). The sweep then went down in k
 (3, 5, 10) rather than in γ, and **Step 3, the call constraint, has run for all ten drugs with `prune` as the rule of
-record, at k 3, 4 and 5** — stopped for David's read. Plan: `~/.claude/plans/radiant-swimming-whale.md`.
+record, at k 3, 4, 5 and 6** — stopped for David's read. A last test on 2026-12-12 settled γ: at k 4 and 5, γ 0.85 and
+0.90 give byte-identically the same partitions as γ 0.80, for every drug. Plan: `~/.claude/plans/radiant-swimming-whale.md`.
 
 **Numbers of record — Step 1, meropenem.** Read from `$AMR/processed/psa_genome_neighbours/concordance_meropenem.csv`
 (md5 `c6f2d2823168…`; job 52240411 @ `6f02e76`, which re-ran all eight arms; arms a–f are identical to the six-arm
@@ -6130,11 +6131,72 @@ Summary per setting (across the ten drugs):
   counted directly), neighbour 0.8036312849162012. The embedding rows are unit length to 2.2e-16. This is the
   first independent check of the **bacformer** distance path in this table; the two earlier ones used sketchlib.
 
+**Numbers of record — γ 0.85 and 0.90, and k 6 at γ 0.70** (David, 2026-12-12, a last test before the folds are
+designed). sketchlib, `prune`, all ten drugs. Read from `$AMR/processed/psa_genome_neighbours/thin_gamma/` (k 4 and 5
+at γ 0.85 and 0.90; jobs 52748141–52748159 @ `8d91131`) and `.../thin_k6/` (k 6 at γ 0.70; jobs 52748156–52748165
+@ `8d91131`). Both were written to their own directories so the recorded γ 0.80 tables at `.../thin/` are untouched
+(confirmed: `thin/thin_meropenem.csv` still 145 lines, `thin/` still 88 files).
+
+**γ is inert, and now provably so.** Every one of the 40 settings at γ 0.85 and γ 0.90 reproduces its γ 0.80
+counterpart **exactly**: 240 table rows compared column by column (every column but γ itself, every cluster-size bin)
+and 40 per-genome cluster-assignment files compared byte for byte — **zero mismatches**. The partition is literally
+the same object. γ 0.80, 0.85, 0.90 and (from the earlier unconstrained sweep) 0.95 are one setting, not four. The
+mechanism is visible in the tables: under `prune` the mutual-kNN graph is very sparse (meropenem k 4: 5,780 edges over
+7,739 nodes, mean degree 1.5) and its components are small near-cliques capped at k + 1, so no γ in this range can
+split one.
+
+k 6 at γ 0.70, the only setting in this run that is not a duplicate:
+
+| drug | called | chance | kept (thinned) | within | neighbour | Δ vs chance | scored | edges (dropped) | largest | singletons |
+|---|---|---|---|---|---|---|---|---|---|---|
+| amikacin | 6,314 | 0.662 | 3,183 (49.6 %) | 1.000 | 0.719 | +0.057 | 4,518 | 8,367 (1,445) | 7 | 1,796 (56 %) |
+| aztreonam | 5,570 | 0.506 | 3,088 (44.6 %) | 1.000 | 0.438 | −0.068 | 3,732 | 5,946 (2,713) | 7 | 1,838 (60 %) |
+| cefepime | 5,365 | 0.500 | 2,985 (44.4 %) | 1.000 | 0.468 | −0.032 | 3,604 | 5,654 (2,512) | 7 | 1,761 (59 %) |
+| ceftazidime | 7,492 | 0.501 | 4,147 (44.6 %) | 1.000 | 0.493 | −0.009 | 4,988 | 8,214 (3,224) | 7 | 2,504 (60 %) |
+| ciprofloxacin | 7,183 | 0.530 | 3,854 (46.3 %) | 1.000 | 0.512 | −0.018 | 4,952 | 8,080 (3,170) | 7 | 2,231 (58 %) |
+| imipenem | 5,797 | 0.538 | 3,147 (45.7 %) | 1.000 | 0.438 | −0.099 | 3,976 | 6,234 (2,768) | 7 | 1,821 (58 %) |
+| levofloxacin | 4,175 | 0.505 | 2,265 (45.7 %) | 1.000 | 0.514 | +0.009 | 2,910 | 4,642 (1,723) | 7 | 1,265 (56 %) |
+| meropenem | 7,739 | 0.509 | 4,224 (45.4 %) | 1.000 | 0.517 | +0.008 | 5,215 | 8,767 (2,976) | 7 | 2,524 (60 %) |
+| piperacillin-tazobactam | 6,167 | 0.502 | 3,351 (45.7 %) | 1.000 | 0.466 | −0.035 | 4,203 | 6,751 (2,870) | 7 | 1,964 (59 %) |
+| tobramycin | 5,651 | 0.545 | 2,822 (50.1 %) | 1.000 | 0.705 | +0.160 | 4,090 | 7,500 (1,270) | 7 | 1,561 (55 %) |
+
+- **k 6 continues the k ladder.** Thinning 44.4–50.1 % (k 5 was 40.2–45.7 %), Δ median ≈ 0.000 (k 5 +0.021),
+  **6 of 10 drugs at or below chance** (k 5: 4), singletons 55–60 % of kept (k 5: 57–62 %). Every column moves the
+  same way k 3 → 4 → 5 did; still no knee.
+- ⚠ **k 6 and γ 0.70 are confounded in this grid.** γ 0.70 was run only at k 6, and k 6 only at γ 0.70. Given that
+  γ 0.80–0.95 is provably one setting, γ 0.70 is *expected* to be the same partition as γ 0.80 would give at k 6 —
+  but that is inference, not measurement. One k 6 run at γ 0.80 (≈ 20 s) would settle it; not run, because it was
+  not asked for.
+- Within-cluster concordance is exactly 1.000 everywhere, as it is by construction under `prune`.
+- Verified 2026-12-12 (fresh code, values withheld): levofloxacin / sketchlib / prune / k 6 / γ 0.70 to full
+  precision — cohort 4,175 (2,300 R / 1,875 S), 4,642 edges against 6,365 unconstrained, 2,265 clusters, 1,265
+  singletons, largest 7, reduction 0.45748502994011975, 2,910 scored, within exactly 1.0 (all 2,265 clusters
+  call-homogeneous, checked directly, so no 0.5 tie was ever scored), neighbour 0.5144329896907216, chance
+  0.50518125425795113.
+
+⚠ **The sketch axes are scaled by GLOBAL maxima, not per-drug ones, and that is a method choice that had never been
+written down.** `SketchDistances` takes `max_core` and `max_accessory` once over the whole 9,017-genome condensed
+vector — **core 0.027718007564544678, accessory 0.42199599742889404** — and every drug's graph is scaled by those two
+constants. It is not per-cohort. Every number in §3.11 uses the global form, Step 1's arm (a) included, so the file is
+internally consistent and the ten drugs are on one metric.
+
+This is not a negligible difference. Measured 2026-12-12 over all ten cohorts: **only amikacin's cohort reaches the
+global core max, and only four (amikacin, ceftazidime, levofloxacin, meropenem) reach the global accessory max.**
+Cohort/global ratios run 0.986–1.000 on core (lowest cefepime) and 0.940–1.000 on accessory (lowest cefepime,
+piperacillin-tazobactam, tobramycin). Because the core axis is divided by ~0.0277, a sub-1 % change in that
+denominator is amplified ~36× and does flip borderline neighbour rankings: on levofloxacin / k 6, per-cohort scaling
+gives 6,366 unconstrained edges, 4,645 pruned, 2,264 clusters, 1,264 singletons, reduction 0.45772455089820363 and
+neighbour 0.51322569563723808 — all six differ from the global-scaled values above. **Per-drug scaling would give
+each drug a slightly different metric, so the cross-drug tables would no longer be comparable.** Not decided by
+David; flagged 2026-12-12.
+
 **In flight.** Nothing.
 
-**Next.** All ten drugs have a thinned list at six settings each (two measures × k 3, 4, 5). David leans to
+**Next.** David's stated next step is to design the folds and start re-running models. All ten drugs have a thinned
+list at seven settings each (bacformer and sketchlib at k 3, 4, 5; sketchlib also at k 6). David leans to
 sketchlib `prune`, to limit population inference as hard as possible, and is weighing k against the genomes it
-costs; k 4 interpolates k 3 and k 5 exactly, so the choice is a straight trade, not a knee. **Nothing downstream is
+costs; k 4 and k 6 interpolate the ladder exactly, so the choice is a straight trade, not a knee. **γ is not a lever
+at all** — 0.70 through 0.95 give the same partition — so k and the keep rule are the only knobs. **Nothing downstream is
 built**: a thinned genome list cannot yet be fed to the trainer, because the split builder has no way to drop
 genomes from train while holding validate and holdout fixed. That is the next engine change and it is not started.
 A keep rule other than one-per-cluster has still not been tried, and singletons — 57–72 % of every setting's kept
@@ -6201,6 +6263,8 @@ correct.**
 | `$AMR/processed/psa_genome_neighbours/cpm/cpm_sweep_<drug>.csv` | `engine/splits/genome_knn_cpm sweep` | §3.11 Step 2 | — |
 | `$AMR/processed/psa_genome_neighbours/cpm_k5_k10/cpm_sweep_<drug>.csv` | the same, `KS=5,10 GAMMAS=0.8` | §3.11 Step 2 | — |
 | `$AMR/processed/psa_genome_neighbours/thin/thin_<drug>.csv` + `…_genomes.csv` | `engine/splits/thin_population_by_cpm` | §3.11 Step 3; the thinned training set | the drug's split and folds |
+| `$AMR/processed/psa_genome_neighbours/thin_gamma/thin_<drug>.csv` + `…_genomes.csv` | the same, `MEASURES=sketchlib RULES=prune KS=4,5 GAMMAS=0.85,0.9` | §3.11 — duplicates of the γ 0.80 settings, kept as the evidence that γ is inert | — |
+| `$AMR/processed/psa_genome_neighbours/thin_k6/thin_<drug>.csv` + `…_genomes.csv` | the same, `KS=6 GAMMAS=0.7` | §3.11 — the k 6 row of the ladder | the drug's split and folds |
 | FT `results.json` | `engine/finetune/finetune_amr` | every quoted FT number | Every FT AUROC in §3.1 |
 | `eval_scores.npz` | `engine/finetune/evaluate` | paired CI in `collect_comparison` | The CI only |
 | per-drug ceiling CSVs (`card_ceiling/…`, `tbprofiler_gene_lr_…`) | `apps/kleb/card_determinant_lr` (CARD) · the retired TB probe (WHO) | `catalogue_ceiling_panel.csv` | The ceiling column |
@@ -6367,6 +6431,7 @@ directory was consolidated. Several of these existed nowhere else.
 |---|---|
 | 2026-12-12 | **The cluster graph is constrained by the call, by pruning** (David): an edge to a genome with a different call is dropped, and the concordant neighbours behind it are kept. Not Nuna's ρ rule of halting the walk at the first discordant neighbour, which was run beside it and thins far less. Within-cluster concordance is then 1 by construction, so `reduction`, `neighbour` and the singleton count carry the information. Per drug, over that drug's called genomes. §3.11 |
 | 2026-12-12 | **The CPM sweep goes down in k, not in γ** (David): k 5 and 10 at γ 0.80, Bacformer and sketchlib both, after γ 0.80–0.95 moved almost nothing and every k 15/30 setting thinned past the 10–50 % target. Each sweep writes to its own `SWEEP_OUT_DIR`. §3.11 |
+| 2026-12-12 | **γ is closed as a parameter for this work**, on measurement rather than preference: at k 4 and k 5, sketchlib `prune`, all ten drugs, γ 0.85 and 0.90 reproduce the γ 0.80 partition byte-identically (240 rows and 40 per-genome files compared, zero mismatches). With the earlier γ 0.95 sweep and the k 6 run at γ 0.70, nothing in 0.70–0.95 moves the clustering. **k and the keep rule are the only levers.** §3.11 |
 | 2026-12-12 | **Two more Step 1 arms, at a 95 % penetrance cut** (David): Bacformer mean over families < 95 % (arm g) and ≥ 95 % (arm h), beside the 99 % pair. The cut is a property of the genome-means directory, so each cut is its own directory and `--means-dir` is given once per cut. §3.11 |
 | 2026-12-11 | **PsA training cohort: thin it by CPM over genome embeddings, choosing how hard from within-cluster R/S concordance** (David). PsA only; no loss re-weighting; aim for 10–50 % thinning, preferring less; the split is redrawn after thinning, so the ST-disjoint split is not locked in. Step 1 is nearest-neighbour concordance under six measures (sketchlib all/accessory/core, Bacformer mean all/≤ 99 %/> 99 % penetrance); Step 2 a CPM sweep on a mutual k-nearest graph (k 15, 30; γ 0.80–0.95), Bacformer beside sketchlib; Step 3 a per-drug graph cut where the call switches. One drug (meropenem) first. Combining rule for sketchlib core + accessory: each ÷ its cohort max, then Euclidean (PopPUNK's scaling; David's pick). §3.11 |
 | 2026-12-07 | **EBI Codon is the working cluster** (CSD3 not usable). **Envs live in `/nfs/research/jlees/abelson/sw`** — the group's `/hps/software` fileset is full and no space is being requested. CSD3's envs were never copied; every env is rebuilt from the repos' locks. David, 2026-12-07. |
