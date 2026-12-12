@@ -10,7 +10,10 @@ does not return: ``holdout_st``, the zero-shot held-out ST of the multi-species 
 (:mod:`bacpredict.engine.splits.build_amr_holdout_splits`). Both go through :func:`_read_clean_rows`, so they
 cannot disagree about which rows count.
 
-Both take an optional ``species``. A cross-species table pools its species in every split, so scoring one
+:func:`load_thinned_split_ids` is the same read again, restricted to the genomes a thinned table flags as kept
+(``thinned_keep``): the ``test_thinned`` subset of a holdout.
+
+All three take an optional ``species``. A cross-species table pools its species in every split, so scoring one
 species (PsA, for the cross-species comparison) means asking the reader for it: ``species="paeruginosa"``
 returns that species' rows of the table and nothing else. Never filter a table's ``species`` column yourself —
 that is a second reader. ``species=None`` (the default) reads the whole table, exactly as before.
@@ -29,6 +32,8 @@ REQUIRED_COLUMNS = ("Sample", "ast_label", "split")
 # Every split a table may carry. TB/Kp tables use the first three; ``holdout_st`` (an exact-ST zero-shot
 # holdout) is written only by build_amr_holdout_splits and returned only by load_split_ids.
 SPLIT_VALUES = ("train", "validate", "holdout", "holdout_st")
+# Written only by apply_thinning_to_split_tables: 1 for a genome that is its CPM cluster's representative.
+THINNED_KEEP_COLUMN = "thinned_keep"
 
 
 def _read_clean_rows(split_table_path: str | Path, species: str | None = None) -> pd.DataFrame:
@@ -115,6 +120,26 @@ def load_split_ids(split_table_path: str | Path, split_value: str, *, species: s
         raise ValueError(f"split_value {split_value!r} is not one of {SPLIT_VALUES}")
     clean = _read_clean_rows(split_table_path, species)
     return clean.loc[clean["split"] == split_value, "Sample"].tolist()
+
+
+def load_thinned_split_ids(split_table_path: str | Path, split_value: str, *, species: str | None = None) -> list[str]:
+    """Sample IDs of one split that the thinning kept — the accessor for ``test_thinned``.
+
+    A thinned table (:mod:`bacpredict.engine.splits.apply_thinning_to_split_tables`) keeps every ``holdout`` and
+    ``holdout_st`` row and flags, in ``thinned_keep``, the ones that are their cluster's representative. This
+    returns those: the subset of :func:`load_split_ids`'s list the same thinning would have left. Same read and
+    row filter as :func:`load_splits`. For ``train`` and ``validate`` it equals :func:`load_split_ids`, since the
+    table holds only their kept rows. Refused on a table with no ``thinned_keep`` column.
+    """
+    if split_value not in SPLIT_VALUES:
+        raise ValueError(f"split_value {split_value!r} is not one of {SPLIT_VALUES}")
+    clean = _read_clean_rows(split_table_path, species)
+    if THINNED_KEEP_COLUMN not in clean.columns:
+        raise ValueError(f"{split_table_path} has no {THINNED_KEEP_COLUMN} column: it is not a thinned table")
+    keep = clean[THINNED_KEEP_COLUMN]
+    if not keep.isin([0, 1]).all():
+        raise ValueError(f"{split_table_path}: {THINNED_KEEP_COLUMN} must be 0 or 1 on every scoreable row")
+    return clean.loc[(clean["split"] == split_value) & (keep == 1), "Sample"].tolist()
 
 
 def load_split_species(split_table_path: str | Path, *, species: str | None = None) -> dict[str, str]:

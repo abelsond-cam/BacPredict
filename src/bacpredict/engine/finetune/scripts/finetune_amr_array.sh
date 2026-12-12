@@ -12,6 +12,13 @@
 #                   task reads must be the ones its siblings read: a rebuilt split would make the drugs incomparable
 #   EMBEDDINGS_DIR  directory of <Sample>_esm_embeddings.pt (bf16 and fp32 files may mix; the dataset upcasts)
 #   OUT_ROOT        models go to <OUT_ROOT>/<drug>. A task refuses (exit 5) if <OUT_ROOT>/<drug>/results.json exists
+#   RESUME          optional, set non-empty: this task is one link of a chain (a run longer than the queue's wall,
+#                   submitted as several identical jobs joined by --dependency=afterany). A link whose
+#                   <OUT_ROOT>/<drug>/results.json exists exits 0 (the run finished in an earlier link); otherwise
+#                   it continues from the newest COMPLETE checkpoint (engine/finetune/checkpoints), or starts fresh
+#                   when there is none, so link 1 and every later link are the same submission. The split and MIC
+#                   tables' md5s are written to <OUT_ROOT>/<drug>/chain_inputs.md5 by the first link and a later
+#                   link refuses (exit 3) if either has changed. Never run two links of one run at once
 #   N_SAMPLES       optional: 10 is the Stage A/B smoke (a balanced 10 genomes, train = validate = holdout)
 #   MIC_OBJECTIVE   optional: 'bce' (default, the incumbent binary loss), 'mse' or 'censored' - train on the MIC
 #                   rather than on the R/S call (engine/finetune/mic_trainer). Needs MIC_DIR
@@ -41,7 +48,10 @@
 # Precision is bf16 master weights (CLAUDE.md §0.2; never dtype="auto"). The wall is 35 h: a ~2,500-genome drug runs
 # ~16 min per epoch at ~3 s per step (batch 1 × grad-accum 8), so the 40-epoch cap is ~11 h of training plus the
 # validation passes; the QOS gpu1 cap of FLOTO-SL2-GPU is 36 h. A killed run resumes with
-# --resume-from-checkpoint <OUT_ROOT>/<drug>/checkpoint-<step> (finetune_amr), not by resubmitting this array.
+# --resume-from-checkpoint <OUT_ROOT>/<drug>/checkpoint-<step> (finetune_amr), not by resubmitting this array ---
+# unless it was submitted with RESUME=1, which does exactly that for a chain of links.
+# On Codon every #SBATCH resource line below is overridden on the command line (--gres=gpu:a100:1, cores, --mem,
+# -t <= 4 h, -o/-e) and LOG_ROOT is set: setup/codon/README.md.
 #
 #   sbatch --array=0-9 --export=ALL,TASK=pa_ast,DRUGS=ciprofloxacin:ceftazidime:...,SPLIT_DIR=$P/splits,EMBEDDINGS_DIR=$AMR/processed/esm,\
 #   OUT_ROOT=$P/models,REPO=$WT,EXPECT_SHA=$(git -C $WT rev-parse HEAD) src/bacpredict/engine/finetune/scripts/finetune_amr_array.sh
@@ -104,6 +114,9 @@ drug=${drugs[$TASK_ID]}
 table=$SPLIT_DIR/${drug}_split.csv
 [[ -s $table ]] || { echo "no split table $table"; exit 4; }
 out=$OUT_ROOT/$drug
+if [[ -n ${RESUME:-} && -e $out/results.json ]]; then
+    echo "$out/results.json exists: the run finished in an earlier link, nothing to resume"; exit 0
+fi
 [[ ! -e $out/results.json ]] || { echo "$out/results.json exists: move the old run aside first"; exit 5; }
 # A partially-populated embedding store is the dangerous case: a missing .pt does not fail at submit, it fails
 # hours in. Opt-in (one stat per genome, ~1.5 ms warm) because the stores are normally complete; set it when the
@@ -136,9 +149,29 @@ fi
 read -r -a extra <<<"${EXTRA_HOLDOUTS-holdout_st}"
 
 # finetune_amr writes nothing to its working directory that should live in the repo: run from a logs dir
-RUN_DIR=${LOG_ROOT:-/rds/user/dca36/hpc-work/logs}/finetune_amr_${SLURM_ARRAY_JOB_ID:-local}_${TASK_ID}
+RUN_DIR=${LOG_ROOT:-/rds/user/dca36/hpc-work/logs}/finetune_amr_${SLURM_ARRAY_JOB_ID:-${SLURM_JOB_ID:-local}}_${TASK_ID}
 mkdir -p "$RUN_DIR" "$OUT_ROOT"
 cd "$RUN_DIR"
+
+# A chain link: pin what the run reads, then find where the link before it stopped. A link re-reads the split
+# table from disk, so a table rebuilt between links would move the holdout under a model that is already training.
+resume=
+if [[ -n ${RESUME:-} ]]; then
+    pin="split=$(md5sum < "$table" | cut -d' ' -f1) mic=${mic_table:+$(md5sum < "$mic_table" | cut -d' ' -f1)}"
+    mkdir -p "$out"
+    if [[ -e $out/chain_inputs.md5 ]]; then
+        [[ "$(cat "$out/chain_inputs.md5")" == "$pin" ]] || {
+            echo "the tables changed since this run's first link: now '$pin', then '$(cat "$out/chain_inputs.md5")'"; exit 3; }
+    else
+        echo "$pin" > "$out/chain_inputs.md5"
+    fi
+    resume=$(uv run --project "$REPO" --no-sync python -c '
+import logging, sys
+from bacpredict.engine.finetune.checkpoints import pick_resume_checkpoint
+logging.basicConfig(level=logging.INFO, stream=sys.stderr)
+print(pick_resume_checkpoint(sys.argv[1]) or "")' "$out")
+    echo "chain link: ${resume:+resuming from $resume}${resume:-no complete checkpoint in $out, starting fresh}"
+fi
 echo "[$(date -Is)] host=$(hostname) gpu=${CUDA_VISIBLE_DEVICES:-none} task=$TASK drug=$drug table=$table" \
      "md5=$(md5sum < "$table" | cut -d' ' -f1) out=$out workers=$workers repo=$REPO@${head:0:7}" \
      "${N_SAMPLES:+n_samples=$N_SAMPLES} extra_holdouts=${extra[*]+${extra[*]}}" \
@@ -156,6 +189,6 @@ uv run --project "$REPO" --no-sync python -X faulthandler -m bacpredict.engine.f
     --seed "${SEED:-1}" --num-workers "$workers" ${N_SAMPLES:+--n-samples "$N_SAMPLES"} \
     ${MIC_OBJECTIVE:+--mic-objective "$MIC_OBJECTIVE"} ${MIC_DIR:+--mic-table "$mic_table"} \
     ${MIC_CELLS:+--mic-cells "$MIC_CELLS"} ${MIC_SIGMA_LR:+--mic-sigma-lr "$MIC_SIGMA_LR"} \
-    ${MIC_SIGMA:+--mic-sigma "$MIC_SIGMA"} \
+    ${MIC_SIGMA:+--mic-sigma "$MIC_SIGMA"} ${resume:+--resume-from-checkpoint "$resume"} \
     --extra-holdouts ${extra[@]+"${extra[@]}"}
 echo "[$(date -Is)] done"

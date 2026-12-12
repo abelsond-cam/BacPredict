@@ -1,0 +1,318 @@
+#!/usr/bin/env bash
+# PsA fine-tunes on the CPM-THINNED cohort (David, 2026-12-12; PROJECT_STATE §3.11). Train and validate keep one
+# genome per call-constrained cluster (engine/splits/thin_population_by_cpm: sketchlib, prune); the holdout is the
+# unthinned comparator's, untouched, with its thinned subset (test_thinned) flagged. One stage at a time, from a
+# Codon login node, FROM A DETACHED WORKTREE AT THE SHA TO RUN with BacPredict's venv linked as .venv:
+#
+#   bash src/bacpredict/apps/pa/scripts/train_pa_thinned_models.sh splits        # thinned tables, all ten drugs, each k
+#   bash .../train_pa_thinned_models.sh check-splits   # what the trainer will read, and the pairing with the source
+#   bash .../train_pa_thinned_models.sh smoke          # Stage A as a TWO-LINK chain, each model type
+#   bash .../train_pa_thinned_models.sh overfit        # Stage B, and proof that link 2 resumed
+#   bash .../train_pa_thinned_models.sh submit         # Stage C: one chain of 4-hour links per drug x model type x k
+#   bash .../train_pa_thinned_models.sh status         # per run: finished, newest checkpoint, live jobs
+#   bash .../train_pa_thinned_models.sh collect        # model x subset read-out (engine/finetune/score_thinned_holdout)
+#
+# COHORT picks the arm (default psaonly):
+#   psaonly          source cross_species_psaonly_v2/splits (arm 0's random folds). Comparators, already trained on
+#                    the same holdout and NOT re-run: cross_species_psaonly_v2/models (binary) and
+#                    psaonly_mic/models/censored_interval (MIC interval).
+#   pseudomonadales  source pseudomonadales_random_holdout/splits: the same PsA rows plus Acinetobacter, train-only.
+#                    Each species is thinned by its own list. Comparator: the unthinned MIC models there. There is
+#                    no unthinned binary Pseudomonadales model.
+#
+# TWO MODEL TYPES, EACH WITH ITS COMPARATOR'S OWN RECIPE (read from the comparators' results.json, 2026-12-12):
+#   binary   BCE on the R/S call. Evaluate every half epoch, patience 30 (= 15 epochs), 40-epoch schedule. Half an
+#            epoch and the schedule length are in optimizer steps, so both are recomputed here from the THINNED
+#            train size (steps/epoch = ceil(n_train / 8)), exactly as the comparator's driver did from its own.
+#   mic      censored_interval: --mic-objective censored --mic-cells all at the default sigma, evaluate every 250
+#            steps, patience 15. ⚠ That rule is in steps with no epoch term, so on a thinned (smaller) train set
+#            the same 3,750-step patience window spans more epochs (meropenem k 4: ~10 against the comparator's
+#            ~6). Kept verbatim; recorded in PROJECT_STATE §3.11 as an assumption David may overrule.
+# Both: lr 1.5e-4, bf16, seed 1, batch 1 x accumulation 8, base model pinned to the comparators' revision.
+#
+# CHAINS, NOT ONE LONG JOB. Codon starts a GPU job of <= 4 h at once and makes a longer one wait about two days
+# (setup/codon/README.md), so each run is LINKS identical 4-hour jobs joined by --dependency=afterany, each resuming
+# from the newest complete checkpoint (finetune_amr_array.sh RESUME=1; the trainer restores the optimizer, the
+# schedule and the early-stopping counter). A link that finds results.json exits at once. `submit` refuses a run
+# that already has a queued or running job, matched on the submission's own --export (OUT_ROOT and DRUGS), and it
+# submits each job exactly once: never wrap this script in a retry.
+#
+# ⚠ THE ACCOUNT HOLDS AT MOST 16 GPUs, 205 CORES AND 2,400 G ACROSS ALL ITS RUNNING GPU JOBS (QOS gpu_queues,
+# MaxTRESPerAccount; read 2026-12-12). Every chain here competes with every other GPU job of the account, so the
+# ask per link is kept lean (TRAIN_CORES, TRAIN_MEM) and a pending link's reason is usually MaxGRESPerAccount.
+#
+# Settings: COHORT, KS ("4 6"), MODEL_TYPES ("binary mic"), ONLY (comma-separated drugs for smoke/submit/status/
+# collect; default the four attribution drugs), LINKS (4), LINK_TIME (04:00:00), TRAIN_CORES (8), TRAIN_MEM (64G),
+# SMOKE_DRUG, SMOKE_K, SMOKE_LINK1_TIME, OVERWRITE=1 (let `splits` replace tables whose content differs: every
+# model trained on the old tables is then invalid).
+set -euo pipefail
+
+# What the array reads from the environment (sbatch --export=ALL) must come from this driver, not a stale login shell
+unset N_SAMPLES MODEL LR EVAL_STEPS MAX_STEPS MAX_EPOCHS PATIENCE THRESHOLD SEED NUM_WORKERS EXTRA_HOLDOUTS \
+      TASK DRUGS SPLIT_DIR SPLIT_MANIFEST_MD5 EMBEDDINGS_DIR OUT_ROOT REPO EXPECT_SHA RESUME MODEL_REVISION \
+      MIC_OBJECTIVE MIC_DIR MIC_CELLS MIC_SIGMA MIC_SIGMA_LR PRECISION FREEZE_LAYERNORM_GAINS REQUIRE_ALL_EMBEDDINGS
+
+ROOT=${BACPREDICT_AMR_ROOT:?the AMR root (Codon profile: BACPREDICT_AMR_ROOT)}
+LOGS=${BACPREDICT_LOGS:?the logs root (Codon profile: BACPREDICT_LOGS)}
+HERE=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+PY="$HERE/.venv/bin/python"
+export PYTHONPATH="$HERE/src${PYTHONPATH:+:$PYTHONPATH}"
+P=$ROOT/processed
+ESM=$P/esm
+ARRAY=src/bacpredict/engine/finetune/scripts/finetune_amr_array.sh
+# the comparators' base model, pinned: an unpinned load takes whatever refs/main points at on the day
+MODEL_REVISION=84f85c37a05e55559142b842c1569e265183b554
+
+COHORT=${COHORT:-psaonly}
+PSA_THIN=$P/psa_genome_neighbours
+AC_THIN=$P/acinetobacter_genome_neighbours
+case $COHORT in
+psaonly)
+    SOURCE=$P/cross_species_psaonly_v2/splits
+    INTERVALS=$P/psaonly_mic/intervals
+    BASE_binary=$P/cross_species_psaonly_v2/models
+    BASE_mic=$P/psaonly_mic/models/censored_interval ;;
+pseudomonadales)
+    SOURCE=$P/pseudomonadales_random_holdout/splits
+    INTERVALS=$P/pseudomonadales_random_holdout/intervals
+    BASE_binary=
+    BASE_mic=$P/pseudomonadales_random_holdout/models/censored_interval ;;
+*) echo "unknown COHORT $COHORT (psaonly, pseudomonadales)"; exit 2 ;;
+esac
+T=$P/thinned_random_holdout/$COHORT
+read -r -a K_LIST <<<"${KS:-4 6}"
+read -r -a TYPES <<<"${MODEL_TYPES:-binary mic}"
+DRUGS_ALL=(amikacin cefepime ceftazidime ciprofloxacin meropenem tobramycin imipenem levofloxacin
+           piperacillin-tazobactam aztreonam)
+DRUGS=(ciprofloxacin ceftazidime meropenem tobramycin)
+if [[ -n ${ONLY:-} ]]; then IFS=, read -r -a DRUGS <<<"$ONLY"; fi
+LINKS=${LINKS:-4}
+LINK_TIME=${LINK_TIME:-04:00:00}
+CORES=${TRAIN_CORES:-8}
+MEM=${TRAIN_MEM:-64G}
+SMOKE_DRUG=${SMOKE_DRUG:-meropenem}
+SMOKE_K=${SMOKE_K:-4}
+
+arm_dir() {  # the models directory name of a model type
+    case $1 in binary) echo binary ;; mic) echo censored_interval ;; *) echo "unknown model type $1" >&2; exit 2 ;; esac
+}
+splits_of() { echo "$T/sketchlib_prune_k$1/splits"; }
+models_of() { echo "$T/sketchlib_prune_k$1/models/$(arm_dir "$2")"; }
+list_args() {  # the thinned list of each species for k = $1. PsA's k 6 lists were written at gamma 0.7, which is
+    # the same partition as 0.8 (gamma is inert under prune: PROJECT_STATE §3.11)
+    local k=$1 psa
+    case $k in
+        6) psa="$PSA_THIN/thin_k6/thin_{drug}_sketchlib_prune_k6_g0.7_genomes.csv" ;;
+        *) psa="$PSA_THIN/thin/thin_{drug}_sketchlib_prune_k${k}_g0.8_genomes.csv" ;;
+    esac
+    echo --list "paeruginosa=$psa"
+    if [[ $COHORT == pseudomonadales ]]; then
+        echo --list "acinetobacter=$AC_THIN/thin/thin_{drug}_sketchlib_prune_k${k}_g0.8_genomes.csv"
+        # genomes with no assembly to sketch have no cluster: they are dropped from train and counted
+        [[ -z ${ALLOW_UNLISTED_ACINETOBACTER:-} ]] || echo --allow-unlisted acinetobacter
+    fi
+}
+need_tables() {  # $1 = k, then drugs: the thinned tables, and the interval tables when a MIC model is asked for
+    local k=$1 d s; shift
+    s=$(splits_of "$k")
+    [[ -s $s/split_manifest.json ]] || { echo "no $s/split_manifest.json: run splits first"; exit 1; }
+    for d in "$@"; do
+        [[ -s $s/${d}_split.csv ]] || { echo "no $s/${d}_split.csv: run splits"; exit 1; }
+        [[ " ${TYPES[*]} " != *" mic "* || -s $INTERVALS/${d}_mic_intervals.csv ]] || {
+            echo "no $INTERVALS/${d}_mic_intervals.csv"; exit 1; }
+    done
+}
+clean_worktree() {
+    [[ -x $PY ]] || { echo "no venv at $PY: link BacPredict's venv as $HERE/.venv"; exit 2; }
+    [[ -z "$(git -C "$HERE" status --porcelain --untracked-files=no)" ]] || {
+        echo "$HERE has modified tracked files: what would run is at no SHA"; exit 3; }
+}
+live_jobs_for() {  # $1 = OUT_ROOT, $2 = drug -> ids of this account's unfinished jobs whose --export named both.
+    # Matched on the submission line, never the job name: a job from another launcher is named differently and
+    # would still be a second writer on the same directory.
+    local dump
+    dump=$(scontrol show job 2>&1) || { echo "scontrol failed: cannot tell whether $1/$2 has a live job" >&2; exit 1; }
+    awk -v RS= -v root="OUT_ROOT=$1," -v drug="DRUGS=$2," '
+        !/JobState=(COMPLETED|FAILED|TIMEOUT|CANCELLED|OUT_OF_MEMORY|NODE_FAIL|PREEMPTED|BOOT_FAIL|DEADLINE)/ &&
+        index($0, root) && index($0, drug) { if (match($0, /JobId=[0-9]+/)) print substr($0, RSTART + 6, RLENGTH - 6) }
+    ' <<<"$dump"
+}
+submit_link() {  # sbatch ONCE, leave the id in LAST_JOB, print the resource line read back from Slurm
+    local job
+    LAST_JOB=$(sbatch --parsable "$@"); LAST_JOB=${LAST_JOB%%;*}
+    job=$(scontrol show job "$LAST_JOB")
+    echo "JOB $LAST_JOB $(grep -m1 -oE 'JobName=[^ ]+' <<<"$job" | cut -d= -f2) | GPU x$(grep -m1 -oE 'gres/gpu=[0-9]+' <<<"$job" | cut -d= -f2)" \
+         "| $(grep -m1 -oE 'ReqTRES=[^ ]+' <<<"$job") | $(grep -m1 -oE 'TimeLimit=[^ ]+' <<<"$job")" \
+         "| $(grep -m1 -oE 'Partition=[^ ]+' <<<"$job") | $(grep -m1 -oE 'Dependency=[^ ]+' <<<"$job")"
+}
+recipe() {  # $1 = model type, $2 = split table, $3 = patience override (the smoke's, or empty) -> the --export
+    # fragment that sets the stopping rule and the loss
+    case $1 in
+    binary)
+        local n spe
+        n=$("$PY" -c 'import sys
+from bacpredict.engine.splits.load_splits import load_splits
+print(len(load_splits(sys.argv[1])[1]))' "$2")
+        spe=$(( (n + 7) / 8 ))
+        echo "TASK=pa_ast,EVAL_STEPS=$((spe / 2)),PATIENCE=${3:-30},MAX_STEPS=$((spe * 40))" ;;
+    mic)
+        echo "TASK=pa_mic_ast,EVAL_STEPS=250,PATIENCE=${3:-15},MAX_STEPS=100000,MIC_DIR=$INTERVALS,MIC_OBJECTIVE=censored,MIC_CELLS=all" ;;
+    esac
+}
+chain() {  # $1 = job name, $2 = OUT_ROOT, $3 = drug, $4 = k, $5 = model type, $6 = links, $7 = link-1 wall,
+    # $8 = later links' wall, $9 = "smoke" for the 10-genome smoke. Submits the links and records their ids.
+    local name=$1 out_root=$2 drug=$3 k=$4 type=$5 links=$6 wall1=$7 wall=$8 smoke=${9:-}
+    local s md5 sha live prev= i exports
+    s=$(splits_of "$k")
+    live=$(live_jobs_for "$out_root" "$drug")
+    [[ -z $live ]] || { echo "SKIP $name: job(s) $(tr '\n' ' ' <<<"$live")already queued or running for $out_root/$drug"; return 0; }
+    md5=$(md5sum < "$s/split_manifest.json" | cut -d' ' -f1)
+    sha=$(git -C "$HERE" rev-parse HEAD)
+    # OUT_ROOT and DRUGS first and each followed by a comma: live_jobs_for matches on exactly that
+    exports="ALL,OUT_ROOT=$out_root,DRUGS=$drug,RESUME=1,REPO=$HERE,EXPECT_SHA=$sha,SPLIT_DIR=$s,SPLIT_MANIFEST_MD5=$md5"
+    exports+=",EMBEDDINGS_DIR=$ESM,LOG_ROOT=$LOGS,MODEL_REVISION=$MODEL_REVISION,REQUIRE_ALL_EMBEDDINGS=1,HF_HUB_OFFLINE=1"
+    # the smoke: 10 genomes, and patience off (on train = validate the AUROC saturates within a few epochs)
+    exports+=",NUM_WORKERS=$CORES,$(recipe "$type" "$s/${drug}_split.csv" "${smoke:+1000}")${smoke:+,N_SAMPLES=10}"
+    mkdir -p "$out_root/$drug" "$LOGS"
+    for ((i = 1; i <= links; i++)); do
+        submit_link --job-name="$name" --gres="${BACPREDICT_GPU_GRES:-gpu:a100:1}" --cpus-per-task="$CORES" \
+            --mem="$MEM" --time="$([[ $i == 1 ]] && echo "$wall1" || echo "$wall")" \
+            --account="${BACPREDICT_GPU_ACCOUNT:-jlees}" ${BACPREDICT_GPU_PARTITION:+--partition="$BACPREDICT_GPU_PARTITION"} \
+            ${prev:+--dependency=afterany:$prev} -o "$LOGS/%x-%j.out" -e "$LOGS/%x-%j.out" \
+            --export="$exports" "$HERE/$ARRAY"
+        echo "$LAST_JOB link$i $(date -u +%FT%TZ) $sha" >> "$out_root/$drug/chain_jobs.txt"
+        prev=$LAST_JOB
+    done
+}
+
+cd "$HERE"
+case "${1:-}" in
+splits)
+    clean_worktree
+    for k in "${K_LIST[@]}"; do
+        echo "=== k $k -> $(splits_of "$k")"
+        # shellcheck disable=SC2046  # list_args prints one argument per line, none with spaces
+        "$PY" -m bacpredict.engine.splits.apply_thinning_to_split_tables --split-dir "$SOURCE" \
+            $(list_args "$k") --drugs "${DRUGS_ALL[@]}" --out-dir "$(splits_of "$k")" ${OVERWRITE:+--overwrite}
+    done
+    ;;
+check-splits)
+    for k in "${K_LIST[@]}"; do
+        need_tables "$k" "${DRUGS_ALL[@]}"
+        echo "=== k $k: $(splits_of "$k")"
+        "$PY" - "$SOURCE" "$(splits_of "$k")" "$ESM" "$INTERVALS" "${DRUGS_ALL[@]}" <<'EOF'
+import os, sys
+import pandas as pd
+from bacpredict.engine.splits.load_splits import load_split_ids, load_splits, load_thinned_split_ids
+source, thinned, esm, intervals, *drugs = sys.argv[1:]
+have = {f[: -len("_esm_embeddings.pt")] for f in os.listdir(esm) if f.endswith("_esm_embeddings.pt")}  # one readdir
+bad, needed = 0, set()
+print(f"{'drug':<24}{'train':>14}{'%R':>12}{'validate':>13}{'holdout':>9}{'thinned':>9}{'hold_st':>9}{'thinned':>9}"
+      f"{'no interval':>13}  verdict")
+for d in drugs:
+    a_lab, a_tr, a_va, a_ho = load_splits(f"{source}/{d}_split.csv")
+    b_lab, b_tr, b_va, b_ho = load_splits(f"{thinned}/{d}_split.csv")
+    a_st, b_st = (load_split_ids(f"{p}/{d}_split.csv", "holdout_st") for p in (source, thinned))
+    t_ho, t_st = (load_thinned_split_ids(f"{thinned}/{d}_split.csv", s) for s in ("holdout", "holdout_st"))
+    why = []
+    if a_ho != b_ho:
+        why.append("holdout is not the source's, genome for genome")
+    if a_st != b_st:
+        why.append("holdout_st is not the source's")
+    if not set(b_tr) <= set(a_tr) or not set(b_va) <= set(a_va):
+        why.append("train or validate holds a genome the source's does not")
+    if any(a_lab[s] != y for s, y in b_lab.items()):
+        why.append("a label differs from the source's")
+    if not b_tr or not b_va:
+        why.append("train or validate is empty")
+    iv = f"{intervals}/{d}_mic_intervals.csv"
+    no_iv = len(set(b_tr + b_va + b_ho) - set(pd.read_csv(iv, usecols=["Sample"], dtype=str)["Sample"])) \
+        if os.path.exists(iv) else -1
+    needed.update(b_tr + b_va + b_ho + b_st)
+    bad += bool(why)
+    pct = lambda ids, lab: 100 * sum(lab[s] for s in ids) / max(1, len(ids))  # noqa: E731
+    print(f"{d:<24}{f'{len(a_tr)}→{len(b_tr)}':>14}{f'{pct(a_tr, a_lab):.1f}→{pct(b_tr, b_lab):.1f}':>12}"
+          f"{f'{len(a_va)}→{len(b_va)}':>13}{len(b_ho):>9}{len(t_ho):>9}{len(b_st):>9}{len(t_st):>9}{no_iv:>13}  "
+          f"{'ok' if not why else 'FAIL: ' + '; '.join(why)}")
+miss = sorted(needed - have)
+bad += bool(miss)
+print(f"embeddings: {len(needed)} distinct genomes, {len(miss)} without a .pt {miss[:5]}")
+print("check-splits: PASS" if not bad else "check-splits: FAIL")
+sys.exit(1 if bad else 0)
+EOF
+    done
+    ;;
+smoke)
+    # Stage A, as a chain of two links, because Stage C is a chain and a chain fails on its SECOND link. Link 1
+    # is given a wall too short to finish (the smoke is 200 one-step epochs with a checkpoint each), so it is
+    # killed mid-run; link 2 must resume from the newest complete checkpoint and finish.
+    clean_worktree
+    need_tables "$SMOKE_K" "$SMOKE_DRUG"
+    stamp=$(date +%Y%m%d_%H%M%S)
+    for type in "${TYPES[@]}"; do
+        out_root=$(models_of "$SMOKE_K" "$type")/smoke/$stamp
+        chain "thin-smoke-$type" "$out_root" "$SMOKE_DRUG" "$SMOKE_K" "$type" 2 "${SMOKE_LINK1_TIME:-00:05:00}" 01:00:00 smoke
+        mkdir -p "$(models_of "$SMOKE_K" "$type")/smoke"
+        echo "$out_root/$SMOKE_DRUG" > "$(models_of "$SMOKE_K" "$type")/smoke/LATEST"
+        echo "smoke run ($type): $out_root/$SMOKE_DRUG"
+    done
+    ;;
+overfit)
+    for type in "${TYPES[@]}"; do
+        latest=$(models_of "$SMOKE_K" "$type")/smoke/LATEST
+        [[ -s $latest ]] || { echo "no $latest: run smoke first"; exit 1; }
+        run=$(cat "$latest")
+        echo "=== $type: $run"
+        "$PY" -m bacpredict.engine.finetune.check_overfit "$run" --max-loss "${OVERFIT_MAX_LOSS:-0.1}"
+        # the point of the two links: link 2 must have RESUMED, not found the run finished or started again
+        link2=$(awk '$2 == "link2" {print $1}' "$run/chain_jobs.txt" | tail -1)
+        log=$(ls "$LOGS"/thin-smoke-"$type"-"$link2".out)
+        grep -E "^chain link: resuming from|^Resume: checkpoint-" "$log" || {
+            echo "FAIL: link 2 ($log) did not resume: shorten SMOKE_LINK1_TIME and run smoke again"; exit 1; }
+    done
+    ;;
+submit)
+    clean_worktree
+    for k in "${K_LIST[@]}"; do need_tables "$k" "${DRUGS[@]}"; done
+    KS="${K_LIST[*]}" bash "$0" check-splits || { echo "refusing to submit: check-splits fails"; exit 1; }
+    for type in "${TYPES[@]}"; do
+        for k in "${K_LIST[@]}"; do
+            for d in "${DRUGS[@]}"; do
+                out_root=$(models_of "$k" "$type")
+                if [[ -e $out_root/$d/results.json ]]; then echo "SKIP $type k$k $d: results.json exists"; continue; fi
+                chain "thin-${COHORT:0:3}-k$k-${type:0:3}-$d" "$out_root" "$d" "$k" "$type" "$LINKS" "$LINK_TIME" "$LINK_TIME"
+            done
+        done
+    done
+    echo "models: $T/sketchlib_prune_k<k>/models/<binary|censored_interval>/<drug>/   logs: $LOGS/thin-*-<job>.out"
+    ;;
+status)
+    printf '%-8s%-4s%-16s%-10s%-18s%s\n' type k drug finished checkpoint "live jobs"
+    for type in "${TYPES[@]}"; do
+        for k in "${K_LIST[@]}"; do
+            for d in "${DRUGS[@]}"; do
+                out=$(models_of "$k" "$type")/$d
+                done_=no; [[ -e $out/results.json ]] && done_=yes
+                ckpt=$(ls -d "$out"/checkpoint-* 2>/dev/null | sed 's/.*checkpoint-//' | sort -n | tail -1 || true)
+                printf '%-8s%-4s%-16s%-10s%-18s%s\n' "$type" "$k" "$d" "$done_" "${ckpt:--}" \
+                    "$(live_jobs_for "$(models_of "$k" "$type")" "$d" | tr '\n' ' ')"
+            done
+        done
+    done
+    ;;
+collect)
+    for type in "${TYPES[@]}"; do
+        base=BASE_$type
+        args=()
+        [[ -z ${!base} ]] || args+=(--models "unthinned=${!base}")
+        for k in "${K_LIST[@]}"; do
+            args+=(--models "k$k=$(models_of "$k" "$type")" --thinned-splits "k$k=$(splits_of "$k")")
+        done
+        echo "=== $type"
+        "$PY" -m bacpredict.engine.finetune.score_thinned_holdout "${args[@]}" --drugs "${DRUGS[@]}" \
+            --out "$T/readout_$(arm_dir "$type").csv"
+    done
+    ;;
+*)
+    sed -n '2,13p' "$0"; exit 2 ;;
+esac
