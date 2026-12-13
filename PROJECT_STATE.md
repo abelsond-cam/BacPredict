@@ -1,5 +1,7 @@
 # BacPredict — project state
 
+> **2026-12-13 @ this commit (`run-on-codon`) — §3.11's BakRep ingest rate and Bakta database bullets only**: the rate measured in session as the count of `$AMR/raw/bakta/*.bakta.gff3.gz` across a 600 s window with both jobs past their already-fetched prefix; the statuses tallied from the jobs' own `--status-out` files; the database's size and unpacked contents read with `ls`. Nothing else re-verified.
+>
 > **2026-12-13 @ this commit (`run-on-codon`) — §3.11's Phase 1c read-out only**: the model × subset table read from `$AMR/processed/thinned_random_holdout/psaonly/readout_{binary,censored_interval}.csv`, written by `train_pa_thinned_models.sh collect` at `1514a43` from each model's own `eval_scores.npz`; four of its cells (meropenem / binary / k 4 on the full holdout and on `test_thinned` k 4, and ciprofloxacin / MIC / {k 4, unthinned} on `test_thinned` k 4) recomputed from the raw `.npz` and split table by two independent verifiers with fresh code and the values withheld — all matched to every digit, with zero join or label disagreements. The MIC step rate read from two Stage C link logs. The held transfer wave read from another agent's `transfer/bin/csd3_pull_blocks.tsv` and `transfer/state/` on Codon and reported as that file's claim; CSD3 itself was not probed. David's reading of the table and his re-embed decision recorded from his own words. The AllTheBacteria annotation release on Codon confirmed JSON-only from its README and its status table (1,932,812 rows, one `.bakta.json` per sample, no GFF3). The re-embed roster built and read in session: route counts from `reembed_routes.tsv`, Codon's array, QOS, partition and node-local `$TMPDIR` limits from `scontrol`, `sacctmgr` and a two-minute probe job. Nothing else re-verified.
 >
 > **2026-12-13 @ this commit (`run-on-codon`) — §3.11's training step rate on Codon and Stage C's queue state only**: the rate read from the progress lines of six running Stage C links (`$BACPREDICT_LOGS/thin-psa-k{4,6}-bin-*-528065{20,24,28,36,44,53}.out`), the queue from `squeue`. Nothing else re-verified.
@@ -6665,13 +6667,16 @@ contigs are not on Codon. PsA is not in this table: its 9,044 are annotated and 
   and 3.60 s/step (`thin-psa-k4-mic-meropenem-52806586`), bracketing the 3.47 s/step measured on the binary links, so
   the GPU-hour table above needs no revision for model type.
 - **The BakRep annotation pull: two jobs, 52973026 and 52973027**, one per disjoint half of the roster, 8 streams
-  each. `datamover`, 8 cores, 16 G, 48 h. ⚠ **The rate is not yet settled.** Eight streams measured 1.389 s a genome
-  over the first ten minutes (36.6 h for the roster, 76 % of a 48 h wall), which is why it was resplit; sixteen
-  streams then read 0.352 s a genome over the first six, which would be 9.3 h. The second figure is flattered by
-  job 52973026 skipping the 433 genomes the cancelled single job had already fetched, so take it as an upper bound on
-  speed, not a measurement.
-- **`bakta-env-db` (52953294)** is fetching **v5.1, type=full, 2024-01-19, DOI 10.5281/zenodo.10522951** — the release
-  of record — 35.5 GB in. The pixi `bakta` environment built and reports `bakta 1.9.4` with `amrfinder` in its `bin`.
+  each. `datamover`, 8 cores, 16 G, 48 h. **The rate is settled at 0.694 s a genome across the two jobs** — 864 new
+  `*.bakta.gff3.gz` over a clean 600 s window once both jobs were past the genomes the cancelled single job had
+  already fetched — so **~18.0 h for the 93,483 then outstanding**, comfortably inside the 48 h wall and no further
+  resplit needed. It is exactly half the 1.389 s a genome that eight streams measured, which is why the roster was
+  split. (An earlier reading of 0.352 s a genome, quoted in the previous version of this bullet, was flattered by
+  job 52973026 skipping the 433 genomes already on disk; it was never a measurement.) Statuses so far: 1,369
+  `ingested`, zero of any other kind.
+- **`bakta-env-db` (52953294)** fetched **v5.1, type=full, 2024-01-19, DOI 10.5281/zenodo.10522951** — the release
+  of record — 39,401,553,410 bytes to `$AMR/raw/bakta_db/db.tar.gz`, and is now unpacking it into
+  `$AMR/raw/bakta_db/db/` (`version.json`, `psc.dmnd`, `pfam.h3*`, `rRNA.i1*` and the rest already written). The pixi `bakta` environment built and reports `bakta 1.9.4` with `amrfinder` in its `bin`.
   Its first attempt (52917592) died in 12 s: the script called `$BIN/bakta_db` without that `bin` on `PATH`, and
   `bakta_db`'s dependency check shells out to `amrfinder` by name. Nothing had downloaded; the script now exports
   `PATH` first.
