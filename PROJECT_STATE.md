@@ -6249,6 +6249,63 @@ Read from `$AMR/processed/thinned_random_holdout/psaonly/sketchlib_prune_k{4,6}/
   genome that is not its cluster's representative can have its representative in train. So a model's score on the
   full test set still contains same-cluster, same-call pairs; its score on `test_thinned` does not.
 
+**Numbers of record — Acinetobacter thinned by the same rule, and the thinned Pseudomonadales tables** (David,
+2026-12-12: every species is thinned, within its own species; done ahead of the embeddings, which are on CSD3 only).
+
+*Assemblies.* 7,223 of the 7,423 eligible Acinetobacter genomes were fetched to `$AMR/raw/contigs/` (3,905 from
+AllTheBacteria, 3,318 from NCBI; `engine/genomes/stage_assemblies.py`), every one equal in contig count and total
+length to the genome first built on CSD3 (`pseudomonadales_cabbage_v2/genomes/genome_qc.csv`); read from
+`$AMR/processed/acinetobacter_genome_neighbours/staged_assemblies.tsv`. **The other 200 were assembled from reads on
+CSD3, have no published assembly, and are not sketched.**
+
+*Sketch.* 7,113 genomes (the 7,313 with a clean call on any drug, less 200), 25,293,828 pairs, none unfit; read from
+`acinetobacter_genome_neighbours/sketchlib/sketchlib_summary.json`. ⚠ **Largest core distance 0.431, largest
+accessory 0.9998** — against PsA's 0.0277 and 0.422. The cohort is a genus: half its pairs sit at core ≤ 0.017, 9.5 %
+above 0.05, 1 % above 0.105. Each axis is divided by the cohort's own largest value, so **within one Acinetobacter
+species the core axis spans about 0–0.04 of the scaled plane and the accessory axis nearly all of it: this cohort's
+"core + accessory" distance is, in effect, its accessory distance.** That is the consequence of scaling a mixed unit
+by its own maxima, which the plan listed as an assumption David may overrule; it is not a result.
+
+*Thinning, `prune`, γ 0.80.* Read from `acinetobacter_genome_neighbours/thin/thin_<drug>.csv` (rows `all`).
+
+| drug | called and sketched | kept k 4 (thinned) | kept k 6 (thinned) | edges cut by the call, k 4 | neighbour k 4 / k 6 |
+|---|---|---|---|---|---|
+| ciprofloxacin | 4,997 | 2,706 (45.8 %) | 2,339 (53.2 %) | 220 of 5,294 | 0.9284 / 0.9084 |
+| ceftazidime | 4,318 | 2,372 (45.1 %) | 2,084 (51.7 %) | 489 of 4,653 | 0.7964 / 0.7694 |
+| meropenem | 5,601 | 3,128 (44.2 %) | 2,737 (51.1 %) | 417 of 5,739 | 0.8627 / 0.8430 |
+| tobramycin | 2,233 | 1,232 (44.8 %) | 1,065 (52.3 %) | 315 of 2,452 | 0.7544 / 0.7296 |
+| amikacin | 5,275 | 3,014 (42.9 %) | 2,648 (49.8 %) | 645 of 5,413 | 0.7705 / 0.7335 |
+| aztreonam | 1,196 | 652 (45.5 %) | 562 (53.0 %) | 167 of 1,365 | 0.8310 / 0.8086 |
+| cefepime | 3,185 | 1,739 (45.4 %) | 1,509 (52.6 %) | 428 of 3,470 | 0.8133 / 0.7754 |
+| imipenem | 5,928 | 3,218 (45.7 %) | 2,803 (52.7 %) | 390 of 6,306 | 0.8771 / 0.8536 |
+| levofloxacin | 3,302 | 1,733 (47.5 %) | 1,468 (55.5 %) | 148 of 3,610 | 0.9246 / 0.9018 |
+| piperacillin-tazobactam | 2,597 | 1,384 (46.7 %) | 1,196 (53.9 %) | 194 of 2,829 | 0.8902 / 0.8785 |
+
+Acinetobacter thins further than PsA at the same k (43–48 % at k 4 against PsA's 36–42 %), and the call constraint
+cuts far fewer of its nearest-neighbour links (4–13 % at k 4, against the 14–31 % recorded for PsA above).
+
+*The thinned Pseudomonadales tables* — source `pseudomonadales_random_holdout/splits` (arm 0's PsA rows plus
+Acinetobacter, train-only, deliberately unbalanced). Read from
+`$AMR/processed/thinned_random_holdout/pseudomonadales/sketchlib_prune_k{4,6}/splits/split_manifest.json`. PsA's rows
+are the PsA-alone tables' above, exactly; validate, test and ST155 are PsA only. Train, source → k 4 / k 6:
+
+| drug | train, both species | of it Acinetobacter | Acinetobacter with no sketch, dropped | train % R |
+|---|---|---|---|---|
+| ciprofloxacin | 9,690 → 5,530 / 4,768 | 5,168 → 2,706 / 2,339 | 171 | 72.6 → 71.6 (k 4) |
+| ceftazidime | 9,107 → 5,337 / 4,654 | 4,449 → 2,372 / 2,084 | 131 | 61.6 → 60.4 |
+| meropenem | 10,620 → 6,161 / 5,364 | 5,798 → 3,128 / 2,737 | 197 | 62.3 → 61.3 |
+| tobramycin | 5,901 → 3,330 / 2,852 | 2,339 → 1,232 / 1,065 | 106 | 47.1 → 47.6 |
+
+(The other six drugs' tables are written too.) `check-splits` passes every drug on the pairing — test and ST155
+identical to the source's, train and validate subsets, labels unchanged — and fails only on embeddings, as expected:
+**the 5,326 kept Acinetobacter genomes of the k 4 tables have no embedding on Codon.**
+
+**Independently recomputed, tobramycin, k 4** (verifier, fresh code, no repo imports, values withheld): 2,233 nodes
+(1,459 R, 774 S), 2,452 mutual edges cut to 2,137, 1,232 clusters of which 690 singletons, largest 5, neighbour
+0.7543745949449125 on 1,543 scored — all equal to the pipeline's; the partition, the calls and the kept genome of
+every cluster equal the list file's; and the thinned table rebuilt from the two lists equals the written one row
+for row (5,051 rows, zero differing; 106 unsketched Acinetobacter genomes dropped, all train).
+
 **In flight (2026-12-13).**
 - **Stage A, the two-link smoke** (meropenem, k 4, 10 genomes, binary and MIC interval; link 1 is given a 5-minute
   wall so that link 2 has to resume) is queued on Codon and has not started: every GPU job of account `jlees` waits on
