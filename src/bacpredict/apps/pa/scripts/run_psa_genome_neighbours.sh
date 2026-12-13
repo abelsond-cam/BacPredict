@@ -34,7 +34,8 @@
 #
 # Overrides: SPECIES, PSA_SPLITS, PSA_GFF_DIR, CONTIGS_DIR, ALLOW_MISSING, PSA_NEIGHBOURS_OUT, MEANS, MEANS_P95,
 # DRUG, MEASURES, RULES, KS, GAMMAS, SWEEP_OUT_DIR, THIN_OUT_DIR, K, GAMMA, MEASURE; MANIFESTS, REUSED (space-
-# separated), SAMPLES, QC, STAGE_SOURCES, STAGE_WORKERS; and CPUS, MEM, WALL for a cohort larger than PsA's.
+# separated), SAMPLES, QC, STAGE_SOURCES, STAGE_WORKERS; CPUS, MEM, WALL for a cohort larger than PsA's; and
+# NUMACTL (sketch only: numactl options to run it under).
 # Cluster: BACPREDICT_CPU_{ACCOUNT,PARTITION}, BACPREDICT_LOGS — Codon's profile sets them.
 set -euo pipefail
 
@@ -99,7 +100,10 @@ case $stage in
         WORK="${TMPDIR:-/tmp}/${NAME}_sketch_${SLURM_JOB_ID:-local}"
         trap 'rm -rf "$WORK"' EXIT
         if [[ -n ${CONTIGS_DIR:-} ]]; then assemblies=(--contigs-dir "$CONTIGS_DIR"); else assemblies=(--gff-dir "$GFF_DIR"); fi
-        /usr/bin/time -v "$PY" -m bacpredict.engine.genomes.sketch_assemblies --split-dir "$SPLITS" \
+        # NUMACTL (optional) runs the sketch under `numactl $NUMACTL`. An explicit memory policy (--localalloc keeps
+        # the default placement) takes the process out of the kernel's automatic NUMA balancing.
+        # shellcheck disable=SC2086
+        /usr/bin/time -v ${NUMACTL:+numactl $NUMACTL} "$PY" -m bacpredict.engine.genomes.sketch_assemblies --split-dir "$SPLITS" \
             --species "$SPECIES" "${assemblies[@]}" ${ALLOW_MISSING:+--allow-missing} \
             --sketchlib-bin "${SKETCHLIB_BIN:?}" --work-dir "$WORK" --out "$OUT/sketchlib" --cpus "$CPUS" ;;
     stage-assemblies)
