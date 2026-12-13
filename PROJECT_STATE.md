@@ -1,6 +1,6 @@
 # BacPredict — project state
 
-> **2026-12-13 @ this commit (`run-on-codon`) — §3.11's Phase 1c read-out only**: the model × subset table read from `$AMR/processed/thinned_random_holdout/psaonly/readout_{binary,censored_interval}.csv`, written by `train_pa_thinned_models.sh collect` at `1514a43` from each model's own `eval_scores.npz`; four of its cells (meropenem / binary / k 4 on the full holdout and on `test_thinned` k 4, and ciprofloxacin / MIC / {k 4, unthinned} on `test_thinned` k 4) recomputed from the raw `.npz` and split table by two independent verifiers with fresh code and the values withheld — all matched to every digit, with zero join or label disagreements. The MIC step rate read from two Stage C link logs. The held transfer wave read from another agent's `transfer/bin/csd3_pull_blocks.tsv` and `transfer/state/` on Codon and reported as that file's claim; CSD3 itself was not probed. David's reading of the table and his re-embed decision recorded from his own words. The AllTheBacteria annotation release on Codon confirmed JSON-only from its README and its status table (1,932,812 rows, one `.bakta.json` per sample, no GFF3). Nothing else re-verified.
+> **2026-12-13 @ this commit (`run-on-codon`) — §3.11's Phase 1c read-out only**: the model × subset table read from `$AMR/processed/thinned_random_holdout/psaonly/readout_{binary,censored_interval}.csv`, written by `train_pa_thinned_models.sh collect` at `1514a43` from each model's own `eval_scores.npz`; four of its cells (meropenem / binary / k 4 on the full holdout and on `test_thinned` k 4, and ciprofloxacin / MIC / {k 4, unthinned} on `test_thinned` k 4) recomputed from the raw `.npz` and split table by two independent verifiers with fresh code and the values withheld — all matched to every digit, with zero join or label disagreements. The MIC step rate read from two Stage C link logs. The held transfer wave read from another agent's `transfer/bin/csd3_pull_blocks.tsv` and `transfer/state/` on Codon and reported as that file's claim; CSD3 itself was not probed. David's reading of the table and his re-embed decision recorded from his own words. The AllTheBacteria annotation release on Codon confirmed JSON-only from its README and its status table (1,932,812 rows, one `.bakta.json` per sample, no GFF3). The re-embed roster built and read in session: route counts from `reembed_routes.tsv`, Codon's array, QOS, partition and node-local `$TMPDIR` limits from `scontrol`, `sacctmgr` and a two-minute probe job. Nothing else re-verified.
 >
 > **2026-12-13 @ this commit (`run-on-codon`) — §3.11's training step rate on Codon and Stage C's queue state only**: the rate read from the progress lines of six running Stage C links (`$BACPREDICT_LOGS/thin-psa-k{4,6}-bin-*-528065{20,24,28,36,44,53}.out`), the queue from `squeue`. Nothing else re-verified.
 >
@@ -6612,44 +6612,82 @@ outside the table's holdout, zero label disagreements between `y_true` and the t
 ciprofloxacin pair — a symmetric difference of 0 between the two models' genome sets, so the one cell that favours
 thinning is a comparison on exactly the same 847 genomes.
 
+**Numbers of record — the re-embed roster, and what each genome needs.** Read from
+`$HPC_WORK/reembed_roster/reembed_routes.tsv` (124,659 rows), built 2026-12-13 by joining
+`$AMR/processed/thinned_random_holdout/atb_bakta_status_of_cohort.tsv` against a listing of `$AMR/raw/contigs`.
+A genome takes the BakRep route if AllTheBacteria's Bakta release has it (`PASS`), ours if not, and neither if its
+contigs are not on Codon. PsA is not in this table: its 9,044 are annotated and embedded already.
+
+| unit | cohort | BakRep | our Bakta | cannot rebuild |
+|---|---|---|---|---|
+| salmonella | 46,311 | 40,729 | 4,638 | 944 |
+| ecoli_shigella | 39,984 | 28,552 | 10,165 | 1,267 |
+| kpsc | 25,449 | 18,474 | 6,058 | 917 |
+| acinetobacter | 7,423 | 3,639 | 3,584 | 200 |
+| entero_minor | 2,872 | 1,730 | 1,088 | 54 |
+| enterobacter | 2,620 | 1,728 | 671 | 221 |
+| **all** | **124,659** | **94,852** | **26,204** | **3,603** |
+
+- Rosters: `bakrep_roster.tsv` (94,852) and `bakta_run_roster.tsv` (26,204), both `Sample<TAB>$AMR/raw/contigs/<Sample>.fna.gz`,
+  the form `bakta.py ingest` and `run_bakta_array.sh` read. Split into `bakrep_half_{00,01}.tsv` (47,311 / 47,541,
+  verified disjoint) so two ingest jobs run 16 streams between them.
+- **The 3,603 that cannot be rebuilt** are every `portal_gff` (2,048) and every `shovill` (1,555) genome: no contigs
+  on Codon and no AllTheBacteria annotation, so there is nothing here to annotate from. 2.9 % of the cohort, mostly
+  *E. coli*/*Shigella* and *Salmonella*. They drop out of every arm, the null included.
+- **Why BakRep and not the AllTheBacteria tars already on Codon.** That copy is **JSON only** — its `README.md` says
+  so and `atb.bakta.r0.2.status.tsv.gz` has 1,932,812 rows, one `.bakta.json` per sample and no GFF3. No code in this
+  repo takes protein sequences from a Bakta JSON; `extract_proteins_from_gff_fna` translates each CDS out of the
+  contigs with table 11 from GFF3 coordinates, and that is the store PsA was built with. Using Bakta's own `aa` would
+  be a second protein source. The tars stay as a no-network fallback.
+- **BakRep still serves the release of record and answers for this cohort.** A fetched GFF3 reads
+  `# Software: v1.9.4` / `# Database: v5.1, full`, and 39 of 39 probe samples spread across the six units resolved —
+  five returned a connection failure at four concurrent streams and all five returned 200 on a sequential retry.
+- **What follows, and what it costs.** Our own Bakta on the 26,204 ≈ 26,200 core-hours (CSD3 measured ~1 core-hour a
+  genome, array `41747019`); `collate`; protein parquets ≈ 1 h on 32 cores and 266 GB (CSD3 wrote 67,326 in 26 min,
+  job `41582191`); ESM-C on 121,056 genomes ≈ **440 A100 GPU-hours and 1.44 TB** at the 2.728 ms per protein measured
+  on a Codon A100 and this cohort's ~4,800 proteins a genome. New disk ≈ 1.9 TB against 76 TB free.
+- **Codon limits read 2026-12-13, which make this straightforward**: `MaxArraySize` 80,000 (CSD3's is 10,000), so the
+  Bakta run is one array of 6,551 tasks at `CHUNK=4`; QOS `cpu_queues` allows cpu=4,000 and mem=30T per account; the
+  `gpu` partition's wall is **30 days**, so the embedding array needs no four-hour chaining; and a compute node's
+  `$TMPDIR` is a private `/tmp` on a 3.5 T local device, which is Bakta's work directory.
+- **Two calls taken rather than asked.** Embed the whole 121,056 rather than the 96,097 the four drugs' arms need:
+  +26 %, and it covers all ten drugs and any future k, where a later top-up would mean redoing the annotation too.
+  And run our own Bakta on all 26,204, including the 18,644 whose assemblies came from NCBI and which carry NCBI's
+  own annotation — that would cut the run to ~7,500 core-hours, but core-hours are cheap and one annotation source
+  across the cohort is worth more than the saving.
+
 **In flight (2026-12-13).**
-- **Stage C for PsA alone is complete: all 16 chains finished.** The four attribution drugs × {binary, MIC interval} ×
-  {k 4, k 6}, each with its unthinned comparator's own recipe, submitted 2026-12-13 from `bacpredict-1514a43` as
-  chains of four 4-hour links (`afterany`, `RESUME=1`; a link that finds `results.json` exits), job ids between
-  52806520 and 52806615, one A100, 8 cores, 64 G each. Models at
-  `$AMR/processed/thinned_random_holdout/psaonly/sketchlib_prune_k<k>/models/<binary|censored_interval>/<drug>/`.
-  Every run ended on early stopping; no chain had to be continued.
+- **Stage C for PsA alone is complete: all 16 chains finished**, every one on early stopping, none needing its chain
+  continued. The last, ceftazidime binary k 4, stopped at epoch 23.94 with its best at `checkpoint-3330`, epoch 8.98.
+  Models at `$AMR/processed/thinned_random_holdout/psaonly/sketchlib_prune_k<k>/models/<binary|censored_interval>/<drug>/`,
+  job ids between 52806520 and 52806615, one A100, 8 cores, 64 G a link.
 - **The MIC interval model's step rate is the binary model's**: 3.44 s/step (`thin-psa-k6-mic-tobramycin-52806612`)
   and 3.60 s/step (`thin-psa-k4-mic-meropenem-52806586`), bracketing the 3.47 s/step measured on the binary links, so
   the GPU-hour table above needs no revision for model type.
-- **`bakta-env-db` (52953294, `datamover`, 8 cores, 32 G, 8 h)** is fetching the Bakta database. The pixi `bakta`
-  environment built and reports `bakta 1.9.4`, and `amrfinder` is present in its `bin`. Its first attempt (52917592)
-  failed in 12 s: the script invoked `$BIN/bakta_db` without putting that `bin` on `PATH`, and `bakta_db`'s dependency
-  check shells out to `amrfinder` by name. Nothing was downloaded; the script now exports the `PATH` first.
-- Nothing else of this layer is running. Every sketch, thinning and table job above has completed.
-
-**⚠ The other species' embeddings are a HELD row of the CSD3 → Codon transfer, not something to rebuild.** Read
-2026-12-13 from another agent's transfer machinery on Codon, `/nfs/research/jlees/abelson/transfer/bin/csd3_pull_blocks.tsv`
-and `…/state/` — **a claim from that file, not verified against CSD3, which this layer does not probe.** Its wave 9 is
-marked *HELD — never run by a chain; each row is started by hand once he names it*, and holds exactly the stores this
-layer needs, pulled from CSD3's `david/` tree into the same flat destinations the PsA store already uses:
-
-| block | size | lands in |
-|---|---|---|
-| `gamma_esm_pseudomonadales` | 52 GB | `amr_prediction/processed/esm/` |
-| `gamma_esm_enterobacterales_1` | 541 GB | `amr_prediction/processed/esm/` |
-| `gamma_esm_enterobacterales_2` | 541 GB | `amr_prediction/processed/esm/` |
-| `gamma_protein_seq_pseudomonadales` | 16 GB | `amr_prediction/processed/protein_sequences/` |
-| `gamma_protein_seq_enterobacterales` | 250 GB | `amr_prediction/processed/protein_sequences/` |
-
-The two ESM figures match this layer's own independent estimates of the CSD3 stores (Acinetobacter 52 GB,
-Enterobacterales 1.08 TB) exactly. PsA's equivalents are wave 8 and have landed (`gamma_esm_psa_nopseudo` 62 GB and
-`gamma_protein_seq_psa_nopseudo` 19 GB, both `rc=0`, 2026-12-06), which is why `processed/esm` holds 9,044 files. The
-same file records David's ranking of 2026-12-06 — "then the gamma ESM — Pseudomonadales above the two Enterobacterales
-cohorts" — below all the Klebsiella data; the Klebsiella waves have been running since, and nothing has started wave 9.
-**So the choice is not re-embed-or-wait: it is a 1.4 TB pull on a route that is already live, against ~26,000 core-hours
-of Bakta plus ~349 A100 GPU-hours of ESM-C to rebuild what already exists.** Starting those rows belongs to the agent
-that owns the transfer, and to David.
+- **The BakRep annotation pull: two jobs, 52973026 and 52973027**, one per disjoint half of the roster, 8 streams
+  each. `datamover`, 8 cores, 16 G, 48 h. ⚠ **The rate is not yet settled.** Eight streams measured 1.389 s a genome
+  over the first ten minutes (36.6 h for the roster, 76 % of a 48 h wall), which is why it was resplit; sixteen
+  streams then read 0.352 s a genome over the first six, which would be 9.3 h. The second figure is flattered by
+  job 52973026 skipping the 433 genomes the cancelled single job had already fetched, so take it as an upper bound on
+  speed, not a measurement.
+- **`bakta-env-db` (52953294)** is fetching **v5.1, type=full, 2024-01-19, DOI 10.5281/zenodo.10522951** — the release
+  of record — 35.5 GB in. The pixi `bakta` environment built and reports `bakta 1.9.4` with `amrfinder` in its `bin`.
+  Its first attempt (52917592) died in 12 s: the script called `$BIN/bakta_db` without that `bin` on `PATH`, and
+  `bakta_db`'s dependency check shells out to `amrfinder` by name. Nothing had downloaded; the script now exports
+  `PATH` first.
+- ⚠ **The Codon annotations will not carry CSD3's tool-environment fingerprint.** `bakta.py` fingerprints the pixi
+  env's `conda-meta` filenames together with the database's `version.json` and the AMRFinderPlus database version, so
+  a fresh solve gives a different md5 at the same Bakta 1.9.4 and DB v5.1. CSD3's reference run roster is not on
+  Codon in any case: PsA's 9,044 GFF3 arrived as a bare transfer block with no `.ingest.json` or `.run.json` beside
+  them, so `collate` could not accept them and nothing here re-collates PsA. The rebuilt species are internally
+  consistent under the new fingerprint, which is what their `collate` will pin.
+- **The cluster-specific lines are now settings, not constants.** `run_bakta_array.sh` takes `BAKTA_TMP_BASE` (Codon
+  has no `/local`, and the old fallback would have written Bakta's work directory under `$HOME`); on Codon the base is
+  `/tmp`, which Slurm gives each job privately on a 3.5 T local device. `build_embeddings_reusing_built.sh` — the
+  driver behind `build_acinetobacter_embeddings.sh` and the cabbage_v2 wrappers — now reads
+  `BACPREDICT_{LOGS,CPU_ACCOUNT,CPU_PARTITION,GPU_ACCOUNT,GPU_PARTITION,GPU_GRES}` from the profile and passes the GPU
+  array its `-o/-e` and `LOG_ROOT`. CSD3's values remain the defaults.
+- Nothing else of this layer is running.
 
 **Decision of record (David, 2026-12-13): re-embed on Codon.** Told that wave 9 was planned and never ran — *"So, we
 planned to transfer this from csd3 and it didn't? Then we have to re-embed."* Acinetobacter and Enterobacterales are
