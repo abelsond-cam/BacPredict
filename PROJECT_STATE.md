@@ -1,6 +1,6 @@
 # BacPredict — project state
 
-> **2026-12-13 @ this commit (`run-on-codon`) — §3.11's Phase 1c read-out only**: the model × subset table read from `$AMR/processed/thinned_random_holdout/psaonly/readout_{binary,censored_interval}.csv`, written by `train_pa_thinned_models.sh collect` at `1514a43` from each model's own `eval_scores.npz`; four of its cells (meropenem / binary / k 4 on the full holdout and on `test_thinned` k 4, and ciprofloxacin / MIC / {k 4, unthinned} on `test_thinned` k 4) recomputed from the raw `.npz` and split table by two independent verifiers with fresh code and the values withheld — all matched to every digit, with zero join or label disagreements. The MIC step rate read from two Stage C link logs. Nothing else re-verified.
+> **2026-12-13 @ this commit (`run-on-codon`) — §3.11's Phase 1c read-out only**: the model × subset table read from `$AMR/processed/thinned_random_holdout/psaonly/readout_{binary,censored_interval}.csv`, written by `train_pa_thinned_models.sh collect` at `1514a43` from each model's own `eval_scores.npz`; four of its cells (meropenem / binary / k 4 on the full holdout and on `test_thinned` k 4, and ciprofloxacin / MIC / {k 4, unthinned} on `test_thinned` k 4) recomputed from the raw `.npz` and split table by two independent verifiers with fresh code and the values withheld — all matched to every digit, with zero join or label disagreements. The MIC step rate read from two Stage C link logs. The held transfer wave read from another agent's `transfer/bin/csd3_pull_blocks.tsv` and `transfer/state/` on Codon and reported as that file's claim; CSD3 itself was not probed. Nothing else re-verified.
 >
 > **2026-12-13 @ this commit (`run-on-codon`) — §3.11's training step rate on Codon and Stage C's queue state only**: the rate read from the progress lines of six running Stage C links (`$BACPREDICT_LOGS/thin-psa-k{4,6}-bin-*-528065{20,24,28,36,44,53}.out`), the queue from `squeue`. Nothing else re-verified.
 >
@@ -6637,10 +6637,33 @@ thinning is a comparison on exactly the same 847 genomes.
   check shells out to `amrfinder` by name. Nothing was downloaded; the script now exports the `PATH` first.
 - Nothing else of this layer is running. Every sketch, thinning and table job above has completed.
 
-**Next.** (1) **Stop for David's read of the Phase 1c table above.** When `thin-psa-k4-bin-ceftazidime` lands, `collect`
-again to fill its three cells; the rest of the table will not change. (2) **David's decision on the three-order cohort:
-re-embed on Codon or wait for CSD3**, from the cost table above. The check of 2026-12-13 settles the question that
-preceded it: **no Acinetobacter or Enterobacterales proteins, embeddings or Bakta annotations exist on Codon** —
+**⚠ The other species' embeddings are a HELD row of the CSD3 → Codon transfer, not something to rebuild.** Read
+2026-12-13 from another agent's transfer machinery on Codon, `/nfs/research/jlees/abelson/transfer/bin/csd3_pull_blocks.tsv`
+and `…/state/` — **a claim from that file, not verified against CSD3, which this layer does not probe.** Its wave 9 is
+marked *HELD — never run by a chain; each row is started by hand once he names it*, and holds exactly the stores this
+layer needs, pulled from CSD3's `david/` tree into the same flat destinations the PsA store already uses:
+
+| block | size | lands in |
+|---|---|---|
+| `gamma_esm_pseudomonadales` | 52 GB | `amr_prediction/processed/esm/` |
+| `gamma_esm_enterobacterales_1` | 541 GB | `amr_prediction/processed/esm/` |
+| `gamma_esm_enterobacterales_2` | 541 GB | `amr_prediction/processed/esm/` |
+| `gamma_protein_seq_pseudomonadales` | 16 GB | `amr_prediction/processed/protein_sequences/` |
+| `gamma_protein_seq_enterobacterales` | 250 GB | `amr_prediction/processed/protein_sequences/` |
+
+The two ESM figures match this layer's own independent estimates of the CSD3 stores (Acinetobacter 52 GB,
+Enterobacterales 1.08 TB) exactly. PsA's equivalents are wave 8 and have landed (`gamma_esm_psa_nopseudo` 62 GB and
+`gamma_protein_seq_psa_nopseudo` 19 GB, both `rc=0`, 2026-12-06), which is why `processed/esm` holds 9,044 files. The
+same file records David's ranking of 2026-12-06 — "then the gamma ESM — Pseudomonadales above the two Enterobacterales
+cohorts" — below all the Klebsiella data; the Klebsiella waves have been running since, and nothing has started wave 9.
+**So the choice is not re-embed-or-wait: it is a 1.4 TB pull on a route that is already live, against ~26,000 core-hours
+of Bakta plus ~349 A100 GPU-hours of ESM-C to rebuild what already exists.** Starting those rows belongs to the agent
+that owns the transfer, and to David.
+
+**Next.** (1) **Stop for David's read of the Phase 1c table above.** (2) **David's decision on the three-order cohort**,
+now between **naming wave 9's rows for the existing transfer** and re-embedding on Codon, from the cost table above.
+The check of 2026-12-13 stands: **no Acinetobacter or Enterobacterales proteins, embeddings or Bakta annotations exist
+on Codon today** —
 `processed/{protein_sequences,protein_sequences_with_pseudogenes,esm,esm_with_pseudogenes}` hold 9,044 files each,
 exactly the PsA cohort, `raw/bakta` holds 9,044 `.bakta.gff3.gz` and nothing else, and no per-species embedding store
 exists anywhere; the assemblies, however, are staged (`raw/contigs`, 121,652). Bound up with the decision and also
