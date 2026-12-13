@@ -1,5 +1,7 @@
 # BacPredict — project state
 
+> **2026-12-13 @ this commit (`run-on-codon`) — §3.11's other-species thinning, the thinned-then-balanced three-order tables, the embedding cost table and Stage A/B only**: every count re-read from the artifacts named there (five `sketchlib_summary.json`, forty `thin_<drug>.csv` rows, five `split_manifest.json`, `genomes_to_embed_per_arm.csv`, both staging tables, the timing and quantile logs); one thinning row (enterobacter / tobramycin / k 4) and one thinned-then-balanced table (meropenem, k 4) rebuilt by independent verifiers with fresh code and the values withheld. The ESM-C byte comparison was made in session and its outputs deleted. §5's NUMA note added. Nothing else re-verified.
+>
 > **2026-12-13 @ this commit (`run-on-codon`) — §3.11's thinned split tables only**: every count in that table re-read from the two `split_manifest.json` files; `check-splits` PASS at both k; tobramycin's two tables rebuilt row for row by an independent verifier with fresh code. The Codon GPU account cap in §5 read from `sacctmgr` and `squeue`. Nothing else re-verified.
 >
 > **2026-12-12 @ this commit (`run-on-codon`) — §3.11 only** (PsA genome neighbours, Steps 1 and 2): the two new concordance arms, both penetrance cuts' family and gene counts, five genomes' means against the per-gene store, the Step 2 sweep's k 15 / γ 0.80 row for both measures, the k 5 / γ 0.80 sketchlib row of the k 5–10 sweep, and four rows of the Step 3 constraint table — meropenem / sketchlib / prune / k 10 (every column, plus the cluster-size distribution and the singleton count), ciprofloxacin / sketchlib / prune / k 5, amikacin / bacformer / prune / k 4, and levofloxacin / sketchlib / prune / k 6 / γ 0.70 — each recomputed from the raw artifacts by nine independent verifiers with fresh code and the values withheld. All matched. The k 6 check matched only after a misstatement in its brief was corrected: it had been told to scale each sketch axis by the cohort's own maximum, where the code scales by the global 9,017-genome maximum (see the ⚠ note in §3.11). The code was not changed. The γ 0.85/0.90 duplication was checked differently, by whole-file comparison rather than by a verifier: 240 rows and 40 per-genome files against their γ 0.80 counterparts, zero mismatches. Nothing else re-verified.
@@ -6353,20 +6355,190 @@ INFERRED from version and counts; coordinates were not compared. Per unit, with 
 Acinetobacter 3,639 / 3,784 · E. coli 28,552 / 11,432 · KpSC 18,474 / 6,975 · Salmonella 40,729 / 5,582 · Enterobacter
 1,728 / 892 · minor 1,730 / 1,142.
 
-**In flight (2026-12-13).**
-- **Stage A, the two-link smoke** (meropenem, k 4, 10 genomes, binary and MIC interval; link 1 is given a 5-minute
-  wall so that link 2 has to resume) is queued on Codon and has not started: every GPU job of account `jlees` waits on
-  the account cap (§5). Stage C — 16 chains of 4-hour links, the four attribution drugs × {binary, MIC interval} ×
-  {k 4, k 6}, each with its unthinned comparator's own recipe — is submitted only after it passes.
-- **Acinetobacter and the Enterobacterales are being staged, sketched and thinned by the same rule** (David,
-  2026-12-12: every species is thinned, within its own species), ahead of their embeddings, which are on CSD3 only.
+**Numbers of record — the Enterobacterales staged, sketched and thinned by the same rule** (David, 2026-12-12: every
+species is thinned, within its own species; done ahead of the embeddings, which are on CSD3 only).
 
-**Next.** (1) Stage C for PsA alone, then the read-out per drug and model type — unthinned comparator, k 4 and k 6
-models, each scored on the full test set and on both `test_thinned` subsets — and stop for David's read. (2) The
-thinned Pseudomonadales tables and their sizes. (3) For the three-order cohort (PsA + Acinetobacter +
-Enterobacterales, with an unthinned null balanced to PsA's rate): exact sizes, GPU-hours, and the cost of
-re-embedding on Codon against waiting for CSD3 — David's decision. A keep rule other than one-per-cluster has still
-not been tried, and singletons — 57–72 % of every setting's kept genomes — are what cap the thinning.
+*Assemblies.* Of the 117,236 eligible Enterobacterales genomes
+(`$AMR/processed/enterobacterales_genome_neighbours/eligible_enterobacterales.csv`), **113,833 are on Codon in
+`$AMR/raw/contigs/`**: 98,473 from AllTheBacteria, 15,326 from NCBI (15,299 in job 52757820, and the 27 whose download
+stalled fetched again) and 34 from the portal. **3,403 are not: 2,048 portal genomes whose manifest is not on Codon and
+1,355 assembled from reads on CSD3.** Read from `staged_assemblies.tsv` and `staged_assemblies_refetch.tsv` in that
+directory. With Acinetobacter's 7,223 the directory holds 121,056 assemblies.
+
+*Sketches.* One per unit, read from `$AMR/processed/<unit>_genome_neighbours/sketchlib/sketchlib_summary.json`; no pair
+was unfit in any unit. The three quantile columns are over all pairs, from
+`$BACPREDICT_LOGS/sketch-distance-quantiles-{52801509,52804854}.out`.
+
+| unit | cohort | sketched | no assembly | pairs | core max | accessory max | core median | core 99 % | pairs with core > 0.05 |
+|---|---|---|---|---|---|---|---|---|---|
+| enterobacter | 2,620 | 2,399 | 221 | 2,876,401 | 0.1229 | 0.8998 | 0.0346 | 0.0721 | 46.34 % |
+| entero_minor | 2,872 | 2,818 | 54 | 3,969,153 | 0.2289 | 0.9949 | 0.1226 | 0.1758 | 89.21 % |
+| kpsc | 25,449 | 24,532 | 917 | 300,897,246 | 0.2909 | 1.0000 | 0.0088 | 0.1004 | 11.16 % |
+| salmonella | 46,311 | 45,367 | 944 | 1,029,059,661 | 0.3469 | 0.9999 | 0.0140 | 0.0378 | 0.16 % |
+| ecoli_shigella | 39,984 | 38,717 | 1,267 | 749,483,686 | 0.3074 | 1.0000 | 0.0231 | 0.0300 | 0.28 % |
+
+⚠ **In every unit the core maximum is set by a few outlier pairs** — Salmonella's is 0.347 with 99 % of its pairs below
+0.038, E. coli's 0.307 with 99 % below 0.030 — and each axis is divided by the unit's own maximum. So, as recorded for
+Acinetobacter above, **the core axis is compressed and each unit's "core + accessory" distance is close to its
+accessory distance**; PsA's core maximum is 0.0277. This is the plan's assumption 5 (own-unit maxima), David's to
+overrule; nothing was changed on account of it.
+
+*Thinning, `prune`, γ 0.80.* Read from `$AMR/processed/<unit>_genome_neighbours/thin/thin_<drug>.csv` (rows `all`).
+Each cell is called-and-sketched → kept at k 4 / k 6; within-cluster concordance is 1.0 in all forty rows.
+
+| unit | ciprofloxacin | ceftazidime | meropenem | tobramycin |
+|---|---|---|---|---|
+| enterobacter | 1,853 → 1,068 / 929 | 2,027 → 1,180 / 1,025 | 1,761 → 1,011 / 875 | 1,084 → 620 / 544 |
+| entero_minor | 2,547 → 1,400 / 1,223 | 2,390 → 1,343 / 1,161 | 2,090 → 1,091 / 928 | 1,356 → 754 / 653 |
+| kpsc | 17,121 → 9,870 / 8,729 | 16,723 → 9,649 / 8,521 | 21,458 → 12,387 / 10,964 | 10,803 → 6,136 / 5,445 |
+| salmonella | 44,230 → 28,497 / 25,739 | 7,236 → 4,446 / 3,904 | 23,335 → 14,665 / 13,052 | 1,886 → 1,205 / 1,052 |
+| ecoli_shigella | 33,289 → 19,976 / 17,760 | 26,179 → 16,387 / 14,666 | 28,095 → 16,448 / 14,524 | 11,319 → 7,101 / 6,375 |
+
+Thinning is 36–48 % at k 4 and 42–56 % at k 6. The same files give, at k 4, neighbour concordance and (in brackets)
+the share of mutual nearest-neighbour links the call constraint cut:
+
+| unit | ciprofloxacin | ceftazidime | meropenem | tobramycin |
+|---|---|---|---|---|
+| enterobacter | 0.628 (21.9 %) | 0.649 (22.5 %) | 0.758 (14.7 %) | 0.657 (18.7 %) |
+| entero_minor | 0.675 (16.8 %) | 0.665 (21.5 %) | 0.850 (7.9 %) | 0.621 (21.6 %) |
+| kpsc | 0.833 (10.7 %) | 0.815 (10.4 %) | 0.842 (9.7 %) | 0.797 (11.3 %) |
+| salmonella | 0.888 (7.1 %) | 0.857 (8.2 %) | 0.9996 (0.06 %) | 0.666 (23.2 %) |
+| ecoli_shigella | 0.875 (7.7 %) | 0.759 (15.2 %) | 0.959 (2.6 %) | 0.748 (15.9 %) |
+
+Salmonella on meropenem is almost all susceptible, so the constraint cuts 11 of its 19,284 links and the thinning
+there is by similarity alone; the balancing below is what removes it.
+
+**Independently recomputed, enterobacter / tobramycin / k 4** (verifier, fresh code, no repo imports, values
+withheld): 1,084 nodes (530 R, 554 S), 36 called genomes with no sketch, 1,163 mutual edges cut to 945, 620 clusters of
+which 359 singletons, largest 5, reduction 0.4280442804428044, neighbour 0.6565517241379311 on 725 scored, no mixed
+cluster — all equal to the pipeline's; the partition, the calls and the kept genome of every cluster equal the list
+file's.
+
+**Numbers of record — the three-order cohort, thinned then balanced** (David, 2026-12-12: thin every species, then
+balance to thinned PsA's resistance rate). Tables at
+`$AMR/processed/thinned_random_holdout/pseudomonadales_enterobacterales/sketchlib_prune_k{4,6}/splits/`, read from
+their `split_manifest.json` (md5 `9a490174…` for k 4, `f5103a7d…` for k 6; built at `03b1d55`, seed 1), each balanced
+from the thinned table beside it in `splits_before_balancing/` (manifest md5 `0e3d284d…`, `457e9759…`). Train only;
+each cell is thinned → thinned and balanced.
+
+*k 4*
+
+| drug | target % R | PsA | Acinetobacter | E. coli / Shigella | KpSC | Salmonella | Enterobacter | minor | **train total** |
+|---|---|---|---|---|---|---|---|---|---|
+| ciprofloxacin | 60.73 | 2,824 | 2,706 → 1,182 | 19,976 → 12,253 | 9,870 → 9,246 | 28,497 → 12,307 | 1,068 → 860 | 1,400 → 1,126 | **39,798** |
+| ceftazidime | 49.24 | 2,965 | 2,372 → 1,204 | 16,387 → 10,243 | 9,649 → 8,280 | 4,446 → 1,647 | 1,180 → 563 | 1,343 → 1,113 | **26,015** |
+| meropenem | 43.92 | 3,033 | 3,128 → 1,220 | 16,448 → 1,787 | 12,387 → 9,431 | 14,665 → 75 | 1,011 → 494 | 1,091 → 392 | **16,432** |
+| tobramycin | 37.61 | 2,098 | 1,232 → 699 | 7,101 → 5,581 | 6,136 → 5,344 | 1,205 → 857 | 620 → 506 | 754 → 710 | **15,795** |
+
+*k 6*
+
+| drug | target % R | PsA | Acinetobacter | E. coli / Shigella | KpSC | Salmonella | Enterobacter | minor | **train total** |
+|---|---|---|---|---|---|---|---|---|---|
+| ciprofloxacin | 60.93 | 2,429 | 2,339 → 1,006 | 17,760 → 11,021 | 8,729 → 8,122 | 25,739 → 11,252 | 929 → 740 | 1,223 → 981 | **35,551** |
+| ceftazidime | 49.88 | 2,570 | 2,084 → 1,113 | 14,666 → 9,240 | 8,521 → 7,431 | 3,904 → 1,447 | 1,025 → 527 | 1,161 → 942 | **23,270** |
+| meropenem | 44.46 | 2,627 | 2,737 → 1,077 | 14,524 → 1,588 | 10,964 → 8,171 | 13,052 → 74 | 875 → 430 | 928 → 342 | **14,309** |
+| tobramycin | 38.78 | 1,787 | 1,065 → 617 | 6,375 → 4,951 | 5,445 → 4,866 | 1,052 → 756 | 544 → 443 | 653 → 619 | **14,039** |
+
+- Against the null's train totals above (66,455 / 42,950 / 28,983 / 26,686), the thinned-and-balanced cohort is
+  57–61 % of the null at k 4 and 49–54 % at k 6. Validate, test and ST155 are PsA's thinned-table rows, unchanged.
+- **The null was rebuilt by the same command and came out byte-identical** (its four tables), so the balancing draw
+  is reproducible.
+- ⚠ **A genome with no sketch is in the null's pool and not in the thinned arms'.** It cannot be thinned, so the
+  builder drops it: 3,011 scoreable train genomes on ciprofloxacin, 2,241 on ceftazidime, 2,687 on meropenem and 595
+  on tobramycin, the same at both k (`tables.<drug>.n_unlisted_dropped` in the `splits_before_balancing` manifests;
+  on meropenem: E. coli 1,091 · KpSC 792 · Salmonella 387 · Acinetobacter 197 · Enterobacter 176 · minor 44). The
+  null and the thinned arms therefore differ by these genomes as well as by the thinning.
+- `check-splits` (binary) passes every drug on the pairing at both k and fails only on embeddings, as expected: of
+  the k 4 tables' 62,432 distinct genomes 55,035 have no `.pt` on Codon (57,249 and 50,314 at k 6).
+- **Independently recomputed, meropenem, k 4** (verifier, fresh code, values withheld): the reference is 1,332 R /
+  1,701 S; kept (R, S) per unit — Acinetobacter 536 / 684, E. coli 785 / 1,002, minor 172 / 220, Enterobacter 217 /
+  277, KpSC 4,142 / 5,289, Salmonella 33 / 42 — and the train total 16,432 all equal the manifest's; every balanced
+  row is a verbatim row of the thinned table; validate, test and ST155 hold PsA only and are unchanged.
+- ⚠ **68 train rows of that table carry a fractional label** (0.5, 0.33, 0.67 — a genome with conflicting calls:
+  KpSC 50, Enterobacter 10, E. coli 7, PsA 1). They are not scoreable, so they are neither thinned nor balanced, they
+  pass through all three tables with `thinned_keep = 0`, and `load_splits` never returns them. Found by the verifier.
+
+**Numbers of record — what the three-order cohort costs to embed and to train on Codon** (David, 2026-12-12: size the
+sets and the training, and the cost of re-embedding with ESM, to decide between that and waiting for CSD3). Read from
+`$AMR/processed/thinned_random_holdout/pseudomonadales_enterobacterales/genomes_to_embed_per_arm.csv` (md5
+`6fb9f7a6…`) and `genomes_to_embed_thinned_arms_only.csv` (md5 `7b6b4390…`), written by
+`apps/pa/count_genomes_to_embed_per_arm.py`. Each row is the union of a table's train, validate and test genomes
+over the four attribution drugs.
+
+| arm | genomes | embedded on Codon | to embed | of them, AllTheBacteria Bakta on Codon | need our own annotation | proteins to embed | ESM-C, A100 GPU-h |
+|---|---|---|---|---|---|---|---|
+| null (unthinned, balanced) | 92,412 | 8,729 | 83,683 | 59,881 | 23,802 | 402,647,239 | 305.1 |
+| k 4 | 62,208 | 7,173 | 55,035 | 41,042 | 13,993 | 265,011,533 | 200.8 |
+| k 6 | 57,025 | 6,711 | 50,314 | 37,509 | 12,805 | 242,234,868 | 183.6 |
+| k 4 and k 6 together | 73,163 | 7,433 | 65,730 | 49,587 | 16,143 | 315,253,177 | 238.9 |
+| all three arms | 104,826 | 8,729 | 96,097 | 70,354 | 25,743 | 460,062,769 | 348.6 |
+
+Per drug, from the same file — train genomes, optimiser steps per epoch (batch 1 × accumulation 8) and GPU-hours per
+epoch **at CSD3's ~3 s per step, which has not been measured on Codon**:
+
+| drug | null: train / steps / GPU-h | k 4: train / steps / GPU-h | k 6: train / steps / GPU-h |
+|---|---|---|---|
+| ciprofloxacin | 66,455 / 8,307 / 6.92 | 39,798 / 4,975 / 4.15 | 35,551 / 4,444 / 3.70 |
+| ceftazidime | 42,950 / 5,369 / 4.47 | 26,015 / 3,252 / 2.71 | 23,270 / 2,909 / 2.42 |
+| meropenem | 28,983 / 3,623 / 3.02 | 16,432 / 2,054 / 1.71 | 14,309 / 1,789 / 1.49 |
+| tobramycin | 26,686 / 3,336 / 2.78 | 15,795 / 1,975 / 1.65 | 14,039 / 1,755 / 1.46 |
+| **all four** | **17.2** | **10.2** | **9.1** |
+
+- **ESM-C on Codon, measured** (40 PsA genomes, 247,064 proteins, bf16; `$BACPREDICT_LOGS/esm-timing-a100-52758143.out`
+  and `esm-timing-h200-52758144.out`): **A100 16.87 s per genome = 2.728 ms per protein; H200 8.19 s = 1.324 ms.** The
+  table's GPU-hours use the A100 rate; an H200 would take 0.485 of them. One genome's file is 11.9 MB.
+- **An A100 reproduces the store; an H200 does not, exactly.** Compared in session, the 80 timing outputs then
+  deleted (the 40 genomes are listed in `$HPC_WORK/esm_timing/samples.txt`, so the comparison can be re-run): the
+  A100's files are byte-identical to `processed/esm` for 39 of the 40 genomes and at cosine 1.000000 for the other;
+  the H200's are never byte-identical (per-protein cosine to the A100's: median 0.999982, first percentile 0.999939,
+  minimum 0.9639).
+- ⚠ **Proteins are the gap, more than GPU time.** The embedding stage reads `<Sample>_protein_sequences.parquet`.
+  For the genomes with an AllTheBacteria annotation that file has to be written from Bakta JSON, and no converter
+  exists here. The others — 13,993 (k 4) to 25,743 (all arms) — need our own Bakta run, and neither Bakta nor its
+  database is installed on Codon.
+- ⚠ **The null as defined cannot be completed on Codon.** 3,010 of its 83,683 genomes to embed have neither an
+  assembly on Codon nor a shared annotation — 1,803 portal and 1,207 reads-built; per drug 2,336 / 1,402 / 1,008 / 456
+  (recounted from the null's tables, the three `staged_assemblies*.tsv` and `atb_bakta_status_of_cohort.tsv`). The
+  thinned arms hold none of them, because a genome with no assembly has no sketch.
+- Storage: 55,035 to 96,097 files at about 9–12 MB each, roughly 0.5–1.1 TB.
+
+**Numbers of record — Stage A/B for the thinned runs** (meropenem, k 4, 10 genomes, one two-link chain per model type;
+link 1 given a 5-minute wall so that link 2 has to resume). Runs at
+`$AMR/processed/thinned_random_holdout/psaonly/sketchlib_prune_k4/models/{binary,censored_interval}/smoke/20261212_232850/meropenem`;
+checked by `train_pa_thinned_models.sh overfit` at `1514a43`.
+
+| model | link 1 | link 2 | resumed from | loss | AUROC | verdict |
+|---|---|---|---|---|---|---|
+| binary | 52755044, killed by its wall | 52755045, completed | `checkpoint-74`, early-stopping counter 23 restored | 0.6290 → 0.0000 | 1.000 | PASS (< 0.1) |
+| MIC interval | 52755046, killed by its wall | 52755047, completed | `checkpoint-80`, early-stopping counter 13 restored | 25.2287 → 0.3526 (min 0.2952) | 1.000 | PASS (< 0.45) |
+
+- The censored arm's threshold is 0.45, not 0.1: with σ fixed at 0.5 a width-1 exact cell cannot go below
+  −log(Φ(1) − Φ(−1)) = 0.3817 (§3.9's rule of record). The driver first applied 0.1 to both types and reported the MIC
+  smoke as failed; that was the driver's error, fixed at `1514a43`.
+- Peak memory 12.9–15.4 GB (`sacct` MaxRSS), so a Stage C link asks for 64 G and 8 cores.
+
+**In flight (2026-12-13).**
+- **Stage C for PsA alone: 16 chains, submitted 2026-12-13 from `bacpredict-1514a43`** — the four attribution drugs ×
+  {binary, MIC interval} × {k 4, k 6}, each with its unthinned comparator's own recipe, each a chain of four 4-hour
+  links (`afterany`, `RESUME=1`; a link that finds `results.json` exits). 64 links, job ids between 52806520 and
+  52806615, one A100, 8 cores, 64 G each; names `thin-psa-k<k>-<bin|mic>-<drug>`. Models land in
+  `$AMR/processed/thinned_random_holdout/psaonly/sketchlib_prune_k<k>/models/<binary|censored_interval>/<drug>/`,
+  each with its `chain_jobs.txt`. **At submission none had started:** all 16 first links were pending on
+  `MaxGRESPerAccount`, the account's 16 GPUs being held by this user's other jobs (§5).
+- Nothing else of this layer is running. Every sketch, thinning and table job above has completed.
+
+**Next.** (1) When the chains finish: `train_pa_thinned_models.sh collect` — per drug and model type, the unthinned
+comparator and the k 4 and k 6 models, each scored on the full test set and on both `test_thinned` subsets — one
+`test_thinned` AUROC recomputed independently, then **stop for David's read**. Read training seconds per step on Codon
+from the first links. (2) **David's decision on the three-order cohort: re-embed on Codon or wait for CSD3**, from the
+cost table above. Bound up with it and also his: whether the null drops the 3,010 genomes that cannot be embedded on
+Codon; whether an A100 is required (it reproduces the store) or an H200 is acceptable (half the hours); whether the
+other species' sketch distances keep their own-unit maxima; and the MIC arm's stopping rule, which cannot be the
+comparator's 250-step evaluations with patience 15 at 2,000–8,000 steps per epoch. No MIC interval tables exist for
+this cohort yet, and no unthinned binary Pseudomonadales model exists as a comparator for arm ii. (3) Arm ii
+(thinned Pseudomonadales) trains once the kept Acinetobacter genomes have embeddings. A keep rule other than
+one-per-cluster has still not been tried, and singletons — 57–72 % of every setting's kept PsA genomes — are what cap
+the thinning.
 
 **Caveats.**
 - Concordance is 1-NN agreement of calls, not a model score, and on an ST-disjoint holdout it measures transfer across
@@ -6395,7 +6567,7 @@ not been tried, and singletons — 57–72 % of every setting's kept genomes —
   a genome whose neighbourhood is discordant. Neither bias is quantified; the measures are compared to each other
   under the same bias, not to an absolute.
 - The constrained node set is per drug, so each drug yields its own thinned list, its own split and its own folds.
-  Only meropenem has been run.
+  All ten drugs have been run (the tables above).
 - **The CPM partition moves slightly with the Leiden seed.** Measured on amikacin / bacformer / k 4: seed 0 gives
   4,320 clusters, seed 1 4,325, seed 2 4,319, seed 7 4,318 — a spread of 7, 0.16 % of the clusters. Every table
   here is seed 0. The effect on `reduction` is in the third decimal; its effect on `neighbour` is not measured.
@@ -6415,8 +6587,10 @@ not been tried, and singletons — 57–72 % of every setting's kept genomes —
 - `engine/finetune/score_thinned_holdout.py`; the `RESUME` chain-link path of
   `engine/finetune/scripts/finetune_amr_array.sh`
 - `apps/pa/scripts/{run_psa_genome_neighbours,train_pa_thinned_models}.sh`
+- `apps/pa/count_genomes_to_embed_per_arm.py`
 - `$AMR/processed/psa_genome_neighbours/` (Nuna writes `bacformer_means/` into it),
-  `$AMR/processed/{acinetobacter,enterobacterales}_genome_neighbours/`, `$AMR/processed/thinned_random_holdout/`
+  `$AMR/processed/{acinetobacter,enterobacterales,enterobacter,entero_minor,kpsc,salmonella,ecoli_shigella}_genome_neighbours/`,
+  `$AMR/processed/thinned_random_holdout/`, and the assemblies it staged into `$AMR/raw/contigs/`
 
 ---
 
@@ -6437,6 +6611,10 @@ correct.**
 | `$AMR/processed/psa_genome_neighbours/thin/thin_<drug>.csv` + `…_genomes.csv` | `engine/splits/thin_population_by_cpm` | §3.11 Step 3; the thinned training set | the drug's split and folds |
 | `$AMR/processed/psa_genome_neighbours/thin_gamma/thin_<drug>.csv` + `…_genomes.csv` | the same, `MEASURES=sketchlib RULES=prune KS=4,5 GAMMAS=0.85,0.9` | §3.11 — duplicates of the γ 0.80 settings, kept as the evidence that γ is inert | — |
 | `$AMR/processed/psa_genome_neighbours/thin_k6/thin_<drug>.csv` + `…_genomes.csv` | the same, `KS=6 GAMMAS=0.7` | §3.11 — the k 6 row of the ladder | the drug's split and folds |
+| `$AMR/processed/<unit>_genome_neighbours/{sketchlib/sketchlib_dists.npz, thin/thin_<drug>_sketchlib_prune_k{4,6}_g0.8_genomes.csv}` (acinetobacter, enterobacter, entero_minor, kpsc, salmonella, ecoli_shigella) | `run_psa_genome_neighbours.sh sketch`, `thin` with the unit's settings | the thinned Pseudomonadales and three-order tables | those tables |
+| `$AMR/processed/thinned_random_holdout/psaonly/sketchlib_prune_k{4,6}/splits/` | `engine/splits/apply_thinning_to_split_tables` (`train_pa_thinned_models.sh splits`) from `cross_species_psaonly_v2/splits` and the PsA lists | §3.11's Stage C models; read only through `load_splits` / `load_thinned_split_ids` | every thinned PsA model and its read-out |
+| `$AMR/processed/thinned_random_holdout/pseudomonadales/sketchlib_prune_k{4,6}/splits/` | the same, from `pseudomonadales_random_holdout/splits` and the PsA and Acinetobacter lists | arm ii (not trained) | arm ii's models |
+| `$AMR/processed/thinned_random_holdout/pseudomonadales_enterobacterales/{unthinned_balanced, sketchlib_prune_k{4,6}}/splits/` | `engine/splits/balance_species_to_reference_rate` over the source table (null) or over `splits_before_balancing/` (thinned), seed 1 | arm iii (not trained); `genomes_to_embed_per_arm.csv` | arm iii's models and the cost table |
 | FT `results.json` | `engine/finetune/finetune_amr` | every quoted FT number | Every FT AUROC in §3.1 |
 | `eval_scores.npz` | `engine/finetune/evaluate` | paired CI in `collect_comparison` | The CI only |
 | per-drug ceiling CSVs (`card_ceiling/…`, `tbprofiler_gene_lr_…`) | `apps/kleb/card_determinant_lr` (CARD) · the retired TB probe (WHO) | `catalogue_ceiling_panel.csv` | The ceiling column |
@@ -6524,6 +6702,8 @@ over the cap pends with reason `MaxGRESPerAccount`, however short its wall. Read
 held by this user's own Nuna arrays, so a 5-minute BacPredict smoke waited behind them. Every GPU estimate for work
 here has to be divided across whatever else the account is running.
 
+⚠ **A many-threaded job over a large shared heap can stall on Codon in the kernel's automatic NUMA balancing, and `numactl --localalloc` removes it.** pp-sketchlib's distance stage for E. coli / Shigella (38,717 genomes, 48 threads) froze twice at ~100 % system time with ~44,000 minor faults per second per thread (jobs 52778552, 52792931). Three variants run side by side: under `--localalloc` no system time and the job finished in 18:52 (user 51,159 s, system 60 s, peak 72 GB — `$BACPREDICT_LOGS/ecoli_shigella-neighbours-sketch-52801383.out`); 16 threads without it, 36 % system; `OPENBLAS_NUM_THREADS=1` without it, 99 % system. `run_psa_genome_neighbours.sh sketch` now runs under it by default (`NUMACTL`). A job in this state shows `RUNNING` and writes nothing; `ptrace` is blocked on compute nodes, so read user against system time from `/proc/<pid>/task/*/stat` through `srun --jobid=<id> --overlap`. Method in `~/.claude/cluster_ebi_codon.md`.
+
 **Data roots.** Code resolves the root through `bacpredict.engine.config.resolve_data_root()`
 (`--data-root` → `$BACPREDICT_DATA_ROOT` → `$SCRATCHDIR` → CSD3 path → error).
 
@@ -6608,6 +6788,7 @@ directory was consolidated. Several of these existed nowhere else.
 
 | Date | Decision |
 |---|---|
+| 2026-12-12 | **Training on the thinned cohort — the design** (David). Thin train and validate at sketchlib `prune` k 4 and k 6; leave the test set whole and record `test_thinned`. Binary and MIC interval models on ciprofloxacin, ceftazidime, meropenem and tobramycin, for three cohorts: PsA alone; Pseudomonadales; and PsA + Acinetobacter + Enterobacterales, whose null is the unthinned cohort balanced to PsA's rate. His answers the same day: **the lists are cohort-wide** (clusters drawn over every split together, accepting that test calls helped draw them); **every species is thinned, within its own species**; **the three-order arm is thinned, then balanced**; **PsA trains now and the others when their data lands**, with the three-order cohort sized and costed first so he can choose between re-embedding on Codon and waiting for CSD3. No loss re-weighting. §3.11. |
 | 2026-12-12 | **The cluster graph is constrained by the call, by pruning** (David): an edge to a genome with a different call is dropped, and the concordant neighbours behind it are kept. Not Nuna's ρ rule of halting the walk at the first discordant neighbour, which was run beside it and thins far less. Within-cluster concordance is then 1 by construction, so `reduction`, `neighbour` and the singleton count carry the information. Per drug, over that drug's called genomes. §3.11 |
 | 2026-12-12 | **The CPM sweep goes down in k, not in γ** (David): k 5 and 10 at γ 0.80, Bacformer and sketchlib both, after γ 0.80–0.95 moved almost nothing and every k 15/30 setting thinned past the 10–50 % target. Each sweep writes to its own `SWEEP_OUT_DIR`. §3.11 |
 | 2026-12-12 | **γ is closed as a parameter for this work**, on measurement rather than preference: at k 4 and k 5, sketchlib `prune`, all ten drugs, γ 0.85 and 0.90 reproduce the γ 0.80 partition byte-identically (240 rows and 40 per-genome files compared, zero mismatches). With the earlier γ 0.95 sweep and the k 6 run at γ 0.70, nothing in 0.70–0.95 moves the clustering. **k and the keep rule are the only levers.** §3.11 |
