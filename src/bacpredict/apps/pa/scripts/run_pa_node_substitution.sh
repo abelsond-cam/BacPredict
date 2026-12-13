@@ -62,7 +62,7 @@
 # IG attribution and a substitution side by side — and so `check` can compare base scores against a
 # number produced by a different run of a different method.
 #
-# Overrides: PA_SUB_OUT, PA_SUB_COHORT, PA_SUB_GROUPS, PA_ESM_DIR, PA_PARQUET_DIR, PA_MODELS,
+# Overrides: PA_SUB_OUT, PA_SUB_INPUTS, PA_SUB_COHORT, PA_SUB_GROUPS, PA_ESM_DIR, PA_PARQUET_DIR, PA_MODELS,
 # PA_NUNA, PA_SPLITS, PA_DRUG, SUB_TIME, SUB_MEM, SUB_CORES, SMOKE_N, BASE_TOL, PA_SUB_LOGS,
 # PA_SUB_PLAN, PA_SUB_RANKING, PA_SUB_LABELS, PA_SUB_TOPN, PA_SUB_DONORS, PA_SUB_ARRAY_LIMIT.
 # Cluster: BACPREDICT_{GPU,CPU}_{ACCOUNT,PARTITION}, BACPREDICT_GPU_GRES, BACPREDICT_LOGS — CSD3's
@@ -85,11 +85,17 @@ MODELS=${PA_MODELS:-$ROOT/processed/psaonly_mic/models/censored_interval}
 NUNA=${PA_NUNA:-$ROOT/processed/paeruginosa_cabbage_v2/nuna/nuna_assignments_L7n00.parquet}
 SPLITS=${PA_SPLITS:-$ROOT/processed/cross_species_psaonly_v2/splits}
 OUT=${PA_SUB_OUT:-$ROOT/processed/paeruginosa_cabbage_v2/substitution}
-GROUPS_DIR=${PA_SUB_GROUPS:-$OUT/inputs}
-COHORT=${PA_SUB_COHORT:-$OUT/inputs/ciprofloxacin_ig_recipients.csv}
+# The inputs are anchored at the canonical tree, NOT under $OUT. They are built once (the groups
+# stage, one scp of the recipient cohort) and read by every run; an output directory is per run.
+# Tying the two together meant redirecting the output silently redirected the inputs to a directory
+# that does not exist, and the only thing that said so was a GPU task failing after its queue wait.
+# Measured 2026-12-13: job 52751918, five hours pending, exit on a missing GROUPS.
+INPUTS=${PA_SUB_INPUTS:-$ROOT/processed/paeruginosa_cabbage_v2/substitution/inputs}
+GROUPS_DIR=${PA_SUB_GROUPS:-$INPUTS}
+COHORT=${PA_SUB_COHORT:-$INPUTS/ciprofloxacin_ig_recipients.csv}
 DRUG=${PA_DRUG:-ciprofloxacin}
 LOGS=${PA_SUB_LOGS:-${BACPREDICT_LOGS:-/rds/user/dca36/hpc-work/logs}}
-PLAN=${PA_SUB_PLAN:-$GROUPS_DIR/node_substitution_plan.csv}
+PLAN=${PA_SUB_PLAN:-$INPUTS/node_substitution_plan.csv}
 RANKING=${PA_SUB_RANKING:-}
 LABELS_CSV=${PA_SUB_LABELS:-}
 TOPN=${PA_SUB_TOPN:-20}
@@ -199,6 +205,20 @@ array_exports() {  # array_exports <checkout> <plan> <out dir> [LIMIT=n] — the
 }
 
 stage=${1:?"usage: run_pa_node_substitution.sh groups|smoke <gene>|submit <gene>|check <gene>|plan|smoke-nodes|submit-nodes|check-nodes"}
+# Every file an array task reads, checked on the submitting host before a slot is taken. A task
+# that dies on a missing input has already spent its queue wait, and on a contended account that is
+# the expensive part. smoke-nodes checked less than the stage it exists to protect; now both call
+# this.
+preflight_array_inputs() {
+    local missing=0 f
+    for f in "$COHORT" "$PLAN" "$GROUPS_DIR/gyrA_cip_groups.csv" "$SPLITS/${DRUG}_split.csv"; do
+        [[ -s $f ]] || { echo "missing or empty: $f" >&2; missing=1; }
+    done
+    [[ -d $MODELS/$DRUG ]] || { echo "no checkpoint directory: $MODELS/$DRUG" >&2; missing=1; }
+    [[ $missing -eq 0 ]] || {
+        echo "run the groups stage, the plan stage, or set PA_SUB_INPUTS/PA_MODELS" >&2; exit 1; }
+}
+
 case $stage in
 
 groups)
@@ -308,7 +328,7 @@ plan)
 
 smoke-nodes)
     ar=$(pinned)
-    [[ -s $PLAN ]] || { echo "no plan at $PLAN — run the plan stage" >&2; exit 1; }
+    preflight_array_inputs
     submit_array "$ar" "pa-sub-nodes-smoke" \
         "$(array_exports "$ar" "$PLAN" "$OUT/$DRUG/nodes_smoke" "LIMIT=$SMOKE_N")" \
         "pa-sub-nodes-smoke-%A_%a" "0-0"
@@ -316,10 +336,7 @@ smoke-nodes)
 
 submit-nodes)
     ar=$(pinned)
-    [[ -s $COHORT ]] || { echo "no recipient cohort at $COHORT" >&2; exit 1; }
-    [[ -s $PLAN ]] || { echo "no plan at $PLAN — run the plan stage" >&2; exit 1; }
-    [[ -s $GROUPS_DIR/gyrA_cip_groups.csv ]] || {
-        echo "no gyrA group table for recipient labelling — run the groups stage" >&2; exit 1; }
+    preflight_array_inputs
     last=$(( $(tail -n +2 "$PLAN" | wc -l) - 1 ))
     [[ $last -ge 0 ]] || { echo "the plan has no rows" >&2; exit 1; }
     submit_array "$ar" "pa-sub-nodes" "$(array_exports "$ar" "$PLAN" "$OUT/$DRUG/nodes")" \
