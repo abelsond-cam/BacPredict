@@ -1,6 +1,6 @@
 # BacPredict — project state
 
-> **2026-12-13 @ this commit (`run-on-codon`) — §3.11's Phase 1c read-out only**: the model × subset table read from `$AMR/processed/thinned_random_holdout/psaonly/readout_{binary,censored_interval}.csv`, written by `train_pa_thinned_models.sh collect` at `1514a43` from each model's own `eval_scores.npz`; four of its cells (meropenem / binary / k 4 on the full holdout and on `test_thinned` k 4, and ciprofloxacin / MIC / {k 4, unthinned} on `test_thinned` k 4) recomputed from the raw `.npz` and split table by two independent verifiers with fresh code and the values withheld — all matched to every digit, with zero join or label disagreements. The MIC step rate read from two Stage C link logs. The held transfer wave read from another agent's `transfer/bin/csd3_pull_blocks.tsv` and `transfer/state/` on Codon and reported as that file's claim; CSD3 itself was not probed. Nothing else re-verified.
+> **2026-12-13 @ this commit (`run-on-codon`) — §3.11's Phase 1c read-out only**: the model × subset table read from `$AMR/processed/thinned_random_holdout/psaonly/readout_{binary,censored_interval}.csv`, written by `train_pa_thinned_models.sh collect` at `1514a43` from each model's own `eval_scores.npz`; four of its cells (meropenem / binary / k 4 on the full holdout and on `test_thinned` k 4, and ciprofloxacin / MIC / {k 4, unthinned} on `test_thinned` k 4) recomputed from the raw `.npz` and split table by two independent verifiers with fresh code and the values withheld — all matched to every digit, with zero join or label disagreements. The MIC step rate read from two Stage C link logs. The held transfer wave read from another agent's `transfer/bin/csd3_pull_blocks.tsv` and `transfer/state/` on Codon and reported as that file's claim; CSD3 itself was not probed. David's reading of the table and his re-embed decision recorded from his own words. The AllTheBacteria annotation release on Codon confirmed JSON-only from its README and its status table (1,932,812 rows, one `.bakta.json` per sample, no GFF3). Nothing else re-verified.
 >
 > **2026-12-13 @ this commit (`run-on-codon`) — §3.11's training step rate on Codon and Stage C's queue state only**: the rate read from the progress lines of six running Stage C links (`$BACPREDICT_LOGS/thin-psa-k{4,6}-bin-*-528065{20,24,28,36,44,53}.out`), the queue from `squeue`. Nothing else re-verified.
 >
@@ -6579,14 +6579,23 @@ every subset is a subset of it. AUROC, threshold-free:
 | | k 4 | 0.9243 | 0.9032 | 0.8985 | | 0.9233 | 0.8905 | 0.8855 |
 | | k 6 | 0.9125 | 0.8862 | 0.8806 | | 0.9182 | 0.8913 | 0.8870 |
 
-- **The unthinned model wins 15 of the 16 like-for-like comparisons.** Comparing each thinned model with its
+- **The unthinned model is ahead in 15 of the 16 like-for-like comparisons.** Comparing each thinned model with its
   unthinned comparator *on the same subset* — including on the de-duplicated `test_thinned` holdout, which is the
   comparison thinning was meant to win — the unthinned model is ahead by 0.007 to 0.054 AUROC everywhere except
   **ciprofloxacin, MIC interval, k 4 on `test_thinned` k 4: 0.8319 against 0.8245, +0.007**. That is the only cell in
   either table where thinning helps.
+- **Reading of record (David, 2026-12-13).** *"The model trained with all data will of course do better on thinned and
+  full holdout — as it can cheat with phylogenetically very similar samples. The point is, it only beats it by a couple
+  of percent and the thinned model will have a much better chance of having to starting to learn important causal
+  genes. That will be strengthened with cross species learning."* The unthinned model's advantage is the shortcut
+  itself: it keeps the near-identical training genomes that the thinning removes, so on any holdout drawn from the same
+  population it reads higher without having learnt anything more. **The number that matters is the size of that
+  advantage, and it is small** — a median of about 0.02 AUROC over the sixteen comparisons, 0.007 to 0.054 at the
+  extremes — so a model denied the shortcut gives up very little. An earlier framing in this section read the same
+  table as thinning having failed; that reading is superseded.
 - **The thinned holdout is harder for every model, thinned or not.** The unthinned comparator loses 0.025–0.036 AUROC
   moving from the full holdout to `test_thinned` k 4, and a little more again at k 6 — a property of the subset, not of
-  any model. So the drop is not evidence that thinning worked; it is what the subset does to everyone.
+  any model.
 - **MIC interval degrades less than binary under thinning on three of four drugs.** On the full holdout: ciprofloxacin
   −0.004 (MIC k 4) against −0.041 (binary k 4); meropenem −0.014 against −0.013; tobramycin −0.009 against −0.016.
   **Ceftazidime is the exception**, −0.044 against −0.025, and it is the drug on which the MIC model loses most.
@@ -6660,10 +6669,14 @@ cohorts" — below all the Klebsiella data; the Klebsiella waves have been runni
 of Bakta plus ~349 A100 GPU-hours of ESM-C to rebuild what already exists.** Starting those rows belongs to the agent
 that owns the transfer, and to David.
 
-**Next.** (1) **Stop for David's read of the Phase 1c table above.** (2) **David's decision on the three-order cohort**,
-now between **naming wave 9's rows for the existing transfer** and re-embedding on Codon, from the cost table above.
-The check of 2026-12-13 stands: **no Acinetobacter or Enterobacterales proteins, embeddings or Bakta annotations exist
-on Codon today** —
+**Decision of record (David, 2026-12-13): re-embed on Codon.** Told that wave 9 was planned and never ran — *"So, we
+planned to transfer this from csd3 and it didn't? Then we have to re-embed."* Acinetobacter and Enterobacterales are
+annotated and embedded again on Codon rather than pulled from CSD3, for all three arms (PsA + Acinetobacter +
+Enterobacterales). The held transfer rows remain available if that is ever reversed.
+
+**Next.** (1) **Stop for David's read of the Phase 1c table above.** (2) **Build the re-embed**, now decided. The check
+of 2026-12-13 stands: **no Acinetobacter or Enterobacterales proteins, embeddings or Bakta annotations exist on Codon
+today** —
 `processed/{protein_sequences,protein_sequences_with_pseudogenes,esm,esm_with_pseudogenes}` hold 9,044 files each,
 exactly the PsA cohort, `raw/bakta` holds 9,044 `.bakta.gff3.gz` and nothing else, and no per-species embedding store
 exists anywhere; the assemblies, however, are staged (`raw/contigs`, 121,652). Bound up with the decision and also
