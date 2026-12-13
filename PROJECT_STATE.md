@@ -6306,6 +6306,53 @@ identical to the source's, train and validate subsets, labels unchanged — and 
 every cluster equal the list file's; and the thinned table rebuilt from the two lists equals the written one row
 for row (5,051 rows, zero differing; 106 unsketched Acinetobacter genomes dropped, all train).
 
+**Numbers of record — the three-order cohort: its source tables, its null, and where its proteins are** (David,
+2026-12-12: PsA + Acinetobacter + the Enterobacterales, PsA the only scored species; the null is the unthinned cohort
+balanced so that a species which does not help is thinned away).
+
+*Source tables.* `$AMR/processed/pseudomonadales_enterobacterales_random_holdout/splits/` (all ten drugs), built by
+`train_pa_thinned_models.sh pool` with `engine/splits/build_amr_holdout_splits`: PsA pinned from and asserted against
+`cross_species_cabbage_v2/splits_all10` (9,017 of 9,017 genomes), Acinetobacter (7,423 genomes) and the five
+Enterobacterales units (salmonella 46,311 · ecoli_shigella 39,984 · kpsc 25,449 · entero_minor 2,872 · enterobacter
+2,620) all in train. Checked through `load_splits` on the four attribution drugs: PsA's labels, train, validate, test
+and ST155 rows are arm 0's exactly, in order, and validate and test hold PsA only.
+
+*The null.* `$AMR/processed/thinned_random_holdout/pseudomonadales_enterobacterales/unthinned_balanced/splits/`, by
+`engine/splits/balance_species_to_reference_rate` (seed 1): every other species thinned to PsA's train resistance
+rate. Read from its `split_manifest.json`:
+
+| drug | target % R | PsA | Acinetobacter | E. coli / Shigella | KpSC | Salmonella | Enterobacter | minor | **train total** |
+|---|---|---|---|---|---|---|---|---|---|
+| ciprofloxacin | 61.79 | 4,522 | 5,168 → 2,421 | 34,410 → 20,093 | 17,884 → 16,952 | 45,051 → 18,831 | 1,939 → 1,538 | 2,596 → 2,098 | **66,455** of 111,570 |
+| ceftazidime | 48.43 | 4,658 | 4,449 → 2,129 | 27,098 → 16,241 | 17,444 → 14,228 | 7,560 → 2,847 | 2,126 → 844 | 2,437 → 2,003 | **42,950** of 65,772 |
+| meropenem | 43.47 | 4,822 | 5,798 → 2,252 | 29,186 → 2,915 | 22,250 → 17,402 | 23,722 → 76 | 1,937 → 812 | 2,134 → 704 | **28,983** of 89,849 |
+| tobramycin | 34.95 | 3,562 | 2,339 → 1,234 | 11,467 → 9,084 | 10,971 → 9,179 | 2,005 → 1,448 | 1,120 → 872 | 1,374 → 1,307 | **26,686** of 32,838 |
+
+- **The balancing rule is now a module.** The 2026-11-25 tables were written by a builder that was never committed.
+  `balance_species_to_reference_rate` keeps the scarcer class whole and `round(n_other × odds)` of the class in
+  excess, which reproduces **190 of 190** (drug, split, species) sizes in
+  `cross_species_cabbage_v2/splits_all10_balanced/split_manifest.json`. It reproduces that build's sizes and rule,
+  **not its draw**: the original seed derivation was not recorded, so the two builds keep different genomes.
+- ⚠ **This null is not the 2026-11-25 balanced cohort.** That one split every species into train, validate and
+  holdout and balanced each split; here every species but PsA is train-only, so all of its genomes are candidates for
+  train (meropenem: 21,909 Enterobacterales train genomes here against 13,737 there, plus 2,252 Acinetobacter, which
+  that cohort did not hold).
+- Salmonella on meropenem collapses 23,722 → 76, as intended.
+
+*Where the proteins are.* ⚠ **No other species has an embedding on Codon**, and our own Bakta files are on CSD3. But
+AllTheBacteria's Bakta annotation is on Codon (`/nfs/research/jlees/shared/AllTheBacteria-Annotation`, shared,
+read-only), and **it is the annotation this pipeline took from BakRep**: of the 124,659 Acinetobacter and
+Enterobacterales genomes with a call, **94,852 have a PASS record there — every one of the 94,165 genomes whose
+annotation our tables mark `origin = bakrep`, plus 687 we annotated ourselves — and the other 29,807 have none**
+(read from the two `atb.bakta.*.status.tsv.gz` tables against
+`{pseudomonadales,enterobacterales}_cabbage_v2/genomes/bakta_annotation_embedding_input_unfiltered.csv`; written to
+`$AMR/processed/thinned_random_holdout/atb_bakta_status_of_cohort.tsv`). Eight genomes compared
+(two each of Salmonella, E. coli, KpSC, Acinetobacter; job 52759076): all are **Bakta 1.9.4, database 5.1 full**,
+and in all eight the JSON's CDS + sORF count equals our `n_cds` and its pseudogene count equals our `n_pseudo`.
+INFERRED from version and counts; coordinates were not compared. Per unit, with / without that annotation:
+Acinetobacter 3,639 / 3,784 · E. coli 28,552 / 11,432 · KpSC 18,474 / 6,975 · Salmonella 40,729 / 5,582 · Enterobacter
+1,728 / 892 · minor 1,730 / 1,142.
+
 **In flight (2026-12-13).**
 - **Stage A, the two-link smoke** (meropenem, k 4, 10 genomes, binary and MIC interval; link 1 is given a 5-minute
   wall so that link 2 has to resume) is queued on Codon and has not started: every GPU job of account `jlees` waits on
