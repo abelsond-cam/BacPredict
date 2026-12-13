@@ -5677,10 +5677,43 @@ comparison number yet.
       multiple genes all carrying the information. That must affect the frozen mean prediction — Bacformer does
       better on this than ESM and this must be part of it."* ⚠ **The genome-mean comparison itself has not been run
       and no genome-level AUROC for either store is quoted here.**
-  - **Still to run:** every substitution run (written, pushed, GPU, unsubmitted). The engine's review by an
-    independent agent did not happen: three reviewer subagents were stopped by Opus 5.5 safeguards with a `[bio]`
-    flag, so the conventions checklist was run by hand instead. The Codon gateway refused connections for most of
-    2026-12-11 and is back.
+  - **The twenty-node substitution array has run** (2026-12-13, SLURM **52805609** array 0-19, all 20
+    `COMPLETED`, 24:33-28:44 each; smoke **52803779**; code `4f2b3bb`; Codon worktree
+    `~/workspace/worktrees/BacPredict-4f2b3bb`). Checkpoint
+    `psaonly_mic/models/censored_interval/ciprofloxacin/checkpoint-7000`, fp32, link `mic` sigma=0.5000;
+    1,452 recipients (the ciprofloxacin IG cohort). **The gate passed exactly**: `check-nodes` reports
+    `max_base_gap = 0.0` on all 20 nodes - each genome's unsubstituted score equals the IG run's own
+    `base_logit`, a different run of a different method - and protein counts match genome for genome.
+    Tables: `results/substitution/psa/ciprofloxacin/nodes/*.csv` (20, md5-verified against Codon) and
+    `node_substitution_shifts{,_by_group}.csv`; full provenance in that directory's `SOURCES.md`.
+    **Numbers of record, read from `node_substitution_shifts.csv`** (`base_score` spread for scale:
+    min -4.152, max +10.410, **sd 2.925** dilutions):
+    - **Nineteen of the twenty move the prediction by 1e-6 to 1e-5 dilutions and flip nothing.** Median
+      |delta| runs 1.40e-06 (*serC* 757) to 1.38e-05 (*proS* 714); largest single-genome |delta| among those
+      nineteen is 0.1289 (*ssnA* 3565). Zero predictions flipped in any of them.
+    - **mexZ (node 5315) is the one node in a different regime**: 18 flips, **every one R -> S**,
+      `delta_score` -0.285 to **-2.783**, p95 |delta| 0.7342. 127 of 1,452 recipients have no mexZ at all
+      (`status = absent`). `donor_distance` reaches 0.6705 against a donor L2 of 0.7256 - for those genomes
+      the substitution is close to a total replacement - and `pool_rms` 0.0608 is the highest of the twenty.
+    - ***gyrA* (1762): the structure is right and the magnitude is 1e-5.** By ARDaP group
+      (`node_substitution_shifts_by_group.csv`): a catalogue-hit genome sits **8.8x further** from the
+      susceptible consensus (median `donor_distance` 0.01091 vs 0.001235) and shifts **9-56x more**
+      (median delta -1.05e-05 hit/R, -3.33e-05 hit/S, vs -5.96e-07 none/S), negative throughout - replacing
+      the mutant with wild type lowers the predicted MIC. *parC* (2204) shows the same structure, weaker.
+      ⚠ `group` is **gyrA** carriage in every run, including *parC*'s and *mexZ*'s: the gyrA group table is
+      the recipient labelling for all 20 so one node's breakdown is comparable with the next's.
+    - Spearman rho(|delta|, `donor_distance`) = 0.652 *gyrA*, 0.677 *parC*, 0.539 *mexZ* - the size of the
+      swap drives the size of the shift in every case.
+    - ⚠ **Float32 resolution.** |delta| as a multiple of the float32 ULP at that genome's `base_score`:
+      median 36.0 *gyrA*, 18.0 *parC*, 19.0 *mtnA*, 447.0 *mexZ*; but **8-15 % of genomes are within two ULP**
+      for the small nodes. A shift that size is not separable from the arithmetic. A limit of the measurement,
+      not a property of the model.
+    - **No test, no null, no p-value, and no normalisation of shift by `donor_distance`** - that combination
+      is a decision and it is David's. The reverse-direction (`hit`-donor) run has not been made. **No
+      conclusion is drawn here about whether the model uses these genes; the results are with David.**
+  - **Still to run:** the reverse-direction donor. The engine's review by an independent agent did not happen:
+    three reviewer subagents were stopped by Opus 5.5 safeguards with a `[bio]` flag, so the conventions
+    checklist was run by hand instead.
   - **Substitution is the next attribution method, and it is run over many nodes, not one** (David, 2026-12-12:
     *"the first to do is substitution. It has already been done in TB. It makes absolute sense. If that does not
     pick up anything compared to the neighbouring genes ... then we can be pretty confident it is the model. I
