@@ -1,5 +1,7 @@
 # BacPredict — project state
 
+> **2026-12-13 @ this commit (`run-on-codon`) — §3.11's training step rate on Codon and Stage C's queue state only**: the rate read from the progress lines of six running Stage C links (`$BACPREDICT_LOGS/thin-psa-k{4,6}-bin-*-528065{20,24,28,36,44,53}.out`), the queue from `squeue`. Nothing else re-verified.
+>
 > **2026-12-13 @ this commit (`run-on-codon`) — §3.11's other-species thinning, the thinned-then-balanced three-order tables, the embedding cost table and Stage A/B only**: every count re-read from the artifacts named there (five `sketchlib_summary.json`, forty `thin_<drug>.csv` rows, five `split_manifest.json`, `genomes_to_embed_per_arm.csv`, both staging tables, the timing and quantile logs); one thinning row (enterobacter / tobramycin / k 4) and one thinned-then-balanced table (meropenem, k 4) rebuilt by independent verifiers with fresh code and the values withheld. The ESM-C byte comparison was made in session and its outputs deleted. §5's NUMA note added. Nothing else re-verified.
 >
 > **2026-12-13 @ this commit (`run-on-codon`) — §3.11's thinned split tables only**: every count in that table re-read from the two `split_manifest.json` files; `check-splits` PASS at both k; tobramycin's two tables rebuilt row for row by an independent verifier with fresh code. The Codon GPU account cap in §5 read from `sacctmgr` and `squeue`. Nothing else re-verified.
@@ -6474,16 +6476,18 @@ over the four attribution drugs.
 | all three arms | 104,826 | 8,729 | 96,097 | 70,354 | 25,743 | 460,062,769 | 348.6 |
 
 Per drug, from the same file — train genomes, optimiser steps per epoch (batch 1 × accumulation 8) and GPU-hours per
-epoch **at CSD3's ~3 s per step, which has not been measured on Codon**:
+epoch **at the 3.47 s per step measured on Codon's A100s** (below):
 
 | drug | null: train / steps / GPU-h | k 4: train / steps / GPU-h | k 6: train / steps / GPU-h |
 |---|---|---|---|
-| ciprofloxacin | 66,455 / 8,307 / 6.92 | 39,798 / 4,975 / 4.15 | 35,551 / 4,444 / 3.70 |
-| ceftazidime | 42,950 / 5,369 / 4.47 | 26,015 / 3,252 / 2.71 | 23,270 / 2,909 / 2.42 |
-| meropenem | 28,983 / 3,623 / 3.02 | 16,432 / 2,054 / 1.71 | 14,309 / 1,789 / 1.49 |
-| tobramycin | 26,686 / 3,336 / 2.78 | 15,795 / 1,975 / 1.65 | 14,039 / 1,755 / 1.46 |
-| **all four** | **17.2** | **10.2** | **9.1** |
+| ciprofloxacin | 66,455 / 8,307 / 8.02 | 39,798 / 4,975 / 4.80 | 35,551 / 4,444 / 4.29 |
+| ceftazidime | 42,950 / 5,369 / 5.18 | 26,015 / 3,252 / 3.14 | 23,270 / 2,909 / 2.81 |
+| meropenem | 28,983 / 3,623 / 3.50 | 16,432 / 2,054 / 1.98 | 14,309 / 1,789 / 1.73 |
+| tobramycin | 26,686 / 3,336 / 3.22 | 15,795 / 1,975 / 1.91 | 14,039 / 1,755 / 1.69 |
+| **all four** | **19.9** | **11.8** | **10.5** |
 
+- **Training on Codon, measured: 3.47 s per optimiser step** (8 genomes) on an A100 80GB — 5,485 s over 1,579 steps, evaluation passes excluded, pooled over the first six Stage C links (binary, PsA only; per link 3.42–3.62), read from `$BACPREDICT_LOGS/thin-psa-k{4,6}-bin-*-528065{20,24,28,36,44,53}.out`. GPU utilisation 100 %, 24.4 GB of GPU memory (`nvidia-smi` inside job 52806520). CSD3's figure was ~3 s. One validation pass runs at about 0.135 s per genome (600 genomes in 81 s). ⚠ The rate is for PsA genomes, about 6,200 proteins each; the three-order cohort averages about 4,800 (402,647,239 proteins over 83,683 genomes), so its rate has not been measured and the table may overstate it. The MIC interval model's rate has not been read: none of its links had started.
+- **All three arms cost 42.3 GPU-hours per epoch per model type** at that rate.
 - **ESM-C on Codon, measured** (40 PsA genomes, 247,064 proteins, bf16; `$BACPREDICT_LOGS/esm-timing-a100-52758143.out`
   and `esm-timing-h200-52758144.out`): **A100 16.87 s per genome = 2.728 ms per protein; H200 8.19 s = 1.324 ms.** The
   table's GPU-hours use the A100 rate; an H200 would take 0.485 of them. One genome's file is 11.9 MB.
@@ -6523,14 +6527,20 @@ checked by `train_pa_thinned_models.sh overfit` at `1514a43`.
   links (`afterany`, `RESUME=1`; a link that finds `results.json` exits). 64 links, job ids between 52806520 and
   52806615, one A100, 8 cores, 64 G each; names `thin-psa-k<k>-<bin|mic>-<drug>`. Models land in
   `$AMR/processed/thinned_random_holdout/psaonly/sketchlib_prune_k<k>/models/<binary|censored_interval>/<drug>/`,
-  each with its `chain_jobs.txt`. **At submission none had started:** all 16 first links were pending on
-  `MaxGRESPerAccount`, the account's 16 GPUs being held by this user's other jobs (§5).
+  each with its `chain_jobs.txt`. **As read from `squeue` on 2026-12-13, about two hours after submission:** six first links were
+  running (binary: all four drugs at k 4, ciprofloxacin and ceftazidime at k 6) and the other ten were pending on
+  `MaxGRESPerAccount`, the account's 16 GPUs being shared with this user's other jobs (§5).
+- ⚠ **A binary run that trains its whole 40-epoch schedule does not fit its chain for two drugs.** At the measured
+  rate the full schedule, evaluations included, is 9.9–16.9 h (k 4: ciprofloxacin 15.7, ceftazidime 16.5, meropenem
+  16.9, tobramycin 11.6; k 6: 13.5, 14.3, 14.6, 9.9) against 16 h of links, less what each wall kill loses. Patience
+  30 ends a run 15 epochs after its best evaluation, so this binds only if the best comes late. A chain that ends
+  without `results.json` is continued with `submit`, which resumes it.
 - Nothing else of this layer is running. Every sketch, thinning and table job above has completed.
 
 **Next.** (1) When the chains finish: `train_pa_thinned_models.sh collect` — per drug and model type, the unthinned
 comparator and the k 4 and k 6 models, each scored on the full test set and on both `test_thinned` subsets — one
-`test_thinned` AUROC recomputed independently, then **stop for David's read**. Read training seconds per step on Codon
-from the first links. (2) **David's decision on the three-order cohort: re-embed on Codon or wait for CSD3**, from the
+`test_thinned` AUROC recomputed independently, then **stop for David's read**. Before that: `status`, and `submit`
+again for any chain that ended unfinished; read the MIC model's step rate from its first links. (2) **David's decision on the three-order cohort: re-embed on Codon or wait for CSD3**, from the
 cost table above. Bound up with it and also his: whether the null drops the 3,010 genomes that cannot be embedded on
 Codon; whether an A100 is required (it reproduces the store) or an H200 is acceptable (half the hours); whether the
 other species' sketch distances keep their own-unit maxima; and the MIC arm's stopping rule, which cannot be the
