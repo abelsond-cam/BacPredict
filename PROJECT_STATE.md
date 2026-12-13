@@ -1,5 +1,7 @@
 # BacPredict — project state
 
+> **2026-12-13 @ this commit (`run-on-codon`) — §3.11's Bakta canary, its cost figures and the byte-identity result only**: every count read from the canary's own artifacts (`sacct`, each genome's `.bakta.run.json`, `collate`'s output and the protein parquets); the byte identity established by md5 of `zcat` and an empty `diff` over the non-FASTA section of all four pairs. One independent verifier, given the raw GFF3 paths and the translation definitions but neither the reported values nor the conclusion, reimplemented table 11 from scratch and returned the same four CDS counts, the same pseudogene skips and the same multiset intersection — and found the byte identity, which the first reading had missed and which makes the protein-level comparison circular. That circularity is now recorded beside the number. Nothing else re-verified.
+>
 > **2026-12-13 @ this commit (`run-on-codon`) — §3.11's BakRep ingest rate, the Bakta database and the BakRep-route probe only**: the rate measured in session as the count of `$AMR/raw/bakta/*.bakta.gff3.gz` across a 600 s window with both jobs past their already-fetched prefix, and confirmed by a second 420 s window at 0.685 s a genome; the statuses tallied from the jobs' own `--status-out` files; the database's size, version and unpacked contents read with `ls` and `version.json`. The probe was run in session: `collate` and the protein extractor on four ingested genomes, every protein count checked against that genome's own `.bakta.ingest.json` and against three genomes of the PsA store; its outputs deleted. Nothing else re-verified.
 >
 > **2026-12-13 @ this commit (`run-on-codon`) — §3.11's Phase 1c read-out only**: the model × subset table read from `$AMR/processed/thinned_random_holdout/psaonly/readout_{binary,censored_interval}.csv`, written by `train_pa_thinned_models.sh collect` at `1514a43` from each model's own `eval_scores.npz`; four of its cells (meropenem / binary / k 4 on the full holdout and on `test_thinned` k 4, and ciprofloxacin / MIC / {k 4, unthinned} on `test_thinned` k 4) recomputed from the raw `.npz` and split table by two independent verifiers with fresh code and the values withheld — all matched to every digit, with zero join or label disagreements. The MIC step rate read from two Stage C link logs. The held transfer wave read from another agent's `transfer/bin/csd3_pull_blocks.tsv` and `transfer/state/` on Codon and reported as that file's claim; CSD3 itself was not probed. David's reading of the table and his re-embed decision recorded from his own words. The AllTheBacteria annotation release on Codon confirmed JSON-only from its README and its status table (1,932,812 rows, one `.bakta.json` per sample, no GFF3). The re-embed roster built and read in session: route counts from `reembed_routes.tsv`, Codon's array, QOS, partition and node-local `$TMPDIR` limits from `scontrol`, `sacctmgr` and a two-minute probe job. Nothing else re-verified.
@@ -6691,7 +6693,43 @@ contigs are not on Codon. PsA is not in this table: its 9,044 are annotated and 
   protein length is 300–309 against PsA's 320–321, which is the species difference, not a parse. Extraction ran at
   **1.4 s a genome on four workers**, so the whole 121,056 is ~47 core-hours. This matters because **94,852 of the
   121,056 genomes come down this route**, and it had never been exercised on Codon. Probe artifacts deleted.
-- ⚠ **The Codon annotations will not carry CSD3's tool-environment fingerprint.** `bakta.py` fingerprints the pixi
+- **The Bakta canary: 16 genomes, two from each of the six units plus four BakRep already annotates, all passed**
+  (`bakta-canary`, 52981198, 4 tasks × 4 genomes, `standard`, 10 cores, 64 G, 1:30:00; outputs at
+  `$HPC_WORK/bakta_canary/`). Four extensions plus `run.json` for every genome, **zero gzip failures, zero task
+  failures**. `collate` accepted **16 of 16 as `origin {'bakta_run': 16}`**, telling our runs from BakRep's; protein
+  extraction then returned **exactly `n_cds − n_pseudo` for all 16**, 100 % starting M, zero internal stops, across
+  every unit. One genome, `SAMD00133979`, carries 62 X-bearing proteins — ambiguous bases in a draft assembly,
+  handled as designed; no other canary genome has one.
+- **Numbers of record — what a Bakta genome costs on Codon.** Per-genome wall, from each `run.json`'s own `seconds`:
+  **281 s at 10 cores, mean over the 16** (range 255–547), against the **543 s at 8 threads** the array script's
+  header records for Klebsiella on CSD3. So the 26,204-genome run is **~20,500 core-hours**, not the ~32,000–40,000
+  that header implies and not the ~26,200 quoted before it. Peak memory is **12.0 GiB** (`sacct` MaxRSS 12,588,980 K;
+  the `run.json` `max_child_rss_gb` range is 7.97–12.15), against the **64 G inherited from CSD3** — so the full
+  array should ask **24 G**, which also lets far more tasks share a node.
+- **Numbers of record — our Codon Bakta reproduces BakRep's annotation byte for byte.** Four genomes
+  (`SAMD00467120` acinetobacter, `SAMD00126358` ecoli_shigella, `SAMD00497429` entero_minor, `SAMD00497421`
+  enterobacter) were annotated by us into a separate directory and set against the copies BakRep had already
+  delivered. **The two GFF3 files decompress to identical bytes in all four cases** — equal md5 of `zcat`, and an
+  empty `diff` over every header and feature line — differing only in gzip container size and mtime. Our runs are
+  genuine, not a copy: each `run.json` records its own `seconds` (254.7 / 267.9 / 547.0 / 362.8), its
+  `max_child_rss_gb`, the host `hl-codon-cn-037`, the flags `--keep-contig-headers --skip-plot` and that genome's own
+  `contigs_md5`, all written at 18:35 against BakRep's 18:07. Bakta's GFF3 carries no timestamp, which is what lets
+  two independent installations agree exactly. **The consequence: mixing BakRep's 94,852 genomes with our 26,204
+  introduces nothing** — they are the same annotation.
+  - ⚠ **The protein-level comparison that first produced this is circular and must not be quoted as the evidence.**
+    Proteins extracted from byte-identical files are identical by construction, so the Jaccard of 1.0000 measured
+    over the four protein multisets (3,596 / 4,886 / 4,766 / 4,208, zero on either side only) says nothing about
+    two independent executions. **The file identity is the result; the protein identity follows from it.** This was
+    caught by the independent verifier, not by the first reading.
+  - What the verifier's recompute *does* establish is the **protein extractor**: a from-scratch table-11 translator,
+    written to the definitions and importing nothing from this repo, returned the same four counts and the same
+    pseudogene skips (2 / 10 / 8 / 2 of 3,598 / 4,896 / 4,774 / 4,210 CDS lines), with zero unmappable features,
+    zero slices not a multiple of three and zero 5'-partial features. Alternative start codons recoded to M:
+    239 / 434 / 404 / 389.
+  - Caveat, measured: `transl_except` attributes are present on 3 / 2 / 3 features of three of these genomes and are
+    honoured by **neither** our extractor nor the verifier's, so selenocysteine and pyrrolysine recoding is not
+    modelled — at most three proteins a genome.
+- ⚠ **The Codon annotations will not carry CSD3's tool-environment fingerprint** — a provenance fact with, as the canary now shows, no consequence for the data. `bakta.py` fingerprints the pixi
   env's `conda-meta` filenames together with the database's `version.json` and the AMRFinderPlus database version, so
   a fresh solve gives a different md5 at the same Bakta 1.9.4 and DB v5.1. CSD3's reference run roster is not on
   Codon in any case: PsA's 9,044 GFF3 arrived as a bare transfer block with no `.ingest.json` or `.run.json` beside
