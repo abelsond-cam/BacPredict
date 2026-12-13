@@ -6720,8 +6720,15 @@ contigs are not on Codon. PsA is not in this table: its 9,044 are annotated and 
   already fetched — so **~18.0 h for the 93,483 then outstanding**, comfortably inside the 48 h wall and no further
   resplit needed. It is exactly half the 1.389 s a genome that eight streams measured, which is why the roster was
   split. (An earlier reading of 0.352 s a genome, quoted in the previous version of this bullet, was flattered by
-  job 52973026 skipping the 433 genomes already on disk; it was never a measurement.) Statuses so far: 1,369
-  `ingested`, zero of any other kind.
+  job 52973026 skipping the 433 genomes already on disk; it was never a measurement.) At 4 h 20 the two jobs had
+  **23,658 `ingested`, 64 `refused:names`, 3 `error:transient`**, holding the rate at 0.667 s a genome and leaving
+  about 13 h.
+  - **`refused:names` is a real category, not noise, and it was not foreseen.** The ingest refuses a BakRep GFF3
+    whose contigs are ours *under other names* — identical sequences, different identifiers — because the GFF3's
+    seqids would not join to our contigs file (`IngestRefused: … BakRep's contigs are ours under other names
+    (174/280 identical by name; the same 280 sequences)`). At 64 of 23,722 decided it is **0.27 %**, extrapolating
+    to **~260 genomes over the whole route**. They all have contigs, so the fix is a small follow-up Bakta batch
+    (~20 core-hours) once the pull finishes and the final list is known; nothing has been run for them yet.
 - **`bakta-env-db` (52953294)** fetched **v5.1, type=full, 2024-01-19, DOI 10.5281/zenodo.10522951** — the release
   of record — 39,401,553,410 bytes to `$AMR/raw/bakta_db/db.tar.gz`, and is now unpacking it into
   `$AMR/raw/bakta_db/db/` (`version.json`, `psc.dmnd`, `pfam.h3*`, `rRNA.i1*` and the rest already written). The pixi `bakta` environment built and reports `bakta 1.9.4` with `amrfinder` in its `bin`.
@@ -6775,6 +6782,83 @@ contigs are not on Codon. PsA is not in this table: its 9,044 are annotated and 
   - Caveat, measured: `transl_except` attributes are present on 3 / 2 / 3 features of three of these genomes and are
     honoured by **neither** our extractor nor the verifier's, so selenocysteine and pyrrolysine recoding is not
     modelled — at most three proteins a genome.
+- **The full Bakta run is away: `bakta-reembed`, 53310387, an array of 6,551 tasks over the 26,204 genomes.**
+  `standard`, 10 cores, 24 G, 1:30:00 a task, `CHUNK=4`, throttled `%150` (1,500 cores, 37 % of the 4,000-core
+  `cpu_queues` cap), from worktree `bacpredict-ad0066c` with `EXPECT_SHA=ad0066c` and `BAKTA_TMP_BASE=/tmp`; output
+  into the shared `$AMR/raw/bakta` beside BakRep's. **Cost of record: 20,454 core-hours** — 26,204 × the canary's
+  measured 281 s a genome × 10 cores — and about 14 h of wall. 150 tasks went straight to RUNNING across ~60 nodes;
+  `ReqTRES=cpu=10,mem=24G` confirmed on task 0, zero failures at submission.
+  - **The two routes are disjoint, checked before submitting:** of the 26,204, **0** already had a
+    `*.bakta.gff3.gz` in `$AMR/raw/bakta`, so `--skip-existing` skips nothing and nothing of BakRep's can be
+    overwritten. The roster `$HPC_WORK/reembed_roster/bakta_run_roster.tsv` is 26,204 rows, two columns, 26,204
+    distinct samples, **zero missing contigs files**, and 26,204 = 4 × 6,551 exactly, so no task is short.
+  - **`/tmp` on a Codon compute node is 3.3 T and writable** (`TMPDIR=/tmp`; `/slurm` is read-only, `/scratch`
+    absent) — measured by a 2-minute `srun`, which is why `BAKTA_TMP_BASE=/tmp`. The script's CSD3 fallback would
+    have written under `$HOME`.
+- **Numbers of record — the AllTheBacteria Bakta annotations already on Codon, and exactly what they cover.**
+  `/nfs/research/jlees/shared/AllTheBacteria-Annotation` (Shenwei Shen, `iqbal` group, read-only by convention) is
+  the full ATB Bakta release: **942 `tar.xz`, 1,932,812 samples**, with `atb.bakta.r0.2` and
+  `atb.bakta.incr_release.202408` status tables beside them.
+  - **It is the same software we run.** One JSON extracted and read reports `{"bakta": "1.9.4", "db": {"version":
+    "5.1", "type": "full"}}` — the pair the canary proved deterministic.
+  - **It is JSON, not GFF3, but the JSON is not a summary.** `SAMD00467120.bakta.json` (16.2 MB) holds `features`
+    with **`aa` for every one of its 3,597 CDS**, plus `contig`/`start`/`stop`/`strand`/`product`, *and* the 38
+    contig nucleotide sequences themselves. 3,597 cds + 1 sORF − 2 pseudo = **3,596 proteins, exactly what our own
+    Bakta run and our GFF3 extractor produced for that genome** (its `run.json`: `n_cds 3598, n_pseudo 2`); 100 %
+    start M, zero internal stops.
+  - **Coverage is complete on one route and zero on the other.** All **94,852** genomes of the BakRep route are
+    `assembly_source=atb`, `atb_bakta_status=PASS`, and name **411 distinct tars, all present locally** (1,082 GB,
+    mean 2.63 GB). **None of the 26,204** is there: 25,917 `absent` from ATB and 287 ATB `FAIL`. The 3,603
+    unrebuildable are all `absent` *and* `contigs=False`.
+  - **So the store cannot shrink the Bakta run, but it does make the pull optional.** Extracting one member cost
+    **286 s** (single-threaded xz over a 2.4 GB tar), so all 411 is **~36 core-hours, about 1 h wall at 32
+    workers**, with no network and no `refused:names` (the JSON carries its own contig names and the `aa` directly,
+    so nothing has to join to our contigs). **Not taken**: it would change the protein source for 78 % of the
+    cohort from our table-11 translation to Bakta's own `aa`, the pull is already a third done on the path verified
+    end to end, and its remaining ~13 h is not the critical path. Kept as the cross-check and the fallback.
+- **ESM-C is embedding already, on the fraction of the cohort that is annotated — the chain does not wait for the
+  rest.** `$AMR/processed/cross_species_reembed/genomes/` is the cohort folder; a frozen snapshot of the BakRep
+  statuses gave **24,142 `ingested` genomes** (`ready_batch1.samples`), and all four stages ran tonight:
+
+  | stage | job | result | cost |
+  |---|---|---|---|
+  | `collate` | 53318724 | **24,142 of 24,142, `origin {'bakrep': 24142}`**, no problems file | 3:56, 16 cores, 249 MB |
+  | `proteins` | 53321447 | **24,142 parquets, zero errors**, 3,490 genomes/min | 7:38, 32 cores, 3.4 GB |
+  | `check-proteins` | 53333068 | **PASS** — 24,142/24,142 with a parquet, protein count = CDS − pseudogenes for all 24,142, contigs unchanged since annotation for all 24,142, `problems.csv` 0 rows | 9 s, 32 cores |
+  | `submit` | **53333294** | **81 tasks of ≤299**, `ESM_CONCURRENT=12`, sample list md5 `2eb4aea0…` | 1 A100, 8 cores, 64 G, 4 h a task |
+
+  First reading from the array: **200 `.pt` in its first 4 minutes across 12 tasks ≈ 14 s a genome**, against the
+  13 s the driver's header records from CSD3 — so the 437 A100-hour estimate for all 121,056 stands.
+  `processed/esm` went 9,044 → 9,244; `processed/protein_sequences` 9,044 → 33,186.
+- **Numbers of record — how Codon routes a GPU job, measured with `sbatch --test-only`.** This decides whether the
+  array runs tonight or in two days, and none of it is in the cluster doc.
+  - The submit plugin **silently rewrites `--partition=ampere` to `short_gpu`**, so `esm_embeddings_array.sh`'s
+    CSD3 header needs no edit on Codon. Naming `gpu` explicitly is **refused** (`Specifying gpu partition is not
+    allowed, Please use '--gres'`), which is why `BACPREDICT_GPU_PARTITION` must stay empty.
+  - **Walltime alone picks the partition, and the cliff is at 4 h.** `--time=04:00:00` → `short_gpu`, *"to start at
+    2026-12-13T22:39"* (immediately). `--time=04:01:00` → `gpu`, *"to start at 2026-12-15T22:06"* — **two days
+    later**. The ESM array's hard-coded 4 h is therefore load-bearing, not a convention.
+  - The plugin also refuses a GPU job with neither `--mem` nor `--mem-per-cpu`.
+  - **`$HF_HOME` on Codon already holds the pinned ESM-C revision** `Synthyra/ESMplusplus_small@0c0b9c57a7c3…`
+    (`$HPC_WORK/cache/hf/hub/models--Synthyra--ESMplusplus_small`, and the revisions TSV beside it), so the GPU
+    nodes need no network.
+- ⚠ **The ESM array must always be given `SAMPLES` and `SAMPLES_MD5`, and incremental batches must not share one
+  list file.** Without `SAMPLES` each task counts `TOTAL` by globbing the parquet directory *at the moment it
+  starts* (`esm_embeddings_array.sh:83`) and Python re-globs it (`generate_embeddings.py:160`), so while parquets
+  are still landing the tasks compute different `CHUNK`/`START`/`END` over different sorted lists: genomes are
+  dropped or embedded twice and **every task still exits 0**. With a list, the slice is cut from the full list
+  *before* `--skip-existing` filters it, which the code's own comment says was added after "a race where
+  late-starting tasks indexed a shrunken list and left gaps no task covered". Rewriting a list in place kills the
+  pending tasks of any array pinned to its md5 (exit 3), so each batch gets its own cohort table and its own list.
+  Two further traps the code makes silent: a listed genome with no parquet aborts its whole task before the model
+  loads, and `--skip-existing` tests existence only — a `.pt` is never regenerated when its parquet changes
+  (`check_cohort_store` is the only guard).
+- ⚠ **`bakta collate` is all-or-nothing and destructive, so it can only ever be given finished genomes.** One
+  genome without exactly one current annotation fails the whole run, and the failure path **deletes any existing
+  `--out`** (`bakta.py:622-628`) — so collating the full 121,056 cohort while part of it is still annotating would
+  both produce nothing and destroy the table already in use. Each increment therefore gets its own
+  `bakta_annotation_<stem>.csv`. Re-collating is cheap (24,142 in 4 min at 16 cores), so the cost of redoing it per
+  batch is nil.
 - ⚠ **The Codon annotations will not carry CSD3's tool-environment fingerprint** — a provenance fact with, as the canary now shows, no consequence for the data. `bakta.py` fingerprints the pixi
   env's `conda-meta` filenames together with the database's `version.json` and the AMRFinderPlus database version, so
   a fresh solve gives a different md5 at the same Bakta 1.9.4 and DB v5.1. CSD3's reference run roster is not on
