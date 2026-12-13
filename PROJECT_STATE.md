@@ -1,6 +1,6 @@
 # BacPredict — project state
 
-> **2026-12-13 @ this commit (`run-on-codon`) — §3.11's BakRep ingest rate and Bakta database bullets only**: the rate measured in session as the count of `$AMR/raw/bakta/*.bakta.gff3.gz` across a 600 s window with both jobs past their already-fetched prefix; the statuses tallied from the jobs' own `--status-out` files; the database's size and unpacked contents read with `ls`. Nothing else re-verified.
+> **2026-12-13 @ this commit (`run-on-codon`) — §3.11's BakRep ingest rate, the Bakta database and the BakRep-route probe only**: the rate measured in session as the count of `$AMR/raw/bakta/*.bakta.gff3.gz` across a 600 s window with both jobs past their already-fetched prefix, and confirmed by a second 420 s window at 0.685 s a genome; the statuses tallied from the jobs' own `--status-out` files; the database's size, version and unpacked contents read with `ls` and `version.json`. The probe was run in session: `collate` and the protein extractor on four ingested genomes, every protein count checked against that genome's own `.bakta.ingest.json` and against three genomes of the PsA store; its outputs deleted. Nothing else re-verified.
 >
 > **2026-12-13 @ this commit (`run-on-codon`) — §3.11's Phase 1c read-out only**: the model × subset table read from `$AMR/processed/thinned_random_holdout/psaonly/readout_{binary,censored_interval}.csv`, written by `train_pa_thinned_models.sh collect` at `1514a43` from each model's own `eval_scores.npz`; four of its cells (meropenem / binary / k 4 on the full holdout and on `test_thinned` k 4, and ciprofloxacin / MIC / {k 4, unthinned} on `test_thinned` k 4) recomputed from the raw `.npz` and split table by two independent verifiers with fresh code and the values withheld — all matched to every digit, with zero join or label disagreements. The MIC step rate read from two Stage C link logs. The held transfer wave read from another agent's `transfer/bin/csd3_pull_blocks.tsv` and `transfer/state/` on Codon and reported as that file's claim; CSD3 itself was not probed. David's reading of the table and his re-embed decision recorded from his own words. The AllTheBacteria annotation release on Codon confirmed JSON-only from its README and its status table (1,932,812 rows, one `.bakta.json` per sample, no GFF3). The re-embed roster built and read in session: route counts from `reembed_routes.tsv`, Codon's array, QOS, partition and node-local `$TMPDIR` limits from `scontrol`, `sacctmgr` and a two-minute probe job. Nothing else re-verified.
 >
@@ -6680,6 +6680,17 @@ contigs are not on Codon. PsA is not in this table: its 9,044 are annotated and 
   Its first attempt (52917592) died in 12 s: the script called `$BIN/bakta_db` without that `bin` on `PATH`, and
   `bakta_db`'s dependency check shells out to `amrfinder` by name. Nothing had downloaded; the script now exports
   `PATH` first.
+- **The BakRep route is proven end to end on Codon, from its GFF3 to a protein parquet.** Four ingested genomes
+  (`SAMD00061232`, `SAMD00061290`, `SAMD00126399`, `SAMD00126428`) were put through `bakta collate` and then
+  `preprocess_assemblies_to_protein_sequences`. `collate` accepted **4 of 4, `origin {'bakrep': 4}`**, writing the
+  seven-column `bakta_annotation.csv` the protein step expects. The protein counts come out at **4,616 / 4,534 /
+  4,991 / 5,000**, each exactly `n_cds − n_pseudo` from that genome's own `.bakta.ingest.json` (4,643−27 /
+  4,559−25 / 4,997−6 / 5,007−7) — so the extractor reproduces BakRep's own CDS count to the protein, with
+  **100 % of sequences starting M, zero internal stops and zero X** in all four, the same profile as three genomes
+  read from the PsA store that CSD3 built (6,087 / 6,130 / 6,255 proteins, 100 % M, zero internal stops). Mean
+  protein length is 300–309 against PsA's 320–321, which is the species difference, not a parse. Extraction ran at
+  **1.4 s a genome on four workers**, so the whole 121,056 is ~47 core-hours. This matters because **94,852 of the
+  121,056 genomes come down this route**, and it had never been exercised on Codon. Probe artifacts deleted.
 - ⚠ **The Codon annotations will not carry CSD3's tool-environment fingerprint.** `bakta.py` fingerprints the pixi
   env's `conda-meta` filenames together with the database's `version.json` and the AMRFinderPlus database version, so
   a fresh solve gives a different md5 at the same Bakta 1.9.4 and DB v5.1. CSD3's reference run roster is not on
