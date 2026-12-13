@@ -10,6 +10,8 @@
 #   CHUNK      genomes per task (default 1); EXPECT_SHA: refuse to run if the shared checkout has moved
 #   REPO       the checkout to run (default ~/workspace/BacPredict). For a long array, a detached worktree at the
 #              submitting SHA with .venv symlinked to the shared env: other agents' pulls then cannot stop it.
+#   BAKTA_TMP_BASE  where Bakta's per-task work directory goes, for a cluster without CSD3's /local. Required on
+#              Codon; the header's account, partition and --output are overridden on the sbatch command line there.
 #
 # A genome whose finished run used the same contigs, tool env, flags and database (its run.json) is skipped, so
 # a rerun of the same indices only redoes what is missing or stale. Sizing (icelake-himem, 6,760 MB per core):
@@ -46,8 +48,13 @@ if [[ -n "${EXPECT_SHA:-}" && -n "$(git status --porcelain --untracked-files=no)
     echo "$PWD is at ${head:0:7} but its tracked files are modified: what would run is at no SHA"; exit 3
 fi
 
-# Node-local disk for Bakta's temporary files; RDS scratch if /local is unavailable.
-if [[ -d /local && -w /local ]]; then BASE=/local; else BASE=$HOME/rds/hpc-work/tmp; fi
+# Node-local disk for Bakta's temporary files. BAKTA_TMP_BASE first, so a cluster without CSD3's /local names its
+# own scratch: on Codon neither /local nor ~/rds exists, and the CSD3 fallback would create run output under $HOME,
+# whose quota is small and which must hold code and dotfiles only.
+if [[ -n ${BAKTA_TMP_BASE:-} ]]; then BASE=$BAKTA_TMP_BASE
+elif [[ -d /local && -w /local ]]; then BASE=/local
+else BASE=$HOME/rds/hpc-work/tmp; fi
+[[ -d $BASE && -w $BASE ]] || { echo "temp base $BASE is not a writable directory — set BAKTA_TMP_BASE"; exit 4; }
 WORK="$BASE/bakta_${SLURM_ARRAY_JOB_ID:-local}_${K}"
 mkdir -p "$WORK" "$OUT_DIR"
 trap 'rm -rf "$WORK"' EXIT
