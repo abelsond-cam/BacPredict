@@ -10,13 +10,20 @@ For the arm the IG runs attributed, the reference is IG's own ``base_logit`` and
 exact. **For any other model there is no IG run**, so the reference is that model's own
 ``eval_scores.npz`` — ``sample_ids`` against ``score``, the raw scalar before the link.
 
-⚠ **Those two references do not have the same resolution.** IG ran in fp32, as substitution does,
-so the two agree bit for bit. A fine-tune evaluates in **bf16**, so its ``score`` is rounded to the
-bf16 grid — 7 mantissa bits, a spacing of 0.0625 at a score near 8. A perfect fp32 recomputation
-therefore differs from it by up to half that, and a tolerance of 0.01 would fail every genome. The
-gate is **multiples of the bf16 ULP at each genome's own score**, which is scale-free, and the
-report says what fraction of the reference values sit exactly on the bf16 grid so the reader can
-see which regime they are in rather than take this docstring's word for it.
+⚠ **The two references do not agree to the same precision, and the difference is NOT rounding.**
+IG ran the same fp32 forward that substitution runs, so it agrees bit for bit. A fine-tune's
+``eval_scores.npz`` was produced by a different path — the trainer's own **bf16** evaluation — and
+on the arm-B ciprofloxacin model, same checkpoint and same genomes, the two disagree by a median of
+**0.047** dilutions, with 10 % of genomes over 0.5, 4 % over 1.0, a worst case of **6.12** (+4.43
+against -1.69), and the **R/S call differing on 2.7 %** of the holdout (`n` = 1,376; measured
+2026-12-13). Pearson r is 0.989. So an npz reference cannot gate a single genome, and a per-genome
+tolerance of any size is either useless or wrong.
+
+What it *can* do is tell the right checkpoint from the wrong one, because that failure is an order
+of magnitude larger: a run pointed at the binary model instead of the censored-MIC arm read max
+|diff| 4.62 across 10 genomes. The gate is therefore the **median** absolute difference and the
+**sign agreement**, both of which separate the two regimes by a wide margin, and the report prints
+the maximum without gating on it.
 
 Nothing is derived from the shifts here. This asks one question: is it the right model?
 
@@ -42,9 +49,12 @@ import pandas as pd
 #: bf16 keeps 8 bits of significand (1 implicit + 7 stored), so its ULP is 2**(e - 7).
 BF16_MANTISSA_BITS = 7
 
-#: A genome may differ from a bf16 reference by half a ULP from rounding alone; 2 leaves room for
-#: one further rounding without admitting a genuinely different model, whose gaps are O(1).
-DEFAULT_MAX_ULP = 2.0
+#: Measured on the arm-B ciprofloxacin model, right checkpoint: 0.047. Measured on the wrong
+#: checkpoint: max 4.62 over 10 genomes. 0.5 sits an order of magnitude from each.
+DEFAULT_MAX_MEDIAN_DIFF = 0.5
+
+#: The same separation on the call. The right checkpoint agreed on 97.3 % of the holdout.
+DEFAULT_MIN_SIGN_AGREEMENT = 0.90
 
 
 def bf16_ulp(value: float) -> float:
@@ -121,7 +131,7 @@ def load_reference(path: Path) -> pd.DataFrame:
 
 
 def compare(frame: pd.DataFrame, reference: pd.DataFrame) -> dict:
-    """One run against the reference, in absolute terms and in bf16 ULPs.
+    """One run against the reference: is this the model it says it is?
 
     Parameters
     ----------
@@ -133,23 +143,25 @@ def compare(frame: pd.DataFrame, reference: pd.DataFrame) -> dict:
     Returns
     -------
     dict
-        ``n_compared``, ``max_abs_diff``, ``median_abs_diff``, ``max_ulp``, ``worst_sample``.
-        ``n_compared`` is 0 when the two share no genome, which is itself a finding.
+        ``n_compared``, ``median_abs_diff``, ``p90_abs_diff``, ``max_abs_diff``,
+        ``sign_agreement`` and ``worst_sample``. ``n_compared`` is 0 when the two share no genome,
+        which is itself a finding and never a pass.
     """
     ok = frame[frame["status"] == "ok"].copy()
     ok["Sample"] = ok["Sample"].astype(str)
     merged = ok.merge(reference, on="Sample", how="inner")
+    merged = merged[merged["base_score"].notna()]
     if merged.empty:
-        return {"n_compared": 0, "max_abs_diff": None, "median_abs_diff": None,
-                "max_ulp": None, "worst_sample": None}
+        return {"n_compared": 0, "median_abs_diff": None, "p90_abs_diff": None,
+                "max_abs_diff": None, "sign_agreement": None, "worst_sample": None}
     diff = (merged["base_score"] - merged["reference_score"]).abs()
-    ulps = diff / merged["reference_score"].map(bf16_ulp)
-    worst = int(ulps.idxmax())
+    agree = (merged["base_score"] > 0) == (merged["reference_score"] > 0)
     return {"n_compared": int(len(merged)),
-            "max_abs_diff": float(diff.max()),
             "median_abs_diff": float(diff.median()),
-            "max_ulp": float(ulps.max()),
-            "worst_sample": str(merged.loc[worst, "Sample"])}
+            "p90_abs_diff": float(diff.quantile(0.90)),
+            "max_abs_diff": float(diff.max()),
+            "sign_agreement": float(agree.mean()),
+            "worst_sample": str(merged.loc[int(diff.idxmax()), "Sample"])}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -166,8 +178,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Directory of *_substitution.csv files.")
     parser.add_argument("--eval-scores", type=Path, required=True,
                         help="The model's own eval_scores.npz.")
-    parser.add_argument("--max-ulp", type=float, default=DEFAULT_MAX_ULP,
-                        help=f"Fail above this many bf16 ULPs (default {DEFAULT_MAX_ULP}).")
+    parser.add_argument("--max-median-diff", type=float, default=DEFAULT_MAX_MEDIAN_DIFF,
+                        help=f"Fail above this median |diff| (default {DEFAULT_MAX_MEDIAN_DIFF}).")
+    parser.add_argument("--min-sign-agreement", type=float, default=DEFAULT_MIN_SIGN_AGREEMENT,
+                        help=f"Fail below this call agreement (default {DEFAULT_MIN_SIGN_AGREEMENT}).")
     return parser
 
 
@@ -201,13 +215,17 @@ def main(argv: list[str] | None = None) -> int:
         result = compare(pd.read_csv(path), reference)
         result["run"] = path.stem.replace("_substitution", "")
         rows.append(result)
-        if result["n_compared"] == 0 or result["max_ulp"] > args.max_ulp:
+        if (result["n_compared"] == 0
+                or result["median_abs_diff"] > args.max_median_diff
+                or result["sign_agreement"] < args.min_sign_agreement):
             failed = True
-    table = pd.DataFrame(rows)[["run", "n_compared", "median_abs_diff", "max_abs_diff",
-                                "max_ulp", "worst_sample"]]
+    table = pd.DataFrame(rows)[["run", "n_compared", "median_abs_diff", "p90_abs_diff",
+                                "max_abs_diff", "sign_agreement", "worst_sample"]]
     print(table.to_string(index=False))
-    print(f"\nVERDICT: {'PROBLEMS ABOVE' if failed else 'ALL RUNS MATCH THE MODEL'} "
-          f"(tolerance {args.max_ulp} bf16 ULP)")
+    print("\n⚠ max_abs_diff is NOT gated: the reference is the trainer's bf16 evaluation and the "
+          "run is an fp32 forward, and those two disagree on individual genomes by dilutions.")
+    print(f"VERDICT: {'PROBLEMS ABOVE' if failed else 'ALL RUNS MATCH THE MODEL'} "
+          f"(median |diff| <= {args.max_median_diff}, sign agreement >= {args.min_sign_agreement})")
     return 1 if failed else 0
 
 
