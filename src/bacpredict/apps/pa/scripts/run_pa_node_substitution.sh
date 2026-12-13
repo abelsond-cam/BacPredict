@@ -64,7 +64,8 @@
 #
 # Overrides: PA_SUB_OUT, PA_SUB_INPUTS, PA_SUB_COHORT, PA_SUB_GROUPS, PA_ESM_DIR, PA_PARQUET_DIR, PA_MODELS,
 # PA_NUNA, PA_SPLITS, PA_DRUG, SUB_TIME, SUB_MEM, SUB_CORES, SMOKE_N, BASE_TOL, PA_SUB_LOGS,
-# PA_SUB_PLAN, PA_SUB_RANKING, PA_SUB_LABELS, PA_SUB_TOPN, PA_SUB_DONORS, PA_SUB_ARRAY_LIMIT.
+# PA_SUB_PLAN, PA_SUB_RANKING, PA_SUB_LABELS, PA_SUB_TOPN, PA_SUB_DONORS, PA_SUB_ARRAY_LIMIT,
+# PA_SUB_JOBNAME.
 # Cluster: BACPREDICT_{GPU,CPU}_{ACCOUNT,PARTITION}, BACPREDICT_GPU_GRES, BACPREDICT_LOGS — CSD3's
 # when unset; Codon's profile (~/.bashrc.d/codon_env.sh) sets them. A partition variable set but
 # EMPTY drops --partition: Codon's submit plugin refuses any partition named *gpu* and routes a
@@ -101,6 +102,10 @@ LABELS_CSV=${PA_SUB_LABELS:-}
 TOPN=${PA_SUB_TOPN:-20}
 DONORS=${PA_SUB_DONORS:-nodewt}
 ARRAY_LIMIT=${PA_SUB_ARRAY_LIMIT:-8}
+# One array per model, so two runs of the same plan sit in the queue together. Without a distinct
+# name every task of both reads `pa-sub-nodes` in squeue and the only way to tell them apart is the
+# job id, which is exactly what you have lost when you are trying to find out why one is pending.
+JOBNAME=${PA_SUB_JOBNAME:-pa-sub-nodes}
 SMOKE_N=${SMOKE_N:-10}
 BASE_TOL=${BASE_TOL:-0.01}
 SUB_TIME=${SUB_TIME:-02:00:00}
@@ -329,9 +334,9 @@ plan)
 smoke-nodes)
     ar=$(pinned)
     preflight_array_inputs
-    submit_array "$ar" "pa-sub-nodes-smoke" \
+    submit_array "$ar" "$JOBNAME-smoke" \
         "$(array_exports "$ar" "$PLAN" "$OUT/$DRUG/nodes_smoke" "LIMIT=$SMOKE_N")" \
-        "pa-sub-nodes-smoke-%A_%a" "0-0"
+        "$JOBNAME-smoke-%A_%a" "0-0"
     ;;
 
 submit-nodes)
@@ -339,8 +344,8 @@ submit-nodes)
     preflight_array_inputs
     last=$(( $(tail -n +2 "$PLAN" | wc -l) - 1 ))
     [[ $last -ge 0 ]] || { echo "the plan has no rows" >&2; exit 1; }
-    submit_array "$ar" "pa-sub-nodes" "$(array_exports "$ar" "$PLAN" "$OUT/$DRUG/nodes")" \
-        "pa-sub-nodes-%A_%a" "0-$last"
+    submit_array "$ar" "$JOBNAME" "$(array_exports "$ar" "$PLAN" "$OUT/$DRUG/nodes")" \
+        "$JOBNAME-%A_%a" "0-$last"
     ;;
 
 check-nodes)
