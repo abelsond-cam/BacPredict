@@ -326,7 +326,11 @@ overfit)
         [[ -s $latest ]] || { echo "no $latest: run smoke first"; exit 1; }
         run=$(cat "$latest")
         echo "=== $type: $run"
-        "$PY" -m bacpredict.engine.finetune.check_overfit "$run" --max-loss "${OVERFIT_MAX_LOSS:-0.1}"
+        # The censored arm cannot reach ~0: sigma is fixed at 0.5, so a width-1 exact cell floors at
+        # -log(Phi(1) - Phi(-1)) = 0.3817 however good mu is. 0.45 is the threshold of record for it
+        # (PROJECT_STATE §3.9, train_pa_mic_models.sh); the AUROC >= 0.99 arm is then the real check.
+        max_loss=${OVERFIT_MAX_LOSS:-$([[ $type == mic ]] && echo 0.45 || echo 0.1)}
+        "$PY" -m bacpredict.engine.finetune.check_overfit "$run" --max-loss "$max_loss"
         # the point of the two links: link 2 must have RESUMED, not found the run finished or started again
         link2=$(awk '$2 == "link2" {print $1}' "$run/chain_jobs.txt" | tail -1)
         log=$(ls "$LOGS"/thin-smoke-"$type"-"$link2".out)
