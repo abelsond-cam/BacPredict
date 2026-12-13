@@ -5712,6 +5712,52 @@ comparison number yet.
       |delta| against swap size and a float32-ULP analysis are gone from the tables, from `SOURCES.md` and from
       here (`1579a1f`); a test pins their absence. The per-genome `donor_distance` the engine writes is kept,
       as the approved plan specifies, and nothing is derived from it.
+  - **The same twenty nodes have been run on the k6-thinned ciprofloxacin models, binary and
+    censored-MIC** (David, 2026-12-13: *"rerun the substitution analysis with the models just
+    completed - k6, thinned, on cipro - binary and MIC"*; the models are §3.11's Phase 1c runs).
+    SLURM **52970451** (binary) and **52970452** (censored), each array 0-19, **all 20 COMPLETED**,
+    24:42-28:22; code `b68fe16`, Codon worktree `~/workspace/worktrees/BacPredict-b68fe16`;
+    checkpoints `thinned_random_holdout/psaonly/sketchlib_prune_k6/models/{binary,censored_interval}/ciprofloxacin`
+    (`checkpoint-1064`, `checkpoint-4750`), censored sigma **0.5**, the same as arm B. **Only the model
+    differs**: same plan, same 1,452 recipients, same susceptible-consensus donor and the same
+    `cross_species_psaonly_v2` split table, so donor and labels are identical across all three arms.
+    Tables: `results/substitution/psa/ciprofloxacin/nodes_thinned_k6_{binary,censored_interval}/`
+    (40 CSVs, md5-verified 40/40) and `node_substitution_shifts_three_arms.csv`; provenance in that
+    directory's `SOURCES.md`.
+    - **The gate is new and is per model.** `check-nodes` compares each genome's unsubstituted score
+      with the IG run's `base_logit`, which exists only for arm B. `apps/pa/check_substitution_base_scores.py`
+      (`5a10fba`, `62ea4a9`) compares it instead with **that model's own `eval_scores.npz`**. Both k6
+      arms pass: binary median |diff| **0.0151**, sign agreement **98.1 %**; censored **0.0549** and
+      **97.4 %**; the same gate reads **1.648 / 77.2 %** when deliberately pointed at the wrong model.
+    - ⚠ **The binary arm's scalar is a logit; both MIC arms' are dilutions.** Comparable within an arm
+      and between the two MIC arms, never between a logit and a dilution.
+    - **Numbers of record, from `node_substitution_shifts_three_arms.csv`.** Over all twenty nodes:
+      arm B MIC **18 flips on one node**, largest |delta| 2.7832, median of per-node median |delta|
+      6.02e-06; **k6 binary 0 flips on any node**, largest |delta| 0.0645, median 6.56e-06; k6 MIC
+      **21 flips on one node**, largest |delta| 2.8120, median 7.63e-06. The flipping node is *mexZ*
+      (5315) in both MIC arms and none in the binary arm.
+    - **The named nodes, by recipient pool** (`group` is *gyrA* carriage in every run). *gyrA* (1762,
+      hit 686 / none 765) median delta hit: arm B **-1.07e-05**, k6 binary **+9.05e-06**, k6 MIC
+      **-1.59e-05**; median delta none: -7.15e-07, -8.34e-07, 0.0. *parC* (2204, hit 684 / none 763)
+      median delta hit: -2.15e-06, +9.05e-06, **-1.29e-05**. Zero flips on either node in any arm.
+    - ⚠ **These ran fp32**, the current default, while the precision policy is open (below). No test,
+      no null, no p-value, no swap-size statistic, and **no conclusion is drawn here**.
+  - ⚠ **Open with David (2026-12-13): the precision policy, and a codebase audit behind it.** He asked
+    that substitution match how the model is run - bf16 - with a default config file making it explicit.
+    The audit found training, evaluation and every embedding store already default to bf16
+    (`finetune_amr_array.sh` `PRECISION:-bf16`, `SAVE_DTYPE=bfloat16`, `write_frozen_bacformer_protein_store`
+    `--dtype bf16`, `baclm_embed`, `train_isolation_source`). fp32 survives in exactly one *purpose*:
+    the perturbation diagnostics, deliberately. `engine/scripts/run_gene_attribution.sh` pins
+    `DTYPE:=fp32` because "in bf16 a Kp genome sits near 7.3 where the bf16 ULP is ~0.016";
+    `attribution_statistics.py` calls bf16 **unusable** there. **Measured for substitution 2026-12-13**
+    by rounding the arm-B results to the bf16 grid: genomes with any measurable shift fall from
+    **28,262 to 412** (1.5 %) - *gyrA* 1,426 -> **10**, *parC* 1,403 -> 4, *serC* 757 1,353 -> **0** -
+    while the 18 mexZ flips survive, because the deltas are 1e-6 to 1e-5 against a bf16 ULP of
+    **0.03125** at a score of 4. Three real defects also found and **not** changed, because each moves
+    a number of record: `engine/concat/bacformer_genome_vectors.py:89,106` still load with
+    `torch_dtype="auto"` (the banned pattern, CLAUDE.md §0.2); `gene_attribution.py`'s CLI default is
+    `bf16` while its own docstring and all three runners say fp32; `engine/scripts/smoke_concat_rpob_mean.sh`
+    carries the same `dtype="auto"`.
   - **Still to run:** the reverse-direction donor. The engine's review by an independent agent did not happen:
     three reviewer subagents were stopped by Opus 5.5 safeguards with a `[bio]` flag, so the conventions
     checklist was run by hand instead.
