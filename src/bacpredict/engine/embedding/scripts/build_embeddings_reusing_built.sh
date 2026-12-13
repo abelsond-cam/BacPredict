@@ -43,6 +43,8 @@
 # pseudogene parquets into the shared store (out of step with its .pt rows) or .pt into the shared ESM-C store.
 # JOB must differ from the first store's too: the live-job guards and the check-proteins pass marker are by JOB (the
 # wrapper hard-sets it). With REUSED_GENOMES=none nothing keeps two cohorts' lists disjoint, so one cohort per store.
+# Cluster (CSD3 by default): BACPREDICT_LOGS, BACPREDICT_{CPU,GPU}_ACCOUNT, BACPREDICT_{CPU,GPU}_PARTITION and
+# BACPREDICT_GPU_GRES, all set by Codon's profile. The GPU array also gets -o/-e and LOG_ROOT from BACPREDICT_LOGS.
 # Overrides: ANNOTATION, QC_COHORT (the table the cohort must equal — by default the one its annotation was collated
 # for; `none` for no such check), KP_ESM_DIR, ESM_PER_TASK, ESM_CONCURRENT, SKIP_LINK_KP=1, and the CPU jobs' shapes
 # (PROT_*, CHECK_*, LINK_* — PARTITION, CPUS, MEM, TIME).
@@ -101,8 +103,12 @@ SAVE_DTYPE=bfloat16
 # genomes per 4 h GPU task: §3.6's 300 (~13 s an Enterobacterales genome, ~18 s a PsA one, at 2.8 ms per protein on
 # one A100: 65-90 min a task, so the wall is 2.7-3.7× the estimate)
 PER_TASK=${ESM_PER_TASK:-300}
-LOGS=/rds/user/dca36/hpc-work/logs
-ACCOUNT=FLOTO-PROJECT-K-SL2-CPU
+# Cluster: CSD3's values are the defaults; Codon's profile sets BACPREDICT_{LOGS,CPU_ACCOUNT,CPU_PARTITION,
+# GPU_ACCOUNT,GPU_PARTITION,GPU_GRES} and leaves GPU_PARTITION empty, its submit plugin routing GPU jobs by --gres
+LOGS=${BACPREDICT_LOGS:-/rds/user/dca36/hpc-work/logs}
+ACCOUNT=${BACPREDICT_CPU_ACCOUNT:-FLOTO-PROJECT-K-SL2-CPU}
+CPU_PARTITION=${BACPREDICT_CPU_PARTITION-icelake}
+[[ -n $CPU_PARTITION ]] || { echo "BACPREDICT_CPU_PARTITION is empty: the CPU jobs need a partition name"; exit 1; }
 ARRAY=src/bacpredict/engine/embedding/scripts/esm_embeddings_array.sh
 # what the array runs in ARRAY_REPO: it must be this driver's own copy of each (same_array_code)
 ARRAY_CODE=("$ARRAY" src/bacpredict/engine/embedding/generate_embeddings.py
@@ -265,7 +271,7 @@ check_job() {
     run_dir=$LOGS/${JOB}_esm_${stage}_$(date +%Y%m%d_%H%M%S); mkdir -p "$run_dir"
     # I/O-bound: per genome a contigs md5 (~1.5 MB), a parquet column (~1.5 MB) and a .pt zip check. §3.6's checks
     # of ~68k genomes took 4.5 and 7.5 min (sacct), so 30 min; ~20 GB for 32 workers, so 48G
-    submit --account=$ACCOUNT --partition=${CHECK_PARTITION:-icelake} --cpus-per-task=32 \
+    submit --account=$ACCOUNT --partition="${CHECK_PARTITION:-$CPU_PARTITION}" --cpus-per-task=32 \
         --mem=${CHECK_MEM:-48G} --time=${CHECK_TIME:-00:30:00} --job-name="$JOB-esm-$stage" --chdir="$run_dir" \
         --output="$run_dir/%x_%j.out" --error="$run_dir/%x_%j.out" \
         --wrap="$(pin_guard "$ar") PYTHONUNBUFFERED=1 uv run --project $ar --no-sync \
@@ -285,7 +291,7 @@ proteins)
     # ~68k genomes in 26 min (sacct), so 1 h for up to that many; resumable (--skip-existing, atomic parquets: a reused
     # genome's parquet is kept), so a wall kill only means resubmitting
     cpus=${PROT_CPUS:-32}
-    submit --account=$ACCOUNT --partition=${PROT_PARTITION:-icelake} --cpus-per-task=$cpus \
+    submit --account=$ACCOUNT --partition="${PROT_PARTITION:-$CPU_PARTITION}" --cpus-per-task=$cpus \
         --mem=${PROT_MEM:-96G} --time=${PROT_TIME:-01:00:00} --job-name="$JOB-protein-sequences" --chdir="$run_dir" \
         --output="$run_dir/%x_%j.out" --error="$run_dir/%x_%j.err" \
         --wrap="$(pin_guard "$ar") PYTHONUNBUFFERED=1 uv run --project $ar --no-sync \
@@ -303,7 +309,7 @@ reextract)
     exclude=; [[ $REUSED == none ]] || exclude="--exclude $REUSED"
     # as proteins (every genome is extracted again, then compared): ~26 min per 68k genomes at 32 cores
     cpus=${PROT_CPUS:-32}
-    submit --account=$ACCOUNT --partition=${PROT_PARTITION:-icelake} --cpus-per-task=$cpus \
+    submit --account=$ACCOUNT --partition="${PROT_PARTITION:-$CPU_PARTITION}" --cpus-per-task=$cpus \
         --mem=${PROT_MEM:-96G} --time=${PROT_TIME:-01:00:00} --job-name="$JOB-protein-reextract" --chdir="$run_dir" \
         --output="$run_dir/%x_%j.out" --error="$run_dir/%x_%j.out" \
         --wrap="$(pin_guard "$ar") PYTHONUNBUFFERED=1 uv run --project $ar --no-sync \
@@ -331,7 +337,7 @@ link-kp)
     # as §3.6's: per genome a parquet column and the Kp .pt opened memory-mapped; 16 workers, 16G (~2× 16 imports of
     # torch). Loader paths unset and faulthandler on, as for the ESM-C array: this job imports torch
     cpus=${LINK_CPUS:-16}
-    submit --account=$ACCOUNT --partition=${LINK_PARTITION:-icelake} --cpus-per-task=$cpus \
+    submit --account=$ACCOUNT --partition="${LINK_PARTITION:-$CPU_PARTITION}" --cpus-per-task=$cpus \
         --mem=${LINK_MEM:-16G} --time=${LINK_TIME:-00:30:00} --job-name="$JOB-esm-link-kp" --chdir="$run_dir" \
         --output="$run_dir/%x_%j.out" --error="$run_dir/%x_%j.out" \
         --wrap="$(pin_guard "$ar") unset LD_LIBRARY_PATH LIBRARY_PATH LD_PRELOAD; PYTHONUNBUFFERED=1 uv run \
@@ -363,7 +369,9 @@ submit)
     # tasks pass --skip-existing, so a requeued task resumes within its slice
     sha=$(git -C "$ar" rev-parse HEAD)
     submit --array="0-$((ntasks - 1))%${ESM_CONCURRENT:-64}" --time=04:00:00 --job-name="$JOB-esm-embeddings" \
-        --export="ALL,REPO=$ar,EXPECT_SHA=$sha,INPUT_DIR=$PROT,ESM_DIR=$ESM,SAMPLES=$SAMPLES,SAMPLES_MD5=$md5,MAX_PROTEINS=$MAX_PROTEINS,SAVE_DTYPE=$SAVE_DTYPE,NTASKS=$ntasks" \
+        --account="${BACPREDICT_GPU_ACCOUNT:-FLOTO-SL2-GPU}" ${BACPREDICT_GPU_PARTITION:+--partition="$BACPREDICT_GPU_PARTITION"} \
+        --gres="${BACPREDICT_GPU_GRES:-gpu:1}" -o "$LOGS/%x-%A-%a.out" -e "$LOGS/%x-%A-%a.err" \
+        --export="ALL,REPO=$ar,EXPECT_SHA=$sha,INPUT_DIR=$PROT,ESM_DIR=$ESM,SAMPLES=$SAMPLES,SAMPLES_MD5=$md5,MAX_PROTEINS=$MAX_PROTEINS,SAVE_DTYPE=$SAVE_DTYPE,NTASKS=$ntasks,LOG_ROOT=$LOGS" \
         "$ar/$ARRAY"
     echo "samples: $SAMPLES ($total genomes, md5 $md5); $ntasks tasks of ≤$(( (total + ntasks - 1) / ntasks ))"
     ;;
