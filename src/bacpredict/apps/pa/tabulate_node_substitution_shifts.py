@@ -6,14 +6,6 @@ determinant and its chromosomal neighbours and why this reads them together. It 
 per-genome CSV to the plan, to the per-node head ranking the plan was drawn from, and to the
 neighbourhood table, and writes one row per node.
 
-⚠ **The substitution is not the same size at every node, and the table says so.** The donor is the
-susceptible consensus, so how far a genome's own copy sits from it depends on how variable that
-gene is: for a conserved gene most carriers are *at* the consensus and the swap is a fraction of a
-percent of the vector's length. Comparing raw shifts between nodes therefore mixes "the model uses
-this gene" with "this gene's swap was bigger", so ``median_donor_distance`` and ``donor_l2`` are
-reported beside every shift. Dividing one by the other would be a choice about how the two combine
-and is **not made here**.
-
 ⚠ **``max_base_gap`` is the check that the run is on the right model.** Each genome's unsubstituted
 score must equal the IG run's own ``base_logit`` for that genome, because the plan pins substitution
 to the model IG attributed so the two sit side by side. A gap that is not ~0 means they do not.
@@ -43,10 +35,10 @@ import pandas as pd
 
 #: Per-genome columns every run writes; a run missing one of them is refused rather than read around.
 REQUIRED_COLUMNS = ("Sample", "ast_label", "group", "status", "base_score", "substituted_score",
-                    "delta_score", "prediction_flipped", "donor_distance")
+                    "delta_score", "prediction_flipped")
 
 #: Manifest keys carried into the table, because they say whether a node's wild type means anything.
-MANIFEST_KEYS = ("n_donor_pool", "n_donors_used", "donor_l2", "donor_pool_rms", "link", "checkpoint")
+MANIFEST_KEYS = ("n_donor_pool", "n_donors_used", "link", "checkpoint")
 
 
 def run_paths(plan: pd.DataFrame, runs_dir: Path) -> list[tuple[pd.Series, Path, Path]]:
@@ -101,8 +93,6 @@ def summarise_run(frame: pd.DataFrame, manifest: dict, base_logit: dict[str, flo
         "n_rows": len(frame),
         "n_ok": len(ok),
         "n_not_ok": int((frame["status"] != "ok").sum()),
-        "median_donor_distance": _median(ok["donor_distance"]),
-        "p90_donor_distance": _quantile(ok["donor_distance"], 0.90),
         "median_delta": _median(ok["delta_score"]),
         "median_abs_delta": _median(ok["delta_score"].abs()),
         "max_abs_delta": float(ok["delta_score"].abs().max()) if len(ok) else None,
@@ -112,7 +102,6 @@ def summarise_run(frame: pd.DataFrame, manifest: dict, base_logit: dict[str, flo
         part = ok[ok["group"].astype(str) == group]
         row[f"n_{group}"] = len(part)
         row[f"median_delta_{group}"] = _median(part["delta_score"])
-        row[f"median_donor_distance_{group}"] = _median(part["donor_distance"])
     for key in MANIFEST_KEYS:
         row[key] = manifest.get(key)
     if base_logit:
@@ -160,24 +149,6 @@ def _median(series: pd.Series) -> float | None:
     return float(series.median()) if len(series) else None
 
 
-def _quantile(series: pd.Series, q: float) -> float | None:
-    """One quantile as a plain float, or None when the series is empty.
-
-    Parameters
-    ----------
-    series : pandas.Series
-        Values.
-    q : float
-        The quantile.
-
-    Returns
-    -------
-    float or None
-        The quantile.
-    """
-    return float(series.quantile(q)) if len(series) else None
-
-
 def by_group_table(frame: pd.DataFrame, node_id: int, label: str) -> pd.DataFrame:
     """The long form: one row per (recipient catalogue group, phenotype label).
 
@@ -208,7 +179,6 @@ def by_group_table(frame: pd.DataFrame, node_id: int, label: str) -> pd.DataFram
         median_delta=("delta_score", "median"),
         q1_delta=("delta_score", lambda s: s.quantile(0.25)),
         q3_delta=("delta_score", lambda s: s.quantile(0.75)),
-        median_donor_distance=("donor_distance", "median"),
         n_flipped=("_flipped", "sum"),
     ).reset_index()
     out.insert(0, "label", label)
@@ -297,8 +267,8 @@ def main(argv: list[str] | None = None) -> None:
     if missing:
         print(f"⚠ {len(missing)} planned runs have no output: {', '.join(missing)}")
     shown = [c for c in ("head_rank", "node_id", "label", "nearest_anchor", "signed_distance",
-                         "n_ok", "median_donor_distance", "median_delta", "median_delta_hit",
-                         "median_delta_none", "n_flipped", "donor_pool_rms", "max_base_gap")
+                         "n_ok", "median_delta", "median_abs_delta", "max_abs_delta",
+                         "median_delta_hit", "median_delta_none", "n_flipped", "max_base_gap")
              if c in table.columns]
     print(table[shown].to_string(index=False))
 

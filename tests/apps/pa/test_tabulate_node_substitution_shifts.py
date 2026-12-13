@@ -32,8 +32,8 @@ def _run(deltas, groups, labels, statuses=None, distances=None, flipped=None) ->
     })
 
 
-MANIFEST = {"n_donor_pool": 2669, "n_donors_used": 2663, "donor_l2": 0.74,
-            "donor_pool_rms": 0.0094, "link": "mic", "checkpoint": "/models/cipro"}
+MANIFEST = {"n_donor_pool": 2669, "n_donors_used": 2663, "link": "mic",
+            "checkpoint": "/models/cipro"}
 
 
 def test_a_string_false_is_not_counted_as_a_flip() -> None:
@@ -43,14 +43,20 @@ def test_a_string_false_is_not_counted_as_a_flip() -> None:
     assert _n_flipped(pd.Series(["false", "1", "0"])) == 1
 
 
-def test_the_swap_size_is_reported_beside_the_shift() -> None:
-    """Raw shifts are not comparable between nodes without it — a conserved gene barely moves."""
+def test_the_shift_is_reported_for_each_recipient_pool() -> None:
+    """The two pools are the recipient labelling; a node's breakdown reads against the next node's."""
     row = summarise_run(_run([0.1, -0.3], ["hit", "none"], [1, 0], distances=[0.5, 0.01]), MANIFEST, {})
-    assert row["median_donor_distance"] == pytest.approx(0.255)
-    assert row["donor_l2"] == 0.74 and row["donor_pool_rms"] == 0.0094
     assert row["median_delta_hit"] == pytest.approx(0.1)
     assert row["median_delta_none"] == pytest.approx(-0.3)
     assert row["n_hit"] == 1 and row["n_none"] == 1
+
+
+def test_the_table_reports_the_shift_and_nothing_derived_from_the_swap_size() -> None:
+    """David, 2026-12-13: the run measures the effect on the prediction. Swap-size statistics are
+    not that, and reintroducing one here is what this pins."""
+    row = summarise_run(_run([0.1, -0.3], ["hit", "none"], [1, 0], distances=[0.5, 0.01]), MANIFEST, {})
+    assert {"median_delta", "median_abs_delta", "max_abs_delta", "n_flipped"} <= set(row)
+    assert not [k for k in row if "donor_distance" in k or k in {"donor_l2", "donor_pool_rms"}]
 
 
 def test_rows_that_were_written_but_not_scored_are_counted_not_dropped() -> None:
@@ -70,9 +76,9 @@ def test_the_base_score_check_compares_against_the_ig_bookkeeping() -> None:
 
 
 def test_a_run_missing_a_column_is_refused_not_read_around() -> None:
-    """Silently dropping donor_distance would make the shifts look comparable when they are not."""
-    frame = _run([0.1], ["none"], [1]).drop(columns=["donor_distance"])
-    with pytest.raises(ValueError, match="donor_distance"):
+    """A truncated run must stop the table, not quietly produce one with a column read around."""
+    frame = _run([0.1], ["none"], [1]).drop(columns=["delta_score"])
+    with pytest.raises(ValueError, match="delta_score"):
         summarise_run(frame, MANIFEST, {})
 
 
