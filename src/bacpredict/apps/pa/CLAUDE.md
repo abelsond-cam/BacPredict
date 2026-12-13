@@ -634,9 +634,10 @@ columns of a design matrix, which is what `fit_catalogue_call_heads.py` is for.
   recomputed `base_score` against the IG run's `base_logit` — a different run of a different method.
   That is the end-to-end proof the store, flat index, checkpoint and loader all match.
 
-**Two things that attenuate a substitution, and must be read alongside it.** The backbone
-mean-pools (`run.pooling` = `mean`), so one protein of ~6,100 moves the genome vector by at most
-‖donor − original‖/6,100 before attention effects — hence `n_proteins` in every output row. And the
-donor is *itself* a mean: each manifest records `donor_pool_rms`, the spread of the copies that went
-into it. A large spread means the "wild-type" is a blur, and `--donor sample` is the unaveraged
-comparison.
+**What the run measures is the effect on the prediction, and that is what the table reports**
+(David, 2026-12-13). Per genome: `base_score`, `substituted_score`, `delta_score`, the same through
+the link as `*_prob`, and `prediction_flipped`. The engine also writes `donor_distance` per genome
+and `donor_pool_rms` in the manifest — how far the swap moved and how tight the donor pool was —
+but `tabulate_node_substitution_shifts.py` derives nothing from either, and a test pins that. If a
+swap-size statistic is ever wanted alongside a shift, that is a decision to bring to David first.
+`--donor sample` takes one real member of the node instead of the consensus.

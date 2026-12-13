@@ -5694,25 +5694,20 @@ comparison number yet.
       |delta| runs 1.40e-06 (*serC* 757) to 1.38e-05 (*proS* 714); largest single-genome |delta| among those
       nineteen is 0.1289 (*ssnA* 3565). Zero predictions flipped in any of them.
     - **mexZ (node 5315) is the one node in a different regime**: 18 flips, **every one R -> S**,
-      `delta_score` -0.285 to **-2.783**, p95 |delta| 0.7342. 127 of 1,452 recipients have no mexZ at all
-      (`status = absent`). `donor_distance` reaches 0.6705 against a donor L2 of 0.7256 - for those genomes
-      the substitution is close to a total replacement - and `pool_rms` 0.0608 is the highest of the twenty.
-    - ***gyrA* (1762): the structure is right and the magnitude is 1e-5.** By ARDaP group
-      (`node_substitution_shifts_by_group.csv`): a catalogue-hit genome sits **8.8x further** from the
-      susceptible consensus (median `donor_distance` 0.01091 vs 0.001235) and shifts **9-56x more**
-      (median delta -1.05e-05 hit/R, -3.33e-05 hit/S, vs -5.96e-07 none/S), negative throughout - replacing
-      the mutant with wild type lowers the predicted MIC. *parC* (2204) shows the same structure, weaker.
-      ⚠ `group` is **gyrA** carriage in every run, including *parC*'s and *mexZ*'s: the gyrA group table is
-      the recipient labelling for all 20 so one node's breakdown is comparable with the next's.
-    - Spearman rho(|delta|, `donor_distance`) = 0.652 *gyrA*, 0.677 *parC*, 0.539 *mexZ* - the size of the
-      swap drives the size of the shift in every case.
-    - ⚠ **Float32 resolution.** |delta| as a multiple of the float32 ULP at that genome's `base_score`:
-      median 36.0 *gyrA*, 18.0 *parC*, 19.0 *mtnA*, 447.0 *mexZ*; but **8-15 % of genomes are within two ULP**
-      for the small nodes. A shift that size is not separable from the arithmetic. A limit of the measurement,
-      not a property of the model.
-    - **No test, no null, no p-value, and no normalisation of shift by `donor_distance`** - that combination
-      is a decision and it is David's. The reverse-direction (`hit`-donor) run has not been made. **No
+      `delta_score` -0.285 to **-2.783**. 127 of 1,452 recipients have no mexZ at all
+      (`status = absent`). No other node flipped anything.
+    - ***gyrA* (1762) by recipient pool** (`node_substitution_shifts_by_group.csv`, the plan's step-3 table):
+      median delta -1.05e-05 hit/R, -3.33e-05 hit/S, -5.96e-07 none/S, -1.19e-06 none/R; negative throughout,
+      no flips. *parC* (2204) shows the same ordering, weaker. ⚠ `group` is **gyrA** carriage in every run,
+      including *parC*'s and *mexZ*'s: one labelling for all 20, so one node's breakdown reads against the next's.
+    - **No test, no null, no p-value.** The reverse-direction (`hit`-donor) run has not been made. **No
       conclusion is drawn here about whether the model uses these genes; the results are with David.**
+    - ⚠ **Swap-size statistics were removed on 2026-12-13, at David's instruction** (*"I asked you to run
+      substitution and measure the effect on the logit prediction"*; *"strip them out. They are irrelevant"*).
+      `median_donor_distance`, `p90_donor_distance`, `donor_l2`, `donor_pool_rms`, Spearman correlations of
+      |delta| against swap size and a float32-ULP analysis are gone from the tables, from `SOURCES.md` and from
+      here (`1579a1f`); a test pins their absence. The per-genome `donor_distance` the engine writes is kept,
+      as the approved plan specifies, and nothing is derived from it.
   - **Still to run:** the reverse-direction donor. The engine's review by an independent agent did not happen:
     three reviewer subagents were stopped by Opus 5.5 safeguards with a `[bio]` flag, so the conventions
     checklist was run by hand instead.
@@ -5746,23 +5741,10 @@ comparison number yet.
     the binary model: everything completed, the link silently became sigmoid instead of Phi(mu/sigma), and the
     only thing that said so was each genome's base score against the IG bookkeeping — **max |diff| 4.62**. The
     default is corrected and that check is why it was caught before the array ran.
-  - **First smoke readings, *gyrA* node 1762** (10 genomes, binary model, so the shifts are NOT of record):
-    donor pool **2,669 susceptible genomes, 2,663 contributing one copy**; donor L2 **0.7379**, `donor_pool_rms`
-    **0.0094** — 1.3% of the vector's own length, so the susceptible consensus is a consensus and not a blur.
-    `donor_distance` took 4 distinct values over 10 genomes, the modal one shared by 7 wild-type carriers
-    (identical protein → identical ESM vector) and the largest belonging to the one ARDaP-hit genome. Nuna's
-    own reading: 7,183 genomes, 55,784,461 assignment rows, 0 excluded, 0 multi-copy at this node.
-  - ⚠ **The swap is not the same size at every node, so raw shifts are not comparable between nodes.** The donor
-    is the susceptible consensus, so a conserved gene's carriers already sit at it: for *gyrA* the median
-    `donor_distance` is 0.0012 against a vector length of 0.74, about **0.2%**. `median_donor_distance` and
-    `donor_l2` are therefore reported beside every shift by `apps/pa/tabulate_node_substitution_shifts.py`.
-    **Whether and how to normalise one by the other is a statistical choice and is David's** — nothing here
-    divides them.
-  - `donor_pool_rms` in each run's manifest is the reading that says whether a node's wild type means anything —
-    a node that is a blur of two alleles has a mean that is neither. Nuna also names one real member per node
-    (`$AMR/.../attribution/nuna/node_representative.tsv`, 69,512 rows), which `--donor sample` takes unaveraged.
-    The catalogue-defined `nohit`/`hit` runs for *gyrA* and *parC* split that same node's members and are the
-    calibration the array is read against.
+  - **The donor pool at *gyrA* node 1762**: **2,669 susceptible genomes, 2,663 contributing one copy**. Nuna's
+    own reading of the node: 7,183 genomes, 55,784,461 assignment rows, 0 excluded, 0 multi-copy. Nuna also names
+    one real member per node (`$AMR/.../attribution/nuna/node_representative.tsv`, 69,512 rows), which
+    `--donor sample` takes unaveraged.
 
 **Next.** E's read of record waits for the ARDaP-steered ST-disjoint split and its arm 0 / arm B models (§3.8, the
 holdout's agent); then `score_ardap_arms.sh` on that design, with the final ST→stratum table. The pseudogene store's
