@@ -1,5 +1,7 @@
 # BacPredict — project state
 
+> **2026-12-13 @ this commit (`run-on-codon`) — §3.11's Phase 1c read-out only**: the model × subset table read from `$AMR/processed/thinned_random_holdout/psaonly/readout_{binary,censored_interval}.csv`, written by `train_pa_thinned_models.sh collect` at `1514a43` from each model's own `eval_scores.npz`; four of its cells (meropenem / binary / k 4 on the full holdout and on `test_thinned` k 4, and ciprofloxacin / MIC / {k 4, unthinned} on `test_thinned` k 4) recomputed from the raw `.npz` and split table by two independent verifiers with fresh code and the values withheld — all matched to every digit, with zero join or label disagreements. The MIC step rate read from two Stage C link logs. Nothing else re-verified.
+>
 > **2026-12-13 @ this commit (`run-on-codon`) — §3.11's training step rate on Codon and Stage C's queue state only**: the rate read from the progress lines of six running Stage C links (`$BACPREDICT_LOGS/thin-psa-k{4,6}-bin-*-528065{20,24,28,36,44,53}.out`), the queue from `squeue`. Nothing else re-verified.
 >
 > **2026-12-13 @ this commit (`run-on-codon`) — §3.11's other-species thinning, the thinned-then-balanced three-order tables, the embedding cost table and Stage A/B only**: every count re-read from the artifacts named there (five `sketchlib_summary.json`, forty `thin_<drug>.csv` rows, five `split_manifest.json`, `genomes_to_embed_per_arm.csv`, both staging tables, the timing and quantile logs); one thinning row (enterobacter / tobramycin / k 4) and one thinned-then-balanced table (meropenem, k 4) rebuilt by independent verifiers with fresh code and the values withheld. The ESM-C byte comparison was made in session and its outputs deleted. §5's NUMA note added. Nothing else re-verified.
@@ -6554,34 +6556,106 @@ checked by `train_pa_thinned_models.sh overfit` at `1514a43`.
   smoke as failed; that was the driver's error, fixed at `1514a43`.
 - Peak memory 12.9–15.4 GB (`sacct` MaxRSS), so a Stage C link asks for 64 G and 8 cores.
 
+**Numbers of record — Phase 1c, the thinned PsA models scored on the holdout and on both `test_thinned` subsets.**
+Read from `$AMR/processed/thinned_random_holdout/psaonly/readout_{binary,censored_interval}.csv`, written by
+`train_pa_thinned_models.sh collect` at `1514a43` from each model's own `eval_scores.npz` — nothing is re-scored, and
+each model's `full` row reproduces its `results.json`. `test_thinned k<k>` = the holdout genomes that thinning at that
+k would have kept (911 of 1,507 for meropenem at k 4, and so on); the holdout itself is identical for every model and
+every subset is a subset of it. AUROC, threshold-free:
+
+| | | **binary** | | | | **MIC interval** | | |
+|---|---|---|---|---|---|---|---|---|
+| drug | trained on | full | thinned k 4 | thinned k 6 | | full | thinned k 4 | thinned k 6 |
+| ciprofloxacin | unthinned | **0.8659** | **0.8391** | **0.8405** | | **0.8559** | 0.8245 | **0.8293** |
+| | k 4 | 0.8248 | 0.7968 | 0.7935 | | 0.8521 | **0.8319** | 0.8291 |
+| | k 6 | 0.8156 | 0.7978 | 0.8001 | | 0.8359 | 0.8023 | 0.8038 |
+| ceftazidime | unthinned | **0.8268** | **0.7910** | **0.7926** | | **0.8421** | **0.8087** | **0.8043** |
+| | k 4 | 0.8018 | 0.7652 | 0.7694 | | 0.7982 | 0.7624 | 0.7628 |
+| | k 6 | 0.7978 | 0.7541 | 0.7589 | | 0.7923 | 0.7541 | 0.7505 |
+| meropenem | unthinned | **0.8809** | **0.8464** | 0.8386 | | **0.8994** | **0.8742** | **0.8649** |
+| | k 4 | 0.8675 | 0.8365 | **0.8390** | | 0.8852 | 0.8583 | 0.8512 |
+| | k 6 | 0.8685 | 0.8390 | 0.8319 | | 0.8719 | 0.8432 | 0.8266 |
+| tobramycin | unthinned | **0.9406** | **0.9154** | **0.9122** | | **0.9321** | **0.9070** | **0.9058** |
+| | k 4 | 0.9243 | 0.9032 | 0.8985 | | 0.9233 | 0.8905 | 0.8855 |
+| | k 6 | 0.9125 | 0.8862 | 0.8806 | | 0.9182 | 0.8913 | 0.8870 |
+
+- **The unthinned model wins 15 of the 16 like-for-like comparisons.** Comparing each thinned model with its
+  unthinned comparator *on the same subset* — including on the de-duplicated `test_thinned` holdout, which is the
+  comparison thinning was meant to win — the unthinned model is ahead by 0.007 to 0.054 AUROC everywhere except
+  **ciprofloxacin, MIC interval, k 4 on `test_thinned` k 4: 0.8319 against 0.8245, +0.007**. That is the only cell in
+  either table where thinning helps.
+- **The thinned holdout is harder for every model, thinned or not.** The unthinned comparator loses 0.025–0.036 AUROC
+  moving from the full holdout to `test_thinned` k 4, and a little more again at k 6 — a property of the subset, not of
+  any model. So the drop is not evidence that thinning worked; it is what the subset does to everyone.
+- **MIC interval degrades less than binary under thinning on three of four drugs.** On the full holdout: ciprofloxacin
+  −0.004 (MIC k 4) against −0.041 (binary k 4); meropenem −0.014 against −0.013; tobramycin −0.009 against −0.016.
+  **Ceftazidime is the exception**, −0.044 against −0.025, and it is the drug on which the MIC model loses most.
+- **k 4 beats k 6 in 18 of the 24 cells where both exist** — the gentler thinning, which keeps more genomes, is the
+  better model almost everywhere. Consistent with the loss being driven by training-set size.
+- ⚠ **Balanced accuracy moves the other way in places, and it is an operating point, not the model.** The meropenem MIC
+  k 4 model reads 0.8014 balanced accuracy on the full holdout against the unthinned 0.7739 (+0.028), with sensitivity
+  0.633 → 0.777 — its AUROC is nonetheless 0.014 *lower*. Tobramycin MIC k 4 does the same (+0.024 balanced accuracy,
+  −0.009 AUROC). At a fixed 0.5 threshold a thinned training set shifts calibration; ranking is what AUROC measures and
+  it does not improve.
+- ⚠ **This design cannot separate "less population redundancy" from "less data".** Every thinned model saw 35–45 % fewer
+  training genomes than its comparator. A same-size random subsample of the unthinned training set is the control that
+  would separate them; it was not in the plan and has not been run.
+- **Every run stopped on patience, not on its chain's wall.** The last to finish, ceftazidime binary k 4, stopped at
+  epoch 23.94 (`global_step` 8,880) with its best at `checkpoint-3330`, epoch 8.98 — exactly the 15 epochs that
+  patience 30 at half-epoch evaluations allows. The ⚠ carried above, that a full 40-epoch schedule does not fit 16 h
+  of links, never bound.
+
+**Independently recomputed** (two verifiers, fresh code written from the definitions, no repository module read or
+imported, the reported values withheld; both used the `.npz`'s `y_prob`, `y_true` and `sample_ids` and cross-checked
+their own tie-corrected rank AUROC against scikit-learn):
+
+| cell | recomputed | n | n resistant | matches the table |
+|---|---|---|---|---|
+| meropenem, binary, k 4, full holdout | AUROC 0.86754078, balanced accuracy 0.75792730 | 1,507 | 645 | yes, to every digit |
+| meropenem, binary, k 4, `test_thinned` k 4 | AUROC 0.83647664, balanced accuracy 0.71686623 | 911 | 392 | yes |
+| ciprofloxacin, MIC, k 4, `test_thinned` k 4 | AUROC 0.83191566 | 847 | 537 | yes |
+| ciprofloxacin, MIC, unthinned, `test_thinned` k 4 | AUROC 0.82445786 | 847 | 537 | yes |
+
+Both runs also asserted the join: zero holdout genomes missing from either score file, zero genomes in a score file
+outside the table's holdout, zero label disagreements between `y_true` and the table's `ast_label`, and — for the
+ciprofloxacin pair — a symmetric difference of 0 between the two models' genome sets, so the one cell that favours
+thinning is a comparison on exactly the same 847 genomes.
+
 **In flight (2026-12-13).**
-- **Stage C for PsA alone: 16 chains, submitted 2026-12-13 from `bacpredict-1514a43`** — the four attribution drugs ×
-  {binary, MIC interval} × {k 4, k 6}, each with its unthinned comparator's own recipe, each a chain of four 4-hour
-  links (`afterany`, `RESUME=1`; a link that finds `results.json` exits). 64 links, job ids between 52806520 and
-  52806615, one A100, 8 cores, 64 G each; names `thin-psa-k<k>-<bin|mic>-<drug>`. Models land in
-  `$AMR/processed/thinned_random_holdout/psaonly/sketchlib_prune_k<k>/models/<binary|censored_interval>/<drug>/`,
-  each with its `chain_jobs.txt`. **As read from `squeue` on 2026-12-13, about two hours after submission:** six first links were
-  running (binary: all four drugs at k 4, ciprofloxacin and ceftazidime at k 6) and the other ten were pending on
-  `MaxGRESPerAccount`, the account's 16 GPUs being shared with this user's other jobs (§5).
-- ⚠ **A binary run that trains its whole 40-epoch schedule does not fit its chain for two drugs.** At the measured
-  rate the full schedule, evaluations included, is 9.9–16.9 h (k 4: ciprofloxacin 15.7, ceftazidime 16.5, meropenem
-  16.9, tobramycin 11.6; k 6: 13.5, 14.3, 14.6, 9.9) against 16 h of links, less what each wall kill loses. Patience
-  30 ends a run 15 epochs after its best evaluation, so this binds only if the best comes late. A chain that ends
-  without `results.json` is continued with `submit`, which resumes it.
+- **Stage C for PsA alone is complete: all 16 chains finished.** The four attribution drugs × {binary, MIC interval} ×
+  {k 4, k 6}, each with its unthinned comparator's own recipe, submitted 2026-12-13 from `bacpredict-1514a43` as
+  chains of four 4-hour links (`afterany`, `RESUME=1`; a link that finds `results.json` exits), job ids between
+  52806520 and 52806615, one A100, 8 cores, 64 G each. Models at
+  `$AMR/processed/thinned_random_holdout/psaonly/sketchlib_prune_k<k>/models/<binary|censored_interval>/<drug>/`.
+  Every run ended on early stopping; no chain had to be continued.
+- **The MIC interval model's step rate is the binary model's**: 3.44 s/step (`thin-psa-k6-mic-tobramycin-52806612`)
+  and 3.60 s/step (`thin-psa-k4-mic-meropenem-52806586`), bracketing the 3.47 s/step measured on the binary links, so
+  the GPU-hour table above needs no revision for model type.
+- **`bakta-env-db` (52953294, `datamover`, 8 cores, 32 G, 8 h)** is fetching the Bakta database. The pixi `bakta`
+  environment built and reports `bakta 1.9.4`, and `amrfinder` is present in its `bin`. Its first attempt (52917592)
+  failed in 12 s: the script invoked `$BIN/bakta_db` without putting that `bin` on `PATH`, and `bakta_db`'s dependency
+  check shells out to `amrfinder` by name. Nothing was downloaded; the script now exports the `PATH` first.
 - Nothing else of this layer is running. Every sketch, thinning and table job above has completed.
 
-**Next.** (1) When the chains finish: `train_pa_thinned_models.sh collect` — per drug and model type, the unthinned
-comparator and the k 4 and k 6 models, each scored on the full test set and on both `test_thinned` subsets — one
-`test_thinned` AUROC recomputed independently, then **stop for David's read**. Before that: `status`, and `submit`
-again for any chain that ended unfinished; read the MIC model's step rate from its first links. (2) **David's decision on the three-order cohort: re-embed on Codon or wait for CSD3**, from the
-cost table above. Bound up with it and also his: whether the null drops the 3,010 genomes that cannot be embedded on
-Codon; whether an A100 is required (it reproduces the store) or an H200 is acceptable (half the hours); whether the
-other species' sketch distances keep their own-unit maxima; and the MIC arm's stopping rule, which cannot be the
-comparator's 250-step evaluations with patience 15 at 2,000–8,000 steps per epoch. No MIC interval tables exist for
-this cohort yet, and no unthinned binary Pseudomonadales model exists as a comparator for arm ii. (3) Arm ii
-(thinned Pseudomonadales) trains once the kept Acinetobacter genomes have embeddings. A keep rule other than
-one-per-cluster has still not been tried, and singletons — 57–72 % of every setting's kept PsA genomes — are what cap
-the thinning.
+**Next.** (1) **Stop for David's read of the Phase 1c table above.** When `thin-psa-k4-bin-ceftazidime` lands, `collect`
+again to fill its three cells; the rest of the table will not change. (2) **David's decision on the three-order cohort:
+re-embed on Codon or wait for CSD3**, from the cost table above. The check of 2026-12-13 settles the question that
+preceded it: **no Acinetobacter or Enterobacterales proteins, embeddings or Bakta annotations exist on Codon** —
+`processed/{protein_sequences,protein_sequences_with_pseudogenes,esm,esm_with_pseudogenes}` hold 9,044 files each,
+exactly the PsA cohort, `raw/bakta` holds 9,044 `.bakta.gff3.gz` and nothing else, and no per-species embedding store
+exists anywhere; the assemblies, however, are staged (`raw/contigs`, 121,652). Bound up with the decision and also
+David's: the embed scope (96,097 genomes for the four drugs' three arms against 121,022 for the whole reachable
+cohort); whether the 18,644 `ncbi_gca` genomes take NCBI's own annotation (which would cut the Bakta run from ~26,000
+to ~7,500 core-hours, at the cost of two annotation sources in one cohort) or our own Bakta; whether the null drops the
+~3,010 genomes that cannot be rebuilt at all; whether an A100 is required (it reproduces the store) or an H200 is
+acceptable (half the hours); whether the other species' sketch distances keep their own-unit maxima; and the MIC arm's
+stopping rule, which cannot be the comparator's 250-step evaluations with patience 15 at 2,000–8,000 steps per epoch.
+No MIC interval tables exist for this cohort yet, and no unthinned binary Pseudomonadales model exists as a comparator
+for arm ii. (3) Arm ii (thinned Pseudomonadales) trains once the kept Acinetobacter genomes have embeddings. (4) The
+control that Phase 1c cannot supply: a same-size **random** subsample of the unthinned training set, which is what
+would separate "less population redundancy" from "less data". Not planned, not run — David's call. A keep rule other
+than one-per-cluster has still not been tried, and singletons — 57–72 % of every setting's kept PsA genomes — are what
+cap the thinning.
 
 **Caveats.**
 - Concordance is 1-NN agreement of calls, not a model score, and on an ST-disjoint holdout it measures transfer across
