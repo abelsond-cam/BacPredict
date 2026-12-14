@@ -5742,6 +5742,35 @@ comparison number yet.
       median delta hit: -2.15e-06, +9.05e-06, **-1.29e-05**. Zero flips on either node in any arm.
     - ⚠ **These ran fp32**, the current default, while the precision policy is open (below). No test,
       no null, no p-value, no swap-size statistic, and **no conclusion is drawn here**.
+  - **The sign control: the same twenty nodes on the unthinned *binary* cipro model** (David,
+    2026-12-13: *"I don't think 3) is a likely cause. It seems too consistent to be the checkpoint.
+    But it is vaguely possible, so we can check, at least to rule it out. So, yes, submit that."*).
+    SLURM **54226775** `pa-sub-unthinned-binary`, array 0-19, **all 20 COMPLETED** 24:58-27:55, GPU
+    a100 x1 per task, cpu=12 mem=64G 02:00:00 `short_gpu`, account `jlees`, code `b68fe16`,
+    checkpoint `cross_species_psaonly_v2/models/ciprofloxacin` (`checkpoint-3679`, recorded in all
+    20 manifests). Recipients, donor, groups and split table byte-identical to the other three arms.
+    Local `results/substitution/psa/ciprofloxacin/nodes_unthinned_binary/` (40 files, md5-verified
+    40/40) and `node_substitution_shifts_four_arms.csv`; provenance in that directory's `SOURCES.md`.
+    ⚠ The runner's default `PA_MODELS` is arm B's MIC model; a shimmed-`sbatch` dry run caught that
+    and `PA_MODELS` was pinned, then re-verified in the queued job's own `scontrol` export.
+    - **The gate**, against this model's own `eval_scores.npz` (`y_prob` -> logit): n = 1,376,
+      median |diff| **0.0327**, sign agreement **98.04 %**, Pearson **0.9907**; the same gate reads
+      **2.7425** / **81.25 %** / **0.7815** when deliberately pointed at the k6 binary checkpoint.
+    - **Numbers of record, from `node_substitution_shifts_four_arms.csv`.** `contrast` = fraction of
+      the hit pool with `delta_score < 0` minus the same fraction of the none pool; `group` is *gyrA*
+      carriage in all twenty runs, so for the other nineteen nodes this is a specificity control, not
+      a per-node genotype test. At ***gyrA* (1762)**: arm B MIC **+0.028**, k6 binary **-0.497**,
+      k6 MIC **+0.383**, unthinned binary **+0.658**. At ***parC* (2204)**: +0.093, **-0.375**,
+      **+0.257**, +0.087. Rank of *gyrA* among the twenty by `contrast`: 7, **20**, **1**, **1**;
+      of *parC*: 4, **19**, **2**, 5. Median `contrast` of the other sixteen nodes in every arm is
+      between -0.038 and -0.007. `base_score` AUROC on the 1,451 recipients: 0.8512, 0.8146, 0.8302,
+      **0.8684**; `base_score` range in the binary arms -1.180..+3.739 and -4.025..+9.367.
+      Unthinned binary *gyrA*: median delta hit **-2.19e-05** (92.86 % down) against none
+      **+1.19e-06** (27.06 % down); no flips on any node except *mexZ*, which flipped 12.
+    - **What it settles:** two binary models trained on the same labels disagree in direction on the
+      identical perturbation, so **loss function is not what separates the arms**. It does not say
+      what the k6 binary checkpoint is doing differently. ⚠ fp32, as the other three arms. No test,
+      no null, no p-value, no swap-size statistic, and **no conclusion is drawn here**.
   - ⚠ **Open with David (2026-12-13): the precision policy, and a codebase audit behind it.** He asked
     that substitution match how the model is run - bf16 - with a default config file making it explicit.
     The audit found training, evaluation and every embedding store already default to bf16
