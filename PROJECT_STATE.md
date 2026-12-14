@@ -6722,13 +6722,19 @@ contigs are not on Codon. PsA is not in this table: its 9,044 are annotated and 
   split. (An earlier reading of 0.352 s a genome, quoted in the previous version of this bullet, was flattered by
   job 52973026 skipping the 433 genomes already on disk; it was never a measurement.) At 4 h 20 the two jobs had
   **23,658 `ingested`, 64 `refused:names`, 3 `error:transient`**, holding the rate at 0.667 s a genome and leaving
-  about 13 h.
+  about 13 h. **Both finished on 2026-12-14** after 17:59:49 and 18:20:05 — within a quarter-hour of the 18.0 h
+  predicted from the 0.694 s rate. **Final tally over the whole route: 94,145 of 94,851 `ingested`, 686
+  `refused:names`, 21 `error:transient`** (`$HPC_WORK/reembed_roster/bakrep_ingest_status_0{0,1}.tsv`). Both jobs
+  are recorded `FAILED` by sacct — a non-zero exit at the end — but each printed its complete summary and each
+  roster is fully decided: 47,148 + 46,997 + 686 + 21 = 94,852, so nothing was left undone.
   - **`refused:names` is a real category, not noise, and it was not foreseen.** The ingest refuses a BakRep GFF3
     whose contigs are ours *under other names* — identical sequences, different identifiers — because the GFF3's
     seqids would not join to our contigs file (`IngestRefused: … BakRep's contigs are ours under other names
-    (174/280 identical by name; the same 280 sequences)`). At 64 of 23,722 decided it is **0.27 %**, extrapolating
-    to **~260 genomes over the whole route**. They all have contigs, so the fix is a small follow-up Bakta batch
-    (~20 core-hours) once the pull finishes and the final list is known; nothing has been run for them yet.
+    (174/280 identical by name; the same 280 sequences)`). At 64 of 23,722 decided it was **0.27 %**, extrapolating
+    to ~260 genomes over the whole route. **That extrapolation was low by a factor of 2.6: the final count is 686**,
+    0.72 % of the route, and it rose through the run rather than holding — so the early rate was not representative
+    and should not have been extrapolated from. With the 21 `error:transient` that is **707 genomes**, all of which
+    have contigs locally. They were annotated by `bakta-gapfill` (below).
 - **`bakta-env-db` (52953294)** fetched **v5.1, type=full, 2024-01-19, DOI 10.5281/zenodo.10522951** — the release
   of record — 39,401,553,410 bytes to `$AMR/raw/bakta_db/db.tar.gz`, and is now unpacking it into
   `$AMR/raw/bakta_db/db/` (`version.json`, `psc.dmnd`, `pfam.h3*`, `rRNA.i1*` and the rest already written). The pixi `bakta` environment built and reports `bakta 1.9.4` with `amrfinder` in its `bin`.
@@ -6788,6 +6794,12 @@ contigs are not on Codon. PsA is not in this table: its 9,044 are annotated and 
   into the shared `$AMR/raw/bakta` beside BakRep's. **Cost of record: 20,454 core-hours** — 26,204 × the canary's
   measured 281 s a genome × 10 cores — and about 14 h of wall. 150 tasks went straight to RUNNING across ~60 nodes;
   `ReqTRES=cpu=10,mem=24G` confirmed on task 0, zero failures at submission.
+  - **It finished 2026-12-14: 6,530 of 6,551 tasks `COMPLETED`, 21 `TIMEOUT`** — 0.3 % of tasks hit the 1:30:00
+    wall. **A timed-out task is not a lost task**: `CHUNK=4` writes each genome as it finishes, so the 21 killed
+    tasks cost **7 genomes, not 84**. The arithmetic that matters is the roster, not the task list: of the 26,204
+    roster samples, 26,197 had a `*.bakta.gff3.gz` and **7 did not**. The 1:30:00 wall was set from the canary's
+    281 s mean a genome (4 × 281 = 19 min); the tail is much longer than the mean, and a wall sized on a mean will
+    always clip it.
   - **The two routes are disjoint, checked before submitting:** of the 26,204, **0** already had a
     `*.bakta.gff3.gz` in `$AMR/raw/bakta`, so `--skip-existing` skips nothing and nothing of BakRep's can be
     overwritten. The roster `$HPC_WORK/reembed_roster/bakta_run_roster.tsv` is 26,204 rows, two columns, 26,204
@@ -6830,6 +6842,49 @@ contigs are not on Codon. PsA is not in this table: its 9,044 are annotated and 
   First reading from the array: **200 `.pt` in its first 4 minutes across 12 tasks ≈ 14 s a genome**, against the
   13 s the driver's header records from CSD3 — so the 437 A100-hour estimate for all 121,056 stands.
   `processed/esm` went 9,044 → 9,244; `processed/protein_sequences` 9,044 → 33,186.
+- **The annotation stage is complete: 130,100 genomes carry a Bakta GFF3 in `$AMR/raw/bakta`** (2026-12-14).
+  9,044 PsA + 94,145 from the BakRep pull + 26,911 from our own Bakta runs. Nothing on the re-embed roster is
+  unannotated.
+  - **`bakta-gapfill` (54143783) closed the last 714.** 179 tasks of `CHUNK=4`, 10 cores, 24 G, **6:00:00** a task
+    (the wall raised from 1:30:00 after the tail clipped the main array), `%100`. Roster
+    `$HPC_WORK/reembed_roster/bakta_gap_roster.tsv` = the 7 the main array lost to the wall + the 707 BakRep
+    refused — all 714 with contigs on disk. **All 179 tasks `COMPLETED`, and all 714 verified present afterwards
+    by checking each sample's `.bakta.gff3.gz` directly, not by counting tasks.** An earlier 14-task resubmission
+    (53757301) of the first-seen timeouts also completed.
+- **Batch 2 of the ESM chain: 96,200 genomes, every stage passed, array 54161502 running.** The cohort is every
+  annotated genome without a protein parquet, pinned to a table built *before* `bakta-gapfill` started so its
+  output could not race the collate (checked: zero overlap between the two sets).
+
+  | stage | job | result |
+  |---|---|---|
+  | collate | 54146860 | **96,200 of 96,200**, `origin {'bakrep': 70,003, 'bakta_run': 26,197}` — first run to collate both routes into one table. 16 cores, 32 G, **14:31** |
+  | proteins | 54152448 | **COMPLETED in 16:20**, 32 cores, 96 G — 5,890 genomes a minute |
+  | check-proteins | 54160785 | **PASS**: protein count = CDS − pseudogenes **96,200/96,200**; contigs unchanged since annotation **96,200/96,200**; `problems.csv` **0 rows** |
+  | submit | **54161502** | **321 tasks of ≤300**, `ESM_CONCURRENT=12`, list md5 `cb888038…` — 1 A100, 8 cores, 64 G, 4 h a task |
+
+  At ~14 s a genome that is **≈374 A100-hours**, about 30 h of wall at 12 concurrent. The origin split is the
+  arithmetic of the whole re-embed: 70,003 + batch 1's 24,142 = **94,145**, the BakRep pull exactly; 26,197 is the
+  main Bakta array's 26,204 roster less the 7 it lost to the wall.
+  - ⚠ **The collate job's summary line was lost because `-o` and `-e` named one file.** Two streams opened
+    separately on the same path keep separate offsets and overwrite each other; only `wrote …` survived. The
+    `origin` counts above were **recomputed from the annotation table's own `origin` column**, not read from a log.
+    Give a job distinct `-o`/`-e` paths, or `-o` alone.
+  - **Batch 3 — the 714 gap-filled genomes — is through its CPU stages** (`54162381` collate, all 714
+    `origin {'bakta_run': 714}`; `54162529` proteins in **35 s**; `54162929` check-proteins **COMPLETED**), under
+    its own cohort table `bakta_annotation_ready_batch3.csv`. Its ESM submit is **held until 54161502 drains**,
+    because `submit` rewrites `$GEN/esm_samples_to_embed.txt` and the live array is pinned to that file's md5 (the
+    driver refuses it anyway while an `esm-embeddings` array is live,
+    `build_embeddings_reusing_built.sh:355`). **Protein parquets then stand at 130,100 — every annotated genome.**
+- ⚠ **The driver's stages each *submit* a job; they do not do the work, so they cannot be chained inside one job.**
+  A first attempt at batch 2 (53757119) ran all four stages inside a single `sbatch`. Collate succeeded — it is a
+  direct `python -m` call — and then `proteins` died on `ARRAY_REPO: set ARRAY_REPO to a detached worktree at the
+  SHA to run`. `ARRAY_REPO` was the proximate cause, but the shape was wrong regardless: `proteins`,
+  `check-proteins`, `link-kp`, `submit` and `check` all `sbatch` and return, so a wrapper would have exited
+  seconds later having queued nothing. **The correct shape is a login-node supervisor** that calls each stage and
+  waits on the job it submits; `$HPC_WORK/reembed_batch2/supervise_batch2.sh` is that script, launched with
+  `setsid nohup` so it survives the SSH session, logging to `supervisor.log`, and dying loudly rather than
+  skipping a stage. Each stage also refuses to start while a job of its own name is live, so the waits are not
+  optional. **Cost of the error: about six hours of idle A100 time**; nothing was corrupted and no work was lost.
 - **Numbers of record — how Codon routes a GPU job, measured with `sbatch --test-only`.** This decides whether the
   array runs tonight or in two days, and none of it is in the cluster doc.
   - The submit plugin **silently rewrites `--partition=ampere` to `short_gpu`**, so `esm_embeddings_array.sh`'s
