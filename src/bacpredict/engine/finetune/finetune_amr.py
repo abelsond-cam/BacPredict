@@ -651,6 +651,7 @@ def run(
     seed: int = 1,
     early_stopping_patience: int = 10,
     eval_steps: int = 150,
+    eval_every_epoch: bool = False,
     num_workers: int = 16,
     warmup_proportion: float = 0.1,
     max_steps: int = 20000,
@@ -844,6 +845,15 @@ def run(
             f"No training samples found (check AST sheet, '{drug}' column, and train_val_eval split)."
         )
 
+    # David, 2026-12-15: "the early stopping should be 12 epochs. Long." Every branch above fixes a real run to
+    # eval_strategy="steps", which makes patience a step window whose length in epochs depends on the cohort size —
+    # the same 3,750-step window spans ~6 epochs on one cohort and ~10 on a smaller one. Evaluating once per epoch
+    # makes --early-stopping-patience a count of EPOCHS on every cohort, which is what comparing arms needs. The
+    # schedule is untouched: max_steps still comes from the max_epochs cap below. Smoke keeps its own 200-epoch rule.
+    if eval_every_epoch and split_source != "smoke":
+        eval_strategy = "epoch"
+        print("Evaluating once per epoch: --early-stopping-patience counts epochs, not evaluations in a step window")
+
     print(f"Number of train samples (with '{drug}'): {len(train_ids)}")
     print(f"Number of validation samples: {len(val_ids)}")
 
@@ -1010,8 +1020,9 @@ def run(
         steps_per_epoch = max(1, (len(train_ids) // batch_size) // grad_accumulation_steps)
         effective_max_steps = min(max_steps, steps_per_epoch * max_epochs)
         training_args_dict["max_steps"] = effective_max_steps
-        training_args_dict["eval_steps"] = eval_steps
-        training_args_dict["save_steps"] = eval_steps
+        if eval_strategy == "steps":
+            training_args_dict["eval_steps"] = eval_steps
+            training_args_dict["save_steps"] = eval_steps
         warmup_steps = int(effective_max_steps * warmup_proportion)
         training_args_dict["warmup_steps"] = warmup_steps
         training_args_dict["lr_scheduler_type"] = "linear"
@@ -1076,6 +1087,7 @@ def run(
         "seed": seed,
         "lr": lr,
         "early_stopping_patience": early_stopping_patience,
+        "eval_strategy": eval_strategy,
         "early_stopping_threshold": early_stopping_threshold,
         "eval_steps": eval_steps,
         "warmup_proportion": warmup_proportion,
@@ -1219,6 +1231,11 @@ class ArgumentParser(Tap):
     early_stopping_threshold: float = 0.005
     """Min eval_auroc gain to count as an improvement, so a noisy plateau exhausts patience instead of resetting it."""
     eval_steps: int = 250
+    eval_every_epoch: bool = False
+    """Evaluate (and checkpoint) once per epoch instead of every --eval-steps, so --early-stopping-patience counts
+    EPOCHS. David, 2026-12-15: early stopping is 12 epochs. Ignored in smoke mode, which has its own rule. The
+    schedule is unchanged — max_steps still comes from the --max-epochs cap. ⚠ An epoch longer than a GPU job's wall
+    then writes no checkpoint at all, so a run with long epochs must be a single long job, not a resume chain."""
     num_workers: int = 15
     warmup_proportion: float = 0.1
     n_folds: int | None = None
@@ -1314,6 +1331,7 @@ if __name__ == "__main__":
         n_samples=args.n_samples,
         early_stopping_patience=args.early_stopping_patience,
         eval_steps=args.eval_steps,
+        eval_every_epoch=args.eval_every_epoch,
         num_workers=args.num_workers,
         warmup_proportion=args.warmup_proportion,
         max_steps=args.max_steps,

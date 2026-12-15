@@ -310,9 +310,12 @@ def test_kfold_path_unchanged(tmp_path, fakes):
                             "n_evaluate": len(evaluate)}
     assert "holdouts" not in res and "species" not in res and "per_class" not in res["metrics"]
     assert set(res["run"]) == {"precision", "seed", "lr", "early_stopping_patience",
-                               "early_stopping_threshold", "eval_steps", "warmup_proportion", "max_steps",
-                               "model_revision_requested", "freeze_layernorm_gains",
+                               "early_stopping_threshold", "eval_steps", "eval_strategy", "warmup_proportion",
+                               "max_steps", "model_revision_requested", "freeze_layernorm_gains",
                                "n_frozen_layernorm_gains"}
+    # eval_strategy says what early_stopping_patience counts — evaluations in a step window, or epochs. Without it
+    # a results.json cannot be read back as a training length at all.
+    assert res["run"]["eval_strategy"] == "steps"
     # Unset by default: an unpinned run must not look pinned, and a run that froze nothing must say so.
     assert res["run"]["model_revision_requested"] is None
     assert res["run"]["freeze_layernorm_gains"] is False
@@ -392,3 +395,35 @@ def test_model_revision_mismatch_refuses_to_train(tmp_path, fakes):
     table = _split_table(tmp_path)
     with pytest.raises(RuntimeError, match="Refusing to train"):
         _run(tmp_path, table, model_revision="deadbeef")
+
+
+# --------------------------------------------------------------------------- per-epoch evaluation (12-epoch rule)
+
+
+def test_eval_every_epoch_switches_the_strategy_and_drops_the_step_window(tmp_path, fakes):
+    """David, 2026-12-15: patience counts EPOCHS. HF counts it in evaluations, so the cadence has to change."""
+    _run(tmp_path, _split_table(tmp_path), eval_every_epoch=True, max_steps=40, eval_steps=7)
+    args = fakes.trainers[0].args
+    assert args.eval_strategy == "epoch" and args.save_strategy == "epoch"
+    # eval_steps belongs to the step window. Leaving it set would advertise a cadence that is not the one used.
+    assert args.eval_steps is None and args.save_steps != 7
+    assert args.max_steps == 40, "the schedule is the --max-steps/--max-epochs one, untouched by the flag"
+
+
+def test_default_is_the_step_window_so_every_model_already_trained_is_unaffected(tmp_path, fakes):
+    _run(tmp_path, _split_table(tmp_path), max_steps=40, eval_steps=7)
+    args = fakes.trainers[0].args
+    assert args.eval_strategy == "steps" and args.save_strategy == "steps"
+    assert args.eval_steps == 7 and args.save_steps == 7
+    assert args.max_steps == 40
+
+
+def test_smoke_keeps_its_own_rule_even_when_the_flag_is_set(tmp_path, fakes):
+    """Smoke is already per-epoch over its own 200-epoch schedule; the flag must not reach in and change it."""
+    table = _split_table(tmp_path)
+    _run(tmp_path, table, n_samples=10)
+    plain = fakes.trainers[0].args
+    _run(tmp_path, table, n_samples=10, eval_every_epoch=True)
+    flagged = fakes.trainers[-1].args
+    assert plain.eval_strategy == flagged.eval_strategy == "epoch"
+    assert plain.max_steps == flagged.max_steps
