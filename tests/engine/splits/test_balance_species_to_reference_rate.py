@@ -190,6 +190,13 @@ def test_a_band_of_odds_keeps_a_species_inside_it_whole_and_thins_one_outside_to
     assert kept_counts_in_odds_band(30, 70, ref_r, ref_s, Fraction(2)) == (30, 70)  # odds 3/7: inside, untouched
     assert kept_counts_in_odds_band(10, 200, ref_r, ref_s, Fraction(2)) == (10, 30)  # S thinned to odds 1/3
     assert kept_counts_in_odds_band(150, 30, ref_r, ref_s, Fraction(2)) == (40, 30)  # R thinned to odds 4/3
+    # the kept odds always land INSIDE the closed interval: nearest-integer rounding would overshoot here
+    low, high = odds_band(ref_r, ref_s, Fraction(2))
+    for n_r, n_s in ((7, 300), (301, 7), (1, 17), (17, 1), (558 * 2, 558), (13, 29), (29, 13)):
+        k_r, k_s = kept_counts_in_odds_band(n_r, n_s, ref_r, ref_s, Fraction(2))
+        if k_r and k_s:
+            assert low <= Fraction(k_r, k_s) <= high, (n_r, n_s, k_r, k_s)
+        assert k_r <= n_r and k_s <= n_s  # never invents a genome
     assert kept_counts_in_odds_band(0, 25, ref_r, ref_s, Fraction(2)) == (0, 0)  # no resistant genome: collapses
     assert kept_counts_in_odds_band(0, 0, ref_r, ref_s, Fraction(2)) == (0, 0)
 

@@ -133,8 +133,13 @@ def kept_counts_in_odds_band(n_r: int, n_s: int, ref_r: int, ref_s: int, band: F
     """``(resistant kept, susceptible kept)`` for a species accepted anywhere within ``band`` of the reference's odds.
 
     A species whose odds already lie in ``[o / band, o * band]`` keeps everything; one outside is thinned only to
-    the nearer edge, by the same ``round``-of-the-odds arithmetic as :func:`kept_counts`. ``band = 1`` makes both
-    edges ``o`` and reproduces :func:`kept_counts` exactly.
+    the nearer edge.
+
+    ⚠ The count is rounded **inwards** (floor), not to nearest, so the kept set always lies inside the closed
+    interval. Rounding to nearest can overshoot an edge by half a genome's worth of odds, which left 23 of 72
+    species cells one genome outside the band when the tables were first built (independent recompute,
+    2026-12-15). Flooring costs at most one genome a cell and makes the stated bound literally true. A species
+    that cannot keep even one genome of the thinned class collapses, as it does under the strict rule.
     """
     if n_r + n_s == 0:
         return 0, 0
@@ -142,9 +147,11 @@ def kept_counts_in_odds_band(n_r: int, n_s: int, ref_r: int, ref_s: int, band: F
         return n_r, 0
     low, high = odds_band(ref_r, ref_s, band)
     if n_r < low * n_s:  # too susceptible: keep every resistant genome, thin the susceptible to the lower edge
-        return n_r, round(n_r / low)  # low > 0 here: low == 0 only when ref_r == 0, and then no n_r is below it
+        kept = n_r // low  # low > 0 here: low == 0 only when ref_r == 0, and then no n_r is ever below it
+        return (n_r, int(kept)) if kept else (0, 0)
     if n_r > high * n_s:  # too resistant: keep every susceptible genome, thin the resistant to the upper edge
-        return round(n_s * high), n_s
+        kept = n_s * high // 1
+        return (int(kept), n_s) if kept else (0, 0)
     return n_r, n_s
 
 
