@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import json
+from fractions import Fraction
 
 import pandas as pd
 import pytest
 
-from bacpredict.engine.splits.balance_species_to_reference_rate import balance_split_table, kept_counts, main
+from bacpredict.engine.splits.balance_species_to_reference_rate import (
+    balance_split_table,
+    kept_counts,
+    kept_counts_in_band,
+    main,
+    rate_band,
+)
 from bacpredict.engine.splits.load_splits import load_split_ids, load_splits
 
 
@@ -124,3 +131,52 @@ def test_main_writes_tables_and_a_manifest_and_refuses_a_different_rebuild(tmp_p
         main([*argv, "--seed", "5"])
     assert main([*argv, "--seed", "5", "--overwrite"]) == 0
     assert (out_dir / "drugx_split.csv").read_text() != before
+
+
+def test_a_band_of_one_is_the_strict_rule_everywhere():
+    # the default path must stay bit-identical: every table already built was written by kept_counts
+    for ref_r, ref_s in ((8, 12), (258, 942), (1, 999), (999, 1), (0, 50), (50, 0)):
+        for n_r in range(0, 40, 7):
+            for n_s in range(0, 40, 7):
+                assert kept_counts_in_band(n_r, n_s, ref_r, ref_s, Fraction(1)) == kept_counts(n_r, n_s, ref_r, ref_s)
+
+
+def test_a_band_keeps_a_species_inside_it_whole_and_thins_one_outside_only_to_the_nearer_edge():
+    ref_r, ref_s = 8, 12  # p = 40 %R, so a band of 2 accepts 20 % to 80 %
+    assert rate_band(ref_r, ref_s, Fraction(2)) == (Fraction(1, 5), Fraction(4, 5))
+    assert kept_counts_in_band(30, 70, ref_r, ref_s, Fraction(2)) == (30, 70)  # 30 %: inside, untouched
+    assert kept_counts_in_band(20, 80, ref_r, ref_s, Fraction(2)) == (20, 80)  # 20 %: on the edge, untouched
+    assert kept_counts_in_band(10, 200, ref_r, ref_s, Fraction(2)) == (10, 40)  # 4.8 %: S thinned to 20 %, not 40 %
+    assert kept_counts_in_band(150, 30, ref_r, ref_s, Fraction(2)) == (120, 30)  # 83 %: R thinned to 80 %
+    assert kept_counts_in_band(0, 25, ref_r, ref_s, Fraction(2)) == (0, 0)  # no resistant genome: still collapses
+    assert kept_counts_in_band(0, 0, ref_r, ref_s, Fraction(2)) == (0, 0)
+
+
+def test_the_upper_edge_is_unreachable_once_the_band_takes_it_past_every_rate():
+    ref_r, ref_s = 8, 12  # p = 40 %R: a band of 2.5 puts the upper edge at 100 %, so nothing is ever too resistant
+    assert rate_band(ref_r, ref_s, Fraction(5, 2)) == (Fraction(4, 25), Fraction(1))
+    assert kept_counts_in_band(150, 30, ref_r, ref_s, Fraction(5, 2)) == (150, 30)
+    assert kept_counts_in_band(999, 0, ref_r, ref_s, Fraction(5, 2)) == (999, 0)
+    assert kept_counts_in_band(1, 99, ref_r, ref_s, Fraction(5, 2)) == (1, round(Fraction(1 * 21, 4)))  # 1 % < 16 %
+
+
+def test_a_band_below_one_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="narrower than the rate itself"):
+        balance_split_table(_table(tmp_path, _rows()), "drugx", "ref", band=Fraction(1, 2))
+
+
+def test_main_records_the_band_and_the_accepted_interval(tmp_path):
+    src_dir, out_dir = tmp_path / "src", tmp_path / "band"
+    src_dir.mkdir()
+    _table(src_dir, _rows())
+    argv = ["--split-dir", str(src_dir), "--reference", "ref", "--drugs", "drugx", "--out-dir", str(out_dir),
+            "--rate-band", "2"]  # fmt: skip
+    assert main(argv) == 0
+    manifest = json.loads((out_dir / "split_manifest.json").read_text())
+    assert manifest["rate_band"] == "2" and "[p/2, p*2]" in manifest["rule"]
+    train = manifest["tables"]["drugx"]["splits"]["train"]
+    assert train["target_pct_R"] == 40.0 and train["accepted_pct_R"] == [20.0, 80.0]
+    assert train["units"]["low"]["n_after"] == 50 and train["units"]["high"]["n_after"] == 150  # 25 and 50 strict
+    assert train["units"]["ref"]["n_after"] == 20 and train["units"]["none"]["n_after"] == 0
+    kept = pd.read_csv(out_dir / "drugx_split.csv", dtype=str)
+    assert len(kept[kept["species"] == "low"]) == 51  # the 50 kept, plus the unscoreable row left where it is
