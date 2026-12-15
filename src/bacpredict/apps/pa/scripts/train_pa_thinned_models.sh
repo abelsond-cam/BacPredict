@@ -55,10 +55,13 @@
 #               (David, 2026-12-15: "the early stopping should be 12 epochs. Long."). The comparators' rules are
 #               both step windows, so the same window is a different number of epochs on every cohort -- a
 #               different training length, not a different dataset. One rule is what makes the arms comparable.
-#               ⚠ IT FORBIDS A CHAIN. Nothing is written until an epoch ends, so a link killed mid-epoch leaves no
-#               checkpoint and the next link starts from zero. `submit` refuses LINKS>1 under it and prints each
-#               run's measured hours per epoch, so LINK_TIME can be set to hold the whole run. On Codon a wall
-#               over 4 h routes to the 30-day `gpu` partition, which starts later than `short_gpu` but runs long.
+#               ⚠ A CHAIN NEEDS A LINK THAT HOLDS A WHOLE EPOCH. Nothing is written until an epoch ends, so a
+#               link killed mid-epoch leaves no checkpoint and the next link starts from zero. `submit` computes
+#               each run's hours per epoch at the measured 4.101 s/step and refuses a chain whose LINK_TIME is
+#               not at least 1.25x that. Arm iii's longest epoch is ciprofloxacin's null at ~11.6 h, so
+#               LINKS=4 LINK_TIME=24:00:00 chains every one of its runs safely and a crash costs one epoch, not
+#               the run. On Codon a wall over 4 h routes to the 30-day `gpu` partition, which starts later than
+#               `short_gpu` but runs long; LINKS=1 with a wall holding the whole run also works and queues once.
 #
 # BAND picks which balanced tables COHORT=pseudomonadales_enterobacterales trains on (default odds_band2):
 #   odds_band2  THE TABLES OF RECORD. Every species left alone while its resistance ODDS are within [o/2, o*2] of
@@ -246,11 +249,20 @@ chain() {  # $1 = job name, $2 = OUT_ROOT, $3 = drug, $4 = k, $5 = model type, $
     s=$(splits_of "$k")
     if [[ $STOPPING == epoch12 && $links -gt 1 ]]; then
         # Nothing is written until an epoch ends, so a link killed mid-epoch leaves no checkpoint and the next
-        # link restarts from zero -- forever, if the epoch is longer than the wall. A chain is only safe here if
-        # every epoch fits a link, which this script cannot promise. One long job instead.
-        echo "REFUSE $name: STOPPING=epoch12 writes a checkpoint only at an epoch boundary, so LINKS=$links would" >&2
-        echo "  restart from zero at every wall. Submit it as LINKS=1 with a LINK_TIME that holds the whole run." >&2
-        exit 2
+        # link restarts from zero -- forever, if the epoch is longer than the wall. A chain IS safe when every
+        # epoch finishes inside one link; the margin covers startup, the end-of-epoch evaluation and the
+        # checkpoint write. 4.101 s/step measured on Codon's A100 (PROJECT_STATE §3.11).
+        spe=$(steps_per_epoch "$s/${drug}_split.csv")
+        if ! "$PY" -c "
+import sys
+h, w = $spe * 4.101 / 3600, sum(x * f for x, f in zip([int(v) for v in '$wall'.split(':')], (1, 1 / 60, 1 / 3600)))
+sys.stderr.write(f'  epoch ~{h:.2f} h, link wall {w:.2f} h\n')
+sys.exit(0 if w >= h * 1.25 else 1)"; then
+            echo "REFUSE $name: an epoch does not fit a $wall link with margin, and STOPPING=epoch12 writes a" >&2
+            echo "  checkpoint only at an epoch boundary -- every link would restart from zero. Raise LINK_TIME," >&2
+            echo "  or submit LINKS=1 with a wall that holds the whole run." >&2
+            exit 2
+        fi
     fi
     live=$(live_jobs_for "$out_root" "$drug")
     [[ -z $live ]] || { echo "SKIP $name: job(s) $(tr '\n' ' ' <<<"$live")already queued or running for $out_root/$drug"; return 0; }
