@@ -7268,6 +7268,28 @@ cap the thinning.
    name (A. baumannii 40,896 tests, pittii 871, haemolyticus 300, a tail) and the Enterobacterales parquet is its
    five units. The concatenation refuses rather than merges a Sample found in two groups.
 
+**Arm iii's MIC interval tables are built and verified** (job 55520627, 14 s, peak 851 MB at a 64 G ask —
+size the next one at 4 G). `pseudomonadales_enterobacterales_random_holdout/intervals/<drug>_mic_intervals.csv`,
+three groups concatenated:
+
+| drug | paeruginosa | acinetobacter | enterobacterales | total | censored |
+|---|---|---|---|---|---|
+| ciprofloxacin | 7,183 | 4,997 | 99,040 | **111,220** | 76.6 % |
+| ceftazidime | 7,492 | 4,318 | 54,555 | **66,365** | 68.8 % |
+| meropenem | 7,739 | 5,601 | 76,738 | **90,078** | 79.6 % |
+| tobramycin | 5,651 | 2,233 | 26,448 | **34,332** | 79.0 % |
+
+The builder reported 0 conflicts of 256,781 between its interval call and the split table's label. **Checked
+independently** with code that reads only the written CSVs and the split tables and derives the call from the
+bounds (resistant iff the whole interval is above 0, that species' own shifted R breakpoint): **0 duplicate
+Samples, 0 rows whose bounds imply a different call than their own `ast_label`, 0 disagreements with the split
+table, and no Sample in two groups**, on all four drugs. Censoring is the fraction with an infinite bound — most
+of the Enterobacterales sit far below their breakpoint, which is why it is high, and it is exactly what the
+censored likelihood exists to use.
+
+**One genome has a call but no interval**: `SAMEA115670478` (`entero_minor`, *K. oxytoca*, S, train) on
+meropenem — 1 of 90,079. It stays in the binary arm and `resolve_mic_cells` drops it from the MIC arm.
+
 **⚠ Arm ii as built carries MORE species signal than arm iii does under the band.** Arm ii (PsA + Acinetobacter,
 train-only, never balanced) has species-only AUROC **0.621–0.683** — meropenem at 0.680 (k 4), 0.678 (k 6) and
 0.683 (unthinned) is past the 0.66 David set, breaching it harder than the band of 3 did. Acinetobacter enters at
