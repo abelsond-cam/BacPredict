@@ -6,6 +6,8 @@
 #
 #   bash src/bacpredict/apps/pa/scripts/train_pa_thinned_models.sh splits        # thinned tables, all ten drugs, each k
 #   bash .../train_pa_thinned_models.sh pool           # COHORT=pseudomonadales_enterobacterales only: its source tables
+#   bash .../train_pa_thinned_models.sh filter         # ...only: drop rows whose genome can never be embedded
+#   bash .../train_pa_thinned_models.sh intervals      # ...only: MIC interval tables, three sources concatenated
 #   bash .../train_pa_thinned_models.sh check-splits   # what the trainer will read, and the pairing with the source
 #   bash .../train_pa_thinned_models.sh smoke          # Stage A as a TWO-LINK chain, each model type
 #   bash .../train_pa_thinned_models.sh overfit        # Stage B, and proof that link 2 resumed
@@ -122,7 +124,8 @@ pseudomonadales)
     BASE_binary=
     BASE_mic=$P/pseudomonadales_random_holdout/models/censored_interval ;;
 pseudomonadales_enterobacterales)
-    SOURCE=$P/pseudomonadales_enterobacterales_random_holdout/splits_embeddable   # `pool`, then filtered
+    POOL_OUT=$P/pseudomonadales_enterobacterales_random_holdout/splits            # `pool` writes this
+    SOURCE=$P/pseudomonadales_enterobacterales_random_holdout/splits_embeddable   # `filter` writes this
     INTERVALS=$P/pseudomonadales_enterobacterales_random_holdout/intervals
     OTHER_SPECIES=(acinetobacter "${ENTERO_UNITS[@]}")
     SPLIT_DRUGS=("${DRUGS[@]}")   # the other species are thinned for these drugs only
@@ -300,7 +303,82 @@ pool)
         --exclude "$HERE/src/bacpredict/apps/entero/excluded_genomes_cabbage_v2.tsv" \
         --groups "$HERE/src/bacpredict/apps/pa/duplicate_isolate_groups.csv" \
         --pin-from "paeruginosa=$pin" --assert-same-as "paeruginosa=$pin" --seed 1 \
-        --drugs "${DRUGS_ALL[@]}" --out-dir "$SOURCE" ${OVERWRITE:+--overwrite}
+        --drugs "${DRUGS_ALL[@]}" --out-dir "$POOL_OUT" ${OVERWRITE:+--overwrite}
+    echo "-> $POOL_OUT; now run \`filter\`, then \`intervals\`, then \`splits\`"
+    ;;
+filter)
+    # Drop the rows whose genome has no protein parquet and never will: ~8,500 of the pool are portal-only or
+    # reads-built, with no contigs on Codon, so no embedding can ever exist for them. THE ORDER MATTERS -- filter
+    # BEFORE balancing, never after. Balancing first spends each species' quota on rows that cannot train, and the
+    # surviving rates then miss the band: KPSC came out at 32.4 %R against the 34.0 % on its own table, and the
+    # strict arm at 0.508 on the species-only AUROC instead of 0.500 (PROJECT_STATE §3.11).
+    [[ -n ${POOL_OUT:-} ]] || { echo "filter is for COHORT=pseudomonadales_enterobacterales"; exit 2; }
+    clean_worktree
+    "$PY" -m bacpredict.engine.splits.filter_split_tables_to_embeddable \
+        --split-dir "$POOL_OUT" --store "$P/protein_sequences" \
+        --drugs "${SPLIT_DRUGS[@]}" --out-dir "$SOURCE" ${OVERWRITE:+--overwrite}
+    ;;
+intervals)
+    # ⚠ THREE SOURCES, ONE TABLE PER DRUG, exactly as train_pseudomonadales_random_holdout_models.sh does with two.
+    # mic_intervals takes a single --tests parquet and the three groups have separate ones with DIFFERENT
+    # breakpoints, each already baked in per row as r_gt_mg_l (mic_intervals reads that in preference to
+    # --breakpoints, so no run needs the flag). Every written bound is shifted by -log2(r_gt), so 0 is that
+    # species' own R breakpoint -- which is what makes the three groups' rows poolable in one table at all.
+    # --species restricts the PsA run only: the other two parquets ARE their groups (Acinetobacter is the whole
+    # genus, Enterobacterales the five units), so restricting them would drop most of their genomes.
+    [[ -n ${POOL_OUT:-} ]] || { echo "intervals is for COHORT=pseudomonadales_enterobacterales"; exit 2; }
+    pa_tests=$P/paeruginosa_cabbage_v2/ast_tests_called.parquet
+    ac_tests=$P/pseudomonadales_cabbage_v2/labels/ast_tests_called.parquet
+    en_tests=$P/enterobacterales_cabbage_v2/ast_tests_called.parquet
+    for f in "$pa_tests" "$ac_tests" "$en_tests"; do [[ -s $f ]] || { echo "no $f"; exit 1; }; done
+    [[ -d $SOURCE ]] || { echo "no $SOURCE: run \`pool\` then \`filter\` first"; exit 1; }
+    if [[ -z ${OVERWRITE:-} ]]; then
+        for d in "${SPLIT_DRUGS[@]}"; do
+            [[ ! -e $INTERVALS/${d}_mic_intervals.csv ]] || {
+                echo "$INTERVALS/${d}_mic_intervals.csv exists: set OVERWRITE=1 to rebuild (every model trained"
+                echo "on the old table is then invalid)"; exit 1; }
+        done
+    fi
+    mkdir -p "$INTERVALS"/by_species/{paeruginosa,acinetobacter,enterobacterales}
+    "$PY" -m bacpredict.engine.ast_labels.mic_intervals --tests "$pa_tests" --split-dir "$SOURCE" \
+        --species "Pseudomonas aeruginosa" --drugs "${SPLIT_DRUGS[@]}" \
+        --out-dir "$INTERVALS/by_species/paeruginosa"
+    "$PY" -m bacpredict.engine.ast_labels.mic_intervals --tests "$ac_tests" --split-dir "$SOURCE" \
+        --drugs "${SPLIT_DRUGS[@]}" --out-dir "$INTERVALS/by_species/acinetobacter"
+    "$PY" -m bacpredict.engine.ast_labels.mic_intervals --tests "$en_tests" --split-dir "$SOURCE" \
+        --drugs "${SPLIT_DRUGS[@]}" --out-dir "$INTERVALS/by_species/enterobacterales"
+    # concatenate, and REFUSE rather than merge if a Sample came out of two groups: that would mean one genome was
+    # typed as each, and a silently de-duplicated row is a label we cannot account for
+    "$PY" - "$INTERVALS" "${SPLIT_DRUGS[@]}" <<'EOF'
+import itertools
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+out, *drugs = sys.argv[1:]
+out = Path(out)
+groups = ("paeruginosa", "acinetobacter", "enterobacterales")
+print(f"{'drug':<24}" + "".join(f"{g[:9]:>12}" for g in groups) + f"{'total':>10}")
+for d in drugs:
+    parts = {}
+    for g in groups:
+        p = out / "by_species" / g / f"{d}_mic_intervals.csv"
+        if not p.is_file():
+            sys.exit(f"{p} missing: the {g} mic_intervals run did not write {d}")
+        parts[g] = pd.read_csv(p, dtype={"Sample": str})
+    cols = {g: list(v.columns) for g, v in parts.items()}
+    if len(set(map(tuple, cols.values()))) != 1:
+        sys.exit(f"{d}: the interval tables have different columns {cols}")
+    for a, b in itertools.combinations(groups, 2):
+        both = set(parts[a].Sample) & set(parts[b].Sample)
+        if both:
+            sys.exit(f"{d}: {len(both)} Sample(s) are in BOTH {a} and {b}, e.g. {sorted(both)[:5]}")
+    merged = pd.concat(parts.values(), ignore_index=True).sort_values("Sample").reset_index(drop=True)
+    merged.to_csv(out / f"{d}_mic_intervals.csv", index=False, lineterminator="\n")
+    print(f"{d:<24}" + "".join(f"{len(parts[g]):>12}" for g in groups) + f"{len(merged):>10}")
+print(f"\n-> {out}/<drug>_mic_intervals.csv")
+EOF
     ;;
 splits)
     clean_worktree
