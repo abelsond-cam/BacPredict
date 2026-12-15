@@ -1026,8 +1026,12 @@ def run(
         warmup_steps = int(effective_max_steps * warmup_proportion)
         training_args_dict["warmup_steps"] = warmup_steps
         training_args_dict["lr_scheduler_type"] = "linear"
+        # ⚠ steps_per_epoch floors twice, so it is up to one step short of HF's own epoch length
+        # (ceil(n / (batch * accum))): 1,787 train rows give 223 here and HF checkpoints at 224. It bounds the
+        # schedule only, where 40 epochs of that is a 0.4 % difference; do not read it as the epoch length.
         print(f"steps/epoch: {steps_per_epoch}, max_epochs cap: {max_epochs} -> effective max_steps: "
-              f"{effective_max_steps} (of requested {max_steps}); warmup {warmup_steps}, eval_steps {eval_steps}")
+              f"{effective_max_steps} (of requested {max_steps}); warmup {warmup_steps}; "
+              + (f"eval_steps {eval_steps}" if eval_strategy == "steps" else "evaluating once per epoch"))
 
     if split_source == "smoke" and split_table:
         training_args_dict.update(lr_scheduler_type="constant", load_best_model_at_end=False)

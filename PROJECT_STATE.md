@@ -7290,6 +7290,36 @@ censored likelihood exists to use.
 **One genome has a call but no interval**: `SAMEA115670478` (`entero_minor`, *K. oxytoca*, S, train) on
 meropenem — 1 of 90,079. It stays in the binary arm and `resolve_mic_cells` drops it from the MIC arm.
 
+**The 12-epoch rule is proven on a GPU, as a two-link chain** (jobs 55581554/5, 2026-12-15). Unit tests only
+exercise a fake trainer, and 24 arm-iii runs depend on this path, so it was run for real on PsA-only k 6
+tobramycin (1,787 train, 224 optimizer steps an epoch) with a 25-minute link and `MAX_STEPS=672`, sized so link 1
+is killed mid-run. Output in `$HPC_WORK/epoch_rule_test/`, not the processed tree. What it establishes:
+
+- **The flag takes the real-run path**, not the smoke one: both links print `Evaluating once per epoch`.
+- **Checkpoints land on epoch boundaries, not step multiples**: `checkpoint-224` then `checkpoint-448`, where
+  224 is one epoch and `eval_steps` would have been 250.
+- **Resume works under it, counter and all**: `Resume: checkpoint-224 at step 224, early-stopping counter 0/12
+  restored; best 0.7972 at step 224`. `_refuse_mismatched_resume` did not trip on the new config. This is the
+  path that failed twice before.
+- **The chain guard's premise holds**: a link that holds one epoch resumes cleanly from the previous one's
+  checkpoint.
+
+Two measurements that correct planning numbers, and one quirk:
+
+- **~3.50 s an optimizer step** (3.44–3.65 steady state), against the **4.101 s/step** of record. Epoch hours are
+  therefore ~15 % below the table above — ciprofloxacin's null epoch is ~9.9 h, not 11.6. **4.101 is kept as the
+  planning number**: this is one small single-species run, and step time scales with proteins a genome, which
+  differs across the Enterobacterales. A 24 h link holds the longest epoch on either figure.
+- **Peak RSS 8.1 GB at a 64 G ask.** A link can be asked at 16 G, which matters against the account's 2,400 G
+  GPU cap: 16 concurrent links are 1,024 G at 64 G and 256 G at 16 G.
+- **`steps_per_epoch` in the trainer floors twice**, so it is up to one step short of HF's own epoch length
+  (`ceil(n / (batch * accum))`): 223 against the 224 HF checkpointed at. It bounds the schedule only — 40 epochs
+  of it is a 0.4 % difference — and is left alone, because changing it would move `effective_max_steps` for every
+  arm already trained. The log line no longer prints an `eval_steps` cadence it is not using.
+
+The test run itself is **incomplete by design**: link 2 was cancelled at its wall having reached step 448 of 672.
+A third link would finish it; nothing needs it to.
+
 **⚠ Arm ii as built carries MORE species signal than arm iii does under the band.** Arm ii (PsA + Acinetobacter,
 train-only, never balanced) has species-only AUROC **0.621–0.683** — meropenem at 0.680 (k 4), 0.678 (k 6) and
 0.683 (unthinned) is past the 0.66 David set, breaching it harder than the band of 3 did. Acinetobacter enters at
