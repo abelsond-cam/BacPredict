@@ -9,10 +9,14 @@ import pandas as pd
 import pytest
 
 from bacpredict.engine.splits.balance_species_to_reference_rate import (
+    accepted_rate_band,
     balance_split_table,
     kept_counts,
+    kept_counts_banded,
     kept_counts_in_band,
+    kept_counts_in_odds_band,
     main,
+    odds_band,
     rate_band,
 )
 from bacpredict.engine.splits.load_splits import load_split_ids, load_splits
@@ -161,8 +165,89 @@ def test_the_upper_edge_is_unreachable_once_the_band_takes_it_past_every_rate():
 
 
 def test_a_band_below_one_is_refused(tmp_path):
-    with pytest.raises(ValueError, match="narrower than the rate itself"):
+    with pytest.raises(ValueError, match="narrower than the target itself"):
         balance_split_table(_table(tmp_path, _rows()), "drugx", "ref", band=Fraction(1, 2))
+
+
+def test_an_unknown_band_scale_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="band_scale is 'logit'"):
+        balance_split_table(_table(tmp_path, _rows()), "drugx", "ref", band=2, band_scale="logit")
+
+
+def test_a_band_of_one_is_the_strict_rule_on_either_scale():
+    for ref_r, ref_s in ((8, 12), (258, 942), (1, 999), (999, 1), (0, 50), (50, 0)):
+        for n_r in range(0, 40, 7):
+            for n_s in range(0, 40, 7):
+                strict = kept_counts(n_r, n_s, ref_r, ref_s)
+                assert kept_counts_banded(n_r, n_s, ref_r, ref_s, Fraction(1), "odds") == strict
+                assert kept_counts_banded(n_r, n_s, ref_r, ref_s, Fraction(1), "rate") == strict
+
+
+def test_a_band_of_odds_keeps_a_species_inside_it_whole_and_thins_one_outside_to_the_nearer_edge():
+    ref_r, ref_s = 8, 12  # o = 2/3, so a band of 2 accepts odds 1/3 to 4/3, i.e. 25 % to 57.14 %R
+    assert odds_band(ref_r, ref_s, Fraction(2)) == (Fraction(1, 3), Fraction(4, 3))
+    assert accepted_rate_band(ref_r, ref_s, Fraction(2), "odds") == (Fraction(1, 4), Fraction(4, 7))
+    assert kept_counts_in_odds_band(30, 70, ref_r, ref_s, Fraction(2)) == (30, 70)  # odds 3/7: inside, untouched
+    assert kept_counts_in_odds_band(10, 200, ref_r, ref_s, Fraction(2)) == (10, 30)  # S thinned to odds 1/3
+    assert kept_counts_in_odds_band(150, 30, ref_r, ref_s, Fraction(2)) == (40, 30)  # R thinned to odds 4/3
+    assert kept_counts_in_odds_band(0, 25, ref_r, ref_s, Fraction(2)) == (0, 0)  # no resistant genome: collapses
+    assert kept_counts_in_odds_band(0, 0, ref_r, ref_s, Fraction(2)) == (0, 0)
+
+
+def test_a_band_of_odds_never_saturates_where_a_band_of_rates_does():
+    # p = 40 %R: a rate band of 2.5 puts the upper edge at 100 %, so an all-resistant species is accepted whole
+    ref_r, ref_s, band = 8, 12, Fraction(5, 2)
+    assert rate_band(ref_r, ref_s, band)[1] == 1
+    assert kept_counts_in_band(999, 0, ref_r, ref_s, band) == (999, 0)
+    # the odds band's upper edge is a finite odds however wide the band, so the same species always collapses
+    assert odds_band(ref_r, ref_s, band) == (Fraction(4, 15), Fraction(5, 3))
+    assert accepted_rate_band(ref_r, ref_s, band, "odds")[1] < 1
+    assert kept_counts_in_odds_band(999, 0, ref_r, ref_s, band) == (0, 0)
+    assert kept_counts_in_odds_band(150, 30, ref_r, ref_s, band) == (50, 30)  # thinned to odds 5/3, not kept whole
+
+
+def test_a_band_of_odds_is_symmetric_in_r_and_s_where_a_band_of_rates_is_not():
+    # swapping which class is "resistant", in both the reference and the species, mirrors the answer exactly
+    band = Fraction(2)
+    for ref_r, ref_s in ((8, 12), (258, 942), (1, 999)):
+        for n_r in range(0, 300, 37):
+            for n_s in range(0, 300, 37):
+                a = kept_counts_in_odds_band(n_r, n_s, ref_r, ref_s, band)
+                b = kept_counts_in_odds_band(n_s, n_r, ref_s, ref_r, band)
+                assert a == b[::-1], (n_r, n_s, ref_r, ref_s, a, b)
+    assert kept_counts_in_band(150, 30, 8, 12, band) != kept_counts_in_band(30, 150, 12, 8, band)[::-1]
+
+
+def test_a_reference_with_no_susceptible_genome_has_unbounded_odds():
+    with pytest.raises(ValueError, match="odds are unbounded"):
+        odds_band(50, 0, Fraction(2))
+    # the banded rule still answers, and agrees with the strict one: no species can reach the band
+    assert kept_counts_in_odds_band(30, 70, 50, 0, Fraction(2)) == (30, 0) == kept_counts(30, 70, 50, 0)
+
+
+def test_main_records_an_odds_band_and_what_it_accepts(tmp_path):
+    src_dir, out_dir = tmp_path / "src", tmp_path / "odds"
+    src_dir.mkdir()
+    _table(src_dir, _rows())
+    argv = ["--split-dir", str(src_dir), "--reference", "ref", "--drugs", "drugx", "--out-dir", str(out_dir),
+            "--odds-band", "2"]  # fmt: skip
+    assert main(argv) == 0
+    manifest = json.loads((out_dir / "split_manifest.json").read_text())
+    assert manifest["band"] == "2" and manifest["band_scale"] == "odds" and "[o/2, o*2]" in manifest["rule"]
+    train = manifest["tables"]["drugx"]["splits"]["train"]
+    assert train["target_pct_R"] == 40.0 and train["accepted_pct_R"] == [25.0, 57.143]
+    assert train["units"]["low"]["n_after"] == 40 and train["units"]["high"]["n_after"] == 70  # 50/150 on rates
+    assert train["units"]["none"]["n_after"] == 0  # an all-susceptible species still collapses
+
+
+def test_the_two_band_flags_are_mutually_exclusive(tmp_path):
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    _table(src_dir, _rows())
+    argv = ["--split-dir", str(src_dir), "--reference", "ref", "--drugs", "drugx",
+            "--out-dir", str(tmp_path / "out"), "--odds-band", "2", "--rate-band", "2"]  # fmt: skip
+    with pytest.raises(SystemExit):
+        main(argv)
 
 
 def test_main_records_the_band_and_the_accepted_interval(tmp_path):
@@ -173,7 +258,7 @@ def test_main_records_the_band_and_the_accepted_interval(tmp_path):
             "--rate-band", "2"]  # fmt: skip
     assert main(argv) == 0
     manifest = json.loads((out_dir / "split_manifest.json").read_text())
-    assert manifest["rate_band"] == "2" and "[p/2, p*2]" in manifest["rule"]
+    assert manifest["band"] == "2" and manifest["band_scale"] == "rate" and "[p/2, p*2]" in manifest["rule"]
     train = manifest["tables"]["drugx"]["splits"]["train"]
     assert train["target_pct_R"] == 40.0 and train["accepted_pct_R"] == [20.0, 80.0]
     assert train["units"]["low"]["n_after"] == 50 and train["units"]["high"]["n_after"] == 150  # 25 and 50 strict
