@@ -2,6 +2,17 @@
 
 > **2026-12-15 @ this commit (`run-on-codon`) — §3.11's rate-band option, its twelve cohort sizes and the null arm's unembeddable genomes only**: all twelve banded tables rebuilt by the module itself and their sizes cross-checked in session against a separately written sizing script that reads the source tables and reimplements the rule from the definition. One independent verifier, given only the twenty-four source and output CSV paths and the rule in words — not the module, not the reported values — re-read every one with stdlib `csv` and returned **all twelve trainable train counts and all 84 per-species counts exactly as recorded**, and confirmed that nothing was added (0/12 subset failures), that only susceptible genomes were ever dropped (0/84 species lost both classes; `dropped_1 = 0` everywhere), and that the reference species and the holdout, `holdout_st` and validate splits are byte-for-byte untouched (0/48 and 0/36 differences). It **refuted** the band itself on 9 of 72 species tests, all below the lower edge by 5.1e-07 to 2.3e-04 — read in session as integer rounding, not a defect: the kept count is `round(n_R * (1-low)/low)`, so the achieved rate misses the edge by at most ~1/2n, and the largest shortfall is the smallest unit (Salmonella meropenem, n = 152, bound 1/304 = 3.3e-03). The strict rule has always rounded the same way. The verifier also established that the non-train splits of every arm-iii table contain paeruginosa rows only, which is assumption 4 of the plan confirmed from the artifacts. The missing-protein counts were read in session against the 130,100-file `processed/protein_sequences` store and `raw/contigs`. The GPU-hour figures are arithmetic on the 4.101 s/step already of record. Nothing else re-verified.
 >
+> **2026-12-15 @ this commit (`run-on-codon`) — §3.11's odds band, verified independently.** A `verifier` given
+> only the 24 table paths and the rule in words (my values and my conclusion withheld, and told not to read this
+> file or the module) reproduced from its own code: all 12 (drug, arm) sizes and the +28.65 % total; the relaxation
+> property, 0 exceptions in 84 cells; the reference untouched in all 12 pairs; and all 24 species-only AUROCs to
+> three decimals. It **refuted** the band itself — 23 of 72 cells one genome outside `[o/2, o*2]` — while
+> confirming the round-to-edge arithmetic exact in all 42 edge cells. That refutation was acted on, not explained
+> away: `0a50b8a` rounds inwards and the rebuilt tables put 0 of 72 cells outside. It also established from the
+> artifacts that `thinned_keep` is "1" for 100 % of scoreable train rows in all 16 k4/k6 tables, and that strict is
+> not a subset of banded in any pair (independent draws). The sizes above are the post-fix, post-filter rebuild and
+> so are mine alone; its figures match them everywhere the fix did not move them.
+
 > **2026-12-15 @ this commit (`run-on-codon`) — §3.11's three-order cohort table, the end-to-end step rate, the Phase 1c convergence epochs and the per-species thinning rates only**: every train/holdout count and %R re-read by an independent verifier from the twenty `<drug>_split.csv` files themselves, parsed by header name and with the reported values withheld — all five directories, four drugs, with the full `split` value counts and the per-species breakdowns, and the sum of each species breakdown checked against its own total. It also found, unprompted, the fractional `ast_label` rows that explain the 5–68-row gap between a plain row count and `genomes_to_embed_per_arm.csv`'s trainable count; `load_splits.py:52` was then read in session to confirm which of the two the trainer sees. The 4.101 s/step recomputed by the same verifier from `sacct -X ElapsedRaw` over each run's `chain_jobs.txt` ids and each run's own `trainer_state.json` — sixteen of sixteen, mean, min and max as recorded. Convergence epochs read in session from the same sixteen `trainer_state.json` files. The partition walls and the GPU account cap read from `scontrol` and `sacctmgr`. David's 12-epoch ruling recorded from his own words. Nothing else re-verified.
 
 > **2026-12-13 @ this commit (`run-on-codon`) — §3.11's Bakta canary, its cost figures and the byte-identity result only**: every count read from the canary's own artifacts (`sacct`, each genome's `.bakta.run.json`, `collate`'s output and the protein parquets); the byte identity established by md5 of `zcat` and an empty `diff` over the non-FASTA section of all four pairs. One independent verifier, given the raw GFF3 paths and the translation definitions but neither the reported values nor the conclusion, reimplemented table 11 from scratch and returned the same four CDS counts, the same pseudogene skips and the same multiset intersection — and found the byte identity, which the first reading had missed and which makes the protein-level comparison circular. That circularity is now recorded beside the number. Nothing else re-verified.
@@ -7095,70 +7106,99 @@ islands plus a diffuse tail leave the tail as singletons; or Salmonella's serova
 kNN fragments them. The cluster-size and singleton distribution per species would settle it from artifacts that
 already exist. **Not run — hypothesis only, offered to David 2026-12-15.**
 
-**Option put by David (2026-12-15), built but not chosen: a resistance-rate BAND instead of an exact match.**
-*"Can we try to allow anywhere 1:2 or 2:1 ratio of R/S? So, if meropenem R is 18 % in PsA, we would accept between
-9 % and 36 % resistance in another species. That might add another 20 % data."* Built as `--rate-band 2` on
-`balance_species_to_reference_rate` (`0673bac`): the target becomes `[p/2, p*2]` around the reference's own rate `p`,
-a species already inside keeps every genome, and one outside is thinned only to the nearer edge. `--rate-band 1` is
-the default and still runs through `kept_counts`, so **every strict table already written is bit-identical**.
+**Decided by David, 2026-12-15: arm iii is balanced within a 2:1 band of the resistance ODDS.** He first asked
+for *"anywhere 1:2 or 2:1 ratio of R/S"* as a band of rates, then settled it: *"it should be 2:1 odds ratio, not
+strict ratio. I think that is ok as the model can only get to auroc of 0.66 on any one species by changing the call
+from the other species, and since the model is already achieving 0.8-0.9 auroc, it will do better actually focussing
+on causes. So the gain of a large number of samples is worth it."*
 
-⚠ **The 18 % in that example is not PsA's rate** — it is the raw *mixed* cohort's (17.95 %), which Salmonella and
-E. coli drag down. Read from `pseudomonadales_enterobacterales_random_holdout/splits/<drug>_split.csv`, the
-reference's own train rates and the band they imply are:
+`--odds-band 2` on `balance_species_to_reference_rate` (`8fe1a54`, `0a50b8a`): with the reference at odds
+`o = ref_R / ref_S`, a species is left alone while its own odds lie in `[o/2, o*2]`, and one outside is thinned only
+to the nearer edge, never to `o`. The kept count is rounded **inwards**, so the interval is honoured exactly (see
+the rounding note below). `--rate-band` (`0673bac`) is kept only so the tables built under it stay reproducible, and
+**a band of 1 is the strict rule on either scale, so every strict table already written is bit-identical**.
 
-| drug | PsA train %R | band at 1:2–2:1 | upper edge bites? |
+**Why odds and not rates.** A band of rates *saturates*: at ciprofloxacin's 61.8 %R, `2p = 123.6 %`, so it has no
+ceiling at all, and in all twelve rate-banded tables every dropped genome was susceptible and not one resistant
+genome was ever dropped. A band of odds cannot do that — `o * 2` is finite however large `o` is, so its upper edge
+is always a rate below 1 — and it is symmetric in R and S, which a band of rates is not. Both properties are tested
+(`test_a_band_of_odds_never_saturates_where_a_band_of_rates_does`, `..._is_symmetric_in_r_and_s_...`).
+
+| drug | PsA train %R | odds band, as %R | rate band, as %R (superseded) |
 |---|---|---|---|
-| ciprofloxacin | 61.79 | 30.89 – **100** | never: `2p = 123.6 %` |
-| ceftazidime | 48.43 | 24.22 – 96.87 | effectively never |
-| meropenem | 43.47 | 21.73 – 86.94 | no species reaches it |
-| tobramycin | 34.95 | 17.48 – 69.91 | no species reaches it |
+| ciprofloxacin | 61.79 | 44.72 – 76.40 | 30.89 – **100** |
+| ceftazidime | 48.43 | 31.93 – 65.22 | 24.22 – 96.87 |
+| meropenem | 43.47 | 27.79 – 60.62 | 21.73 – 86.94 |
+| tobramycin | 34.95 | 21.20 – 51.83 | 17.48 – 69.91 |
 
-**The band is a ratio of rates, not of odds, so at these rates it is one-sided**: in all twelve (arm, drug) tables
-*every* dropped genome was susceptible and not one resistant genome was ever dropped. The rule as stated means "lift
-the floor to half PsA's rate, no ceiling". A band symmetric in odds would be a different rule and is not built.
+**The pipeline is filter → thin → balance, in that order** (`filter_split_tables_to_embeddable`, `9bd0316`). The
+cohort is assembled from a genome manifest, so it names genomes with no contigs on Codon and therefore no protein
+parquet and no `.pt` ever — the portal and reads-built set. Left in a table they reach the trainer, which opens a
+missing file. Filtering must come **before** balancing: balancing draws a fixed number per species, so rows that
+cannot train spend the quota and the surviving rates miss their target. Measured, meropenem null: balancing first
+left KPSC at 32.4 %R against the 34.0 % on the table, and left the *strict* arm at 0.508 on the species-only AUROC
+below instead of 0.500. Filtering first puts every strict arm at exactly 0.500.
 
-**Numbers of record — strict against banded, trainable train rows (`load_splits` semantics) and their %R.** Strict:
-`.../unthinned_balanced/splits` and `.../sketchlib_prune_k{4,6}/splits`. Banded:
-`.../unthinned_rate_band2/splits` and `.../sketchlib_prune_k{4,6}/splits_rate_band2`, all under
-`$AMR/processed/thinned_random_holdout/pseudomonadales_enterobacterales/`.
+What the filter drops, from `pseudomonadales_enterobacterales_random_holdout/splits` →  `…/splits_embeddable`:
+**train only** — cipro 3,013, ceftaz 2,243, mero 2,689, tobra 595 — and **nothing at all from holdout, holdout_st or
+validate** in any drug, since those are PsA and PsA is fully embedded. The thinned sources lose 6 rows each
+(`splits_before_balancing` → `…_embeddable`: 2 KPSC, 2 E. coli, 2 KPSC, 0 across the four drugs), because sketching
+needed an assembly. `filter_split_table` refuses any table that would lose a holdout row unless
+`--max-holdout-loss` is raised deliberately.
 
-| arm | drug | strict | %R | banded | %R | gain |
+**Numbers of record — train rows that are scoreable, in the tables of record**, all under
+`$AMR/processed/thinned_random_holdout/pseudomonadales_enterobacterales/`: null `unthinned_balanced_embeddable/splits`
+and `unthinned_odds_band2_embeddable/splits`; k 4 and k 6 `sketchlib_prune_k{4,6}/splits_embeddable` and
+`…/splits_odds_band2_embeddable`. Every row of these names a genome with a protein parquet.
+
+| arm | drug | strict | **odds 2** | %R | gain | AUROC from species alone, strict → **odds 2** |
 |---|---|---|---|---|---|---|
-| null | ciprofloxacin | 66,455 | 61.8 | **104,181** | 42.0 | **+57 %** |
-| null | ceftazidime | 42,950 | 48.4 | 63,906 | 43.2 | +49 % |
-| null | meropenem | 28,983 | 43.5 | 41,884 | 38.5 | +45 % |
-| null | tobramycin | 26,686 | 35.0 | 32,838 | 39.7 | +23 % |
-| k 4 | ciprofloxacin | 39,798 | 60.7 | 62,458 | 41.1 | +57 % |
-| k 4 | ceftazidime | 26,015 | 49.2 | 37,190 | 42.9 | +43 % |
-| k 4 | meropenem | 16,432 | 43.9 | 24,044 | 38.0 | +46 % |
-| k 4 | tobramycin | 15,795 | 37.6 | 19,146 | 40.4 | +21 % |
-| k 6 | ciprofloxacin | 35,551 | 60.9 | 55,913 | 41.1 | +57 % |
-| k 6 | ceftazidime | 23,270 | 49.9 | 32,922 | 43.0 | +41 % |
-| k 6 | meropenem | 14,309 | 44.5 | 21,195 | 37.8 | +48 % |
-| k 6 | tobramycin | 14,039 | 38.8 | 16,921 | 40.6 | +21 % |
+| null | ciprofloxacin | 63,321 | **81,148** | 50.0 | +28.2 % | 0.500 → **0.577** |
+| null | ceftazidime | 41,672 | **55,498** | 43.7 | +33.2 % | 0.500 → **0.635** |
+| null | meropenem | 27,338 | **36,182** | 35.5 | +32.4 % | 0.500 → **0.587** |
+| null | tobramycin | 26,240 | **31,486** | 38.1 | +20.0 % | 0.500 → **0.606** |
+| k 4 | ciprofloxacin | 39,798 | **51,265** | 48.5 | +28.8 % | 0.500 → **0.573** |
+| k 4 | ceftazidime | 26,015 | **34,517** | 43.6 | +32.7 % | 0.500 → **0.631** |
+| k 4 | meropenem | 16,432 | **21,463** | 36.1 | +30.6 % | 0.500 → **0.586** |
+| k 4 | tobramycin | 15,795 | **18,849** | 39.4 | +19.3 % | 0.500 → **0.603** |
+| k 6 | ciprofloxacin | 35,551 | **45,902** | 48.5 | +29.1 % | 0.500 → **0.571** |
+| k 6 | ceftazidime | 23,270 | **30,751** | 43.9 | +32.1 % | 0.500 → **0.629** |
+| k 6 | meropenem | 14,309 | **18,929** | 36.1 | +32.3 % | 0.500 → **0.586** |
+| k 6 | tobramycin | 14,039 | **16,709** | 39.8 | +19.0 % | 0.500 → **0.602** |
+| **total** | | **343,780** | **442,699** | | **+28.8 %** | |
 
-**+21 % to +57 %, about +46 % overall** — against David's "another 20 %". Where it comes from, on meropenem (null):
-E. coli 2,915 → 5,830, entero_minor 704 → 1,408, Enterobacter 812 → 1,624, each roughly doubled because each sits
-just under the floor; KPSC at 34.0 %R was losing 4,848 genomes to the strict rule and now keeps all 22,250;
-Salmonella stays negligible (76 → 152 — at 0.14 %R it cannot reach even half of 43.5 %). **For tobramycin the band
-is a no-op**: every species already lies inside 17.5–69.9 %, so balancing drops nothing and the cohort is the
-unbalanced one, at both k 4 and k 6 as well as the null.
+**+19 % to +33 %, +28.8 % overall** — close to David's "another 20 %", and well short of the rate band's +46.5 %,
+because at every one of these reference rates (all above 1/3) the odds band is the narrower of the two on both
+sides. The banded table is never smaller than the strict one in any of the 84 (drug, arm, species) cells, which is
+what a relaxation must satisfy; it is **not** a superset of it, since the two draw independently.
 
-**What it costs.** At the measured 4.101 s/step and 8 genomes a step, the three arms together go from **49.1 to 72.0
-GPU-hours per epoch** — at ~20 epochs and both model types, **≈2,000 → ≈2,950 GPU-hours** for arm iii. No extra
-embedding: all 130,100 annotated genomes are already in the re-embed, and the banded k 4 and k 6 tables are fully
-covered by it. **Statistically it gives back exactly what the strict rule bought**: inside the band each species
-keeps its own rate (ciprofloxacin: Salmonella 30.9 %R beside Acinetobacter 82.1 %R), so species identity predicts
-the label again. Validate and holdout are PsA-only in every arm-iii table, so this cannot inflate a reported score;
-it is the shortcut the thinning programme exists to remove, one level up. **David's call, not taken.**
+**What the band costs, measured rather than argued** (the last column above). Score each train genome by its own
+species' resistance rate in that same set — the best any predictor can do seeing *only* the species — and take the
+AUROC (Mann-Whitney, ties at 0.5). Species identity alone is worth **0.571–0.635** under the odds band, against
+David's estimate of 0.66, and against 0.613–0.687 under the rate band. Strict is 0.500 exactly, by construction.
+The fine-tunes score 0.8–0.9, so the shortcut sits well below what the model already does — his reason for taking
+the extra genomes. ⚠ Validate and holdout are PsA-only in every arm-iii table, so none of this can inflate a
+reported score; it is the shortcut the thinning programme exists to remove, one level up.
 
-⚠ **Independent of the band: the null arm's tables hold genomes that cannot be trained on.** 3,010 of the strict
-null's train genomes (3,434 of the banded null's, 3,504 of the raw cohort's) have **no protein parquet and no
-contigs on Codon** — the portal and reads-built set the Phase 3 sizing listed as excluded. They are still rows in
-`unthinned_balanced/splits` and `unthinned_rate_band2/splits`, so the trainer would open a missing `.pt` at run
-time. The thinned arms are clean (0 missing, k 4 and k 6, banded and strict), because sketching needed an assembly.
-**The null tables must be filtered to embeddable genomes before arm iii runs, strict or banded.** Per drug, missing
-from the strict null: cipro 2,336, ceftaz 1,402, mero 1,008, tobra 456.
+**⚠ Rounding: the band is rounded inwards, and was not at first.** An independent recompute (2026-12-15, below)
+found **23 of 72 species cells one genome OUTSIDE `[o/2, o*2]`** in the tables as first built — always by overshoot,
+because the kept count was `round(other × edge)` and rounding to nearest can pass an edge by half a genome's worth
+of odds. The round-to-edge arithmetic itself was exact in all 42 cells that sat at an edge, so the rule was
+implemented as written; it was the integer realisation of "within the band" that was loose. `0a50b8a` floors toward
+the interval instead. Re-checked after the rebuild: **0 of 72 cells outside, 0 degenerate**. The cost is at most one
+genome a cell. The strict path still rounds to nearest — that is what reproduces the 2026-11-25 recorded sizes —
+and `--rate-band` is untouched for the same reason.
+
+**What it costs in GPU.** At the measured 4.101 s/step and 8 genomes a step, the three arms together go from **49.0
+to 63.0 GPU-hours per epoch** (the rate band would have been 72.0) — at ~20 epochs and both model types,
+**≈2,000 → ≈2,550 GPU-hours** for arm iii. **No extra embedding**: every genome in these tables is inside the
+re-embed already.
+
+**Superseded, kept but not to be trained on**: `unthinned_balanced/splits`, `unthinned_rate_band2/splits`,
+`unthinned_odds_band2/splits`, and `sketchlib_prune_k{4,6}/{splits,splits_rate_band2,splits_odds_band2}`. The first
+of each pair holds unembeddable rows; the odds-banded ones predate the inward rounding. **An earlier table in this
+section labelled its columns *trainable* but counted every scoreable train row** — e.g. ciprofloxacin null strict
+66,455 there against 63,321 here.
 
 **Next.** (1) **Stop for David's read of the Phase 1c table above.** (2) **Build the re-embed**, now decided. The check
 of 2026-12-13 stands: **no Acinetobacter or Enterobacterales proteins, embeddings or Bakta annotations exist on Codon
