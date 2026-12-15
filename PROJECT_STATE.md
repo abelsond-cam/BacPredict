@@ -7241,6 +7241,44 @@ would separate "less population redundancy" from "less data". Not planned, not r
 than one-per-cluster has still not been tried, and singletons — 57–72 % of every setting's kept PsA genomes — are what
 cap the thinning.
 
+**Training setup for arms ii and iii, built 2026-12-15, nothing submitted.** Four pieces, all pushed:
+
+1. **`--eval-every-epoch`** (`engine/finetune/finetune_amr`, shared engine; `EVAL_EVERY_EPOCH` in
+   `finetune_amr_array.sh`). Every real-run branch fixed `eval_strategy` to `steps`, so
+   `--early-stopping-patience` was a window in optimizer steps whose length in epochs depends on cohort size — the
+   MIC rule spans ~6 epochs on unthinned PsA and ~10 on k 4. Default unchanged (220 `engine/finetune` tests pass);
+   `eval_strategy` now rides in `results.json`'s run block, without which a `results.json` cannot be read back as a
+   training length. ⚠ **It forbids a resume chain**: nothing is written until an epoch ends, so a link killed
+   mid-epoch leaves no checkpoint and the next link restarts from zero. `submit` refuses `LINKS>1` under it and
+   prints each run's steps per epoch and hours per epoch at 4.101 s/step.
+2. **`STOPPING=epoch12`**, the default for both cross-species cohorts in `train_pa_thinned_models.sh`: patience 12
+   epochs, 40-epoch schedule, both model types. `psaonly` stays on `comparator` so arm i's recorded read-out is
+   reproducible; putting arm i and ii on the one rule for comparability is **open, ~220 GPU-h for arm i**.
+3. **`BAND=odds_band2`**, the default for arm iii, pointing `splits_of`/`NULL_SPLITS` at
+   `splits_odds_band2_embeddable` and `unthinned_odds_band2_embeddable/splits`. `BAND=balanced` still reaches the
+   superseded strict tables.
+4. **`filter` and `intervals` stages.** `filter` makes the embeddable filter reproducible from the driver (`pool`
+   now writes the raw pool it reads). `intervals` is new and was a hard blocker: **arm iii had no MIC interval
+   tables, so its MIC arm could not run at all.** The Enterobacterales AST tests do carry MICs — 69–72 % of
+   genomes on the four drugs (`enterobacterales_cabbage_v2/ast_tests_called.parquet`, basis `mic` 185,758 of
+   271,049 rows) — so the tables build exactly as arm ii's two-source build does, with a third source. Each
+   group's breakpoints differ and are baked in per row as `r_gt_mg_l`; every bound is written shifted by
+   `-log2(r_gt)`, which is what makes three groups poolable in one table. Only the PsA run is `--species`
+   restricted: `pseudomonadales_cabbage_v2/labels/ast_tests_called.parquet` is Acinetobacter-only despite its
+   name (A. baumannii 40,896 tests, pittii 871, haemolyticus 300, a tail) and the Enterobacterales parquet is its
+   five units. The concatenation refuses rather than merges a Sample found in two groups.
+
+**⚠ Arm ii as built carries MORE species signal than arm iii does under the band.** Arm ii (PsA + Acinetobacter,
+train-only, never balanced) has species-only AUROC **0.621–0.683** — meropenem at 0.680 (k 4), 0.678 (k 6) and
+0.683 (unthinned) is past the 0.66 David set, breaching it harder than the band of 3 did. Acinetobacter enters at
+77.6 %R against PsA's 43.5 on meropenem. **Banded at odds 2 it falls to 0.575–0.584**, inside arm iii's range, for
+8–22 % of the rows (meropenem k 4: 6,161 → 4,788). Tables built in `$HPC_WORK/armii_odds_band2/{unthinned,k4,k6}`
+— scratch, not the processed tree — including the unthinned one, because banding the thinned arms needs a banded
+comparator and arm ii's existing MIC comparator is unbanded. Arm ii's whole cost either way is **~8.8 GPU-h an
+epoch across the three arms, ≈350 GPU-hours** for both model types. **Whether arm ii is banded is David's call.**
+Its thinned tables need no embeddable filter: 0 train and 0 holdout rows lack a protein parquet at either k (the
+unthinned source has 106–197 train rows that do).
+
 **Caveats.**
 - Concordance is 1-NN agreement of calls, not a model score, and on an ST-disjoint holdout it measures transfer across
   lineages only.
