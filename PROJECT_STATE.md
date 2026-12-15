@@ -1,5 +1,7 @@
 # BacPredict — project state
 
+> **2026-12-15 @ this commit (`run-on-codon`) — §3.11's three-order cohort table, the end-to-end step rate, the Phase 1c convergence epochs and the per-species thinning rates only**: every train/holdout count and %R re-read by an independent verifier from the twenty `<drug>_split.csv` files themselves, parsed by header name and with the reported values withheld — all five directories, four drugs, with the full `split` value counts and the per-species breakdowns, and the sum of each species breakdown checked against its own total. It also found, unprompted, the fractional `ast_label` rows that explain the 5–68-row gap between a plain row count and `genomes_to_embed_per_arm.csv`'s trainable count; `load_splits.py:52` was then read in session to confirm which of the two the trainer sees. The 4.101 s/step recomputed by the same verifier from `sacct -X ElapsedRaw` over each run's `chain_jobs.txt` ids and each run's own `trainer_state.json` — sixteen of sixteen, mean, min and max as recorded. Convergence epochs read in session from the same sixteen `trainer_state.json` files. The partition walls and the GPU account cap read from `scontrol` and `sacctmgr`. David's 12-epoch ruling recorded from his own words. Nothing else re-verified.
+
 > **2026-12-13 @ this commit (`run-on-codon`) — §3.11's Bakta canary, its cost figures and the byte-identity result only**: every count read from the canary's own artifacts (`sacct`, each genome's `.bakta.run.json`, `collate`'s output and the protein parquets); the byte identity established by md5 of `zcat` and an empty `diff` over the non-FASTA section of all four pairs. One independent verifier, given the raw GFF3 paths and the translation definitions but neither the reported values nor the conclusion, reimplemented table 11 from scratch and returned the same four CDS counts, the same pseudogene skips and the same multiset intersection — and found the byte identity, which the first reading had missed and which makes the protein-level comparison circular. That circularity is now recorded beside the number. Nothing else re-verified.
 >
 > **2026-12-13 @ this commit (`run-on-codon`) — §3.11's BakRep ingest rate, the Bakta database and the BakRep-route probe only**: the rate measured in session as the count of `$AMR/raw/bakta/*.bakta.gff3.gz` across a 600 s window with both jobs past their already-fetched prefix, and confirmed by a second 420 s window at 0.685 s a genome; the statuses tallied from the jobs' own `--status-out` files; the database's size, version and unpacked contents read with `ls` and `version.json`. The probe was run in session: `collate` and the protein extractor on four ingested genomes, every protein count checked against that genome's own `.bakta.ingest.json` and against three genomes of the PsA store; its outputs deleted. Nothing else re-verified.
@@ -6961,6 +6963,94 @@ contigs are not on Codon. PsA is not in this table: its 9,044 are annotated and 
 planned to transfer this from csd3 and it didn't? Then we have to re-embed."* Acinetobacter and Enterobacterales are
 annotated and embedded again on Codon rather than pulled from CSD3, for all three arms (PsA + Acinetobacter +
 Enterobacterales). The held transfer rows remain available if that is ever reversed.
+
+**Decision of record (David, 2026-12-15): early stopping is 12 epochs, for every arm and both model types.**
+*"In general, in my view the early stopping should be 12 epochs. Long."* This replaces the two comparator recipes,
+which were never the same as each other: binary stopped on patience 30 at half-epoch evaluations (= 15 epochs), MIC
+interval on patience 15 at 250-step evaluations (≈ 10 epochs on thinned PsA, and far less than one epoch on arm iii).
+
+**Numbers of record — the three-order cohort as `load_splits` will actually see it** (2026-12-15). Train rows and
+%R per drug, read from `$AMR/processed/thinned_random_holdout/pseudomonadales_enterobacterales/…/splits/<drug>_split.csv`
+and from `genomes_to_embed_per_arm.csv`. The PsA holdout is identical in every arm (1,393 / 1,472 / 1,507 / 1,093), so
+the arms are directly comparable.
+
+| drug | raw cross-species | thinned k 4 | balanced only (null) | k 4 + balanced | k 6 + balanced |
+|---|---|---|---|---|---|
+| ciprofloxacin | 111,570 (39.3 %R) | 66,341 (38.7) | 66,455 (61.8) | 39,798 (60.7) | 35,551 (60.9) |
+| ceftazidime | 65,772 (42.0) | 38,342 (41.6) | 42,950 (48.4) | 26,015 (49.2) | 23,270 (49.9) |
+| meropenem | 89,849 (18.0) | 51,763 (17.6) | 28,983 (43.5) | 16,432 (43.9) | 14,309 (44.5) |
+| tobramycin | 32,838 (39.7) | 19,146 (40.4) | 26,686 (35.0) | 15,795 (37.6) | 14,039 (38.8) |
+
+- **Thinning is class-balance neutral and near-constant.** It removes **40.5–42.4 %** at k 4 and **47.0–49.1 %** at
+  k 6 on every drug, and moves %R by at most **0.9 pp** (39.3→38.7, 42.0→41.6, 18.0→17.6, 39.7→40.4). That follows
+  from the prune constraint: a CPM cluster cannot straddle a call, so one representative per cluster keeps the R:S
+  ratio. It is deduplication and nothing else.
+- **Balancing is what moves the class structure, and it is wildly uneven**: −18.7 % on tobramycin, −34.7 % on
+  ceftazidime, −40.4 % on ciprofloxacin, **−67.7 % on meropenem**, where Salmonella collapses 23,722 → 76 (raw) and
+  14,665 → 75 (thinned). It also *lowers* tobramycin's %R (39.7 → 35.0) while raising every other drug's, because it
+  targets PsA's own rate and PsA is the less resistant party for that drug.
+- **Stacked, raw → k 4 + balanced is −51.9 % to −81.7 %**, and raw → k 6 + balanced is −57.3 % to −84.1 %. Most of
+  meropenem's cut is balancing, not thinning.
+
+**⚠ Two counts that look like the same number, and differ by the intermediate AST calls.** A split table's train rows
+and its *trainable* train rows are not the same: `load_splits._read_clean_rows` keeps only `ast_label` in {0, 1}
+(`load_splits.py:52`), and every one of these tables also carries fractional labels written by
+`build_amr_holdout_splits` where replicate calls disagreed — **24 rows in ciprofloxacin, 5 in ceftazidime, 68 in
+meropenem (58 at 0.5, 4 at ⅓, 6 at ⅔), 6 in tobramycin**, identical in all five directories, plus one each in the
+ciprofloxacin and tobramycin holdouts. `genomes_to_embed_per_arm.csv` reports the trainable count; a plain row count of
+the CSV reports 5–68 more. The table above uses the trainable count throughout. The discrepancy is ≤ 0.23 % and
+changes no percentage to one decimal place, but the two numbers must not be mixed in one table.
+
+**Numbers of record — the end-to-end cost of a training step on Codon is 4.10 s, not 3.47 s.** Measured across all
+sixteen Phase 1c runs as (summed `sacct -X ElapsedRaw` over each run's four chain links) ÷ (`trainer_state.json`'s
+`global_step`): **mean 4.101 s/step, range 3.905–4.399, n = 16**. The 3.47 s recorded above is the *optimiser* step
+rate read from progress lines; the difference is the **18 % overhead** of evaluation passes, checkpoint writes, link
+startup and the dataloader skip on each of the three resumes. **Plan GPU-hours with the end-to-end figure.** It
+raises the three-arm cost from the 42.3 GPU-hours per epoch per model type recorded above to **49.9**, so at the
+observed ~20 epochs a run, arm iii is **≈ 1,000 GPU-hours per model type, ≈ 2,000 for binary + MIC**; arm ii adds
+≈ 220 and putting arm i on the same rule adds ≈ 220. Against the account's 16-GPU cap, shared with the Nuna and
+attribution work, that is one to two weeks of wall clock. ⚠ Both rates are for PsA genomes (~6,200 proteins); the
+three-order cohort averages ~4,800, so its rate is still unmeasured.
+
+**Numbers of record — where Phase 1c's sixteen runs actually converged**, from each run's `trainer_state.json`
+(`epoch × best_global_step / global_step`). **Best epoch: median 8.2, range 3.5–18.5. Total epochs: median 20.3,
+range 15.5–26.8.** All sixteen stopped on patience; none reached its step ceiling. A patience of 12 epochs would end
+a median run at ≈ 20.2 epochs — almost exactly what these runs did, so the new rule is close to current practice
+rather than a change of regime. Two runs, **k 4 MIC tobramycin and k 6 binary tobramycin, hold their best at the
+final recorded step**, and two more converged very late (k 6 MIC ciprofloxacin 15.6 of 21.4, k 6 MIC meropenem 17.5
+of 20.5): the Phase 1c read-out may therefore understate the thinned models slightly, since they are the runs with
+fewest genomes and most epochs to run.
+
+**⚠ An epoch of arm iii's null ciprofloxacin is 9.5 h; `short_gpu`'s wall is 4 h.** At 4.101 s/step, five of arm
+iii's twelve runs have an epoch longer than one chain link (null cipro 9.5 h, null ceftazidime 6.1 h, k 4 cipro 5.7 h,
+k 6 cipro 5.1 h, null meropenem 4.1 h). The trainer sets `save_strategy = eval_strategy`, so per-epoch evaluation
+means per-epoch checkpoints — and a chained run whose epoch exceeds its link would be killed before ever writing one
+and would make no progress, indefinitely. Two ways to honour the 12-epoch rule: run arm iii as single jobs on the
+**`gpu`** partition (`MaxTime` 30 days, 15 nodes, same hardware as `short_gpu`'s 16; it only queues longer to start),
+which is the rule exactly as stated and removes the resume chain altogether; or keep sub-epoch evaluation and express
+patience in epochs (every ¼ epoch, patience 48), which keeps 4-hour links but is a different estimator — four times
+the evaluations, so four times the chances of selecting a noise spike. **Open — David's, as a statistical choice.**
+
+**Open observation — the per-species thinning rate does not track cohort redundancy.** Share of train rows removed at
+k 4, read from the source and `splits_before_balancing` tables, identical in ordering on a drug that is 18 %R and one
+that is 39 %R:
+
+| species | meropenem | ciprofloxacin |
+|---|---|---|
+| entero_minor | −48.9 % | −46.1 % |
+| enterobacter | −47.6 % | −44.9 % |
+| acinetobacter | −46.1 % | −47.6 % |
+| kpsc | −44.2 % | −44.8 % |
+| ecoli_shigella | −43.6 % | −41.9 % |
+| **salmonella** | **−38.2 %** | **−36.7 %** |
+| **paeruginosa** | **−37.1 %** | **−37.5 %** |
+
+The two cohorts that should be most redundant — Salmonella (23,722 genomes over few serovars) and PsA (deep clonal
+structure) — thin **least**; the small diverse units thin most. Two candidate explanations, not separated: mutual-kNN
+at k 4 caps cluster size, so the rate measures how *uniformly* dense a cohort is rather than how redundant, and tight
+islands plus a diffuse tail leave the tail as singletons; or Salmonella's serovars are far enough apart that mutual
+kNN fragments them. The cluster-size and singleton distribution per species would settle it from artifacts that
+already exist. **Not run — hypothesis only, offered to David 2026-12-15.**
 
 **Next.** (1) **Stop for David's read of the Phase 1c table above.** (2) **Build the re-embed**, now decided. The check
 of 2026-12-13 stands: **no Acinetobacter or Enterobacterales proteins, embeddings or Bakta annotations exist on Codon
