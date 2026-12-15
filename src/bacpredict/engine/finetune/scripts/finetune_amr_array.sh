@@ -28,6 +28,13 @@
 #   MIC_SIGMA_LR    optional: learning rate for the drug's log sigma alone (MIC_OBJECTIVE=censored)
 #   MIC_SIGMA       optional: the fixed sigma in doubling dilutions; default is the assay scale
 #   EXTRA_HOLDOUTS  splits scored beside the holdout (default holdout_st; set it empty for the holdout only)
+#   EVAL_EVERY_EPOCH  optional, set non-empty: evaluate and checkpoint once per EPOCH, so PATIENCE counts epochs
+#                   rather than evaluations in an EVAL_STEPS window (David, 2026-12-15: early stopping is 12
+#                   epochs). EVAL_STEPS is then unused. ⚠ A CHAIN IS UNSAFE WITH THIS SET unless one epoch fits
+#                   inside one link's wall: nothing is written until the epoch ends, so a link killed mid-epoch
+#                   leaves no checkpoint and the next link restarts from zero, forever. Use LINKS=1 and a wall
+#                   that holds the whole run (on Codon that routes to the 30-day `gpu` partition, which queues
+#                   longer to start than the <=4 h `short_gpu`)
 #   MODEL LR EVAL_STEPS MAX_STEPS MAX_EPOCHS PATIENCE THRESHOLD SEED   optional; defaults are the deployed TB/Kp
 #                   settings. The trainer runs min(MAX_STEPS, steps_per_epoch * MAX_EPOCHS) and shapes warmup and the
 #                   linear decay on that, so at cross-species scale the 100,000 default is what binds, not MAX_EPOCHS:
@@ -185,6 +192,7 @@ uv run --project "$REPO" --no-sync python -X faulthandler -m bacpredict.engine.f
     ${FREEZE_LAYERNORM_GAINS:+--freeze-layernorm-gains} \
     --lr "${LR:-0.00015}" --batch-size 1 --grad-accumulation-steps 8 --warmup-proportion 0.1 \
     --eval-steps "${EVAL_STEPS:-250}" --max-steps "${MAX_STEPS:-100000}" --max-epochs "${MAX_EPOCHS:-40}" \
+    ${EVAL_EVERY_EPOCH:+--eval-every-epoch} \
     --early-stopping-patience "${PATIENCE:-15}" --early-stopping-threshold "${THRESHOLD:-0.005}" \
     --seed "${SEED:-1}" --num-workers "$workers" ${N_SAMPLES:+--n-samples "$N_SAMPLES"} \
     ${MIC_OBJECTIVE:+--mic-objective "$MIC_OBJECTIVE"} ${MIC_DIR:+--mic-table "$mic_table"} \

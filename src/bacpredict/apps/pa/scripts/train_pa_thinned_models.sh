@@ -45,6 +45,25 @@
 #            ~6). Kept verbatim; recorded in PROJECT_STATE §3.11 as an assumption David may overrule.
 # Both: lr 1.5e-4, bf16, seed 1, batch 1 x accumulation 8, base model pinned to the comparators' revision.
 #
+# STOPPING picks between those two rules and the one rule (default: comparator for psaonly, epoch12 for the two
+# cross-species cohorts):
+#   comparator  each model type's own step-based rule above. What arm i (psaonly) was trained under, so its
+#               recorded read-out stays reproducible.
+#   epoch12     evaluate and checkpoint once an EPOCH, patience 12 epochs, 40-epoch schedule, both model types
+#               (David, 2026-12-15: "the early stopping should be 12 epochs. Long."). The comparators' rules are
+#               both step windows, so the same window is a different number of epochs on every cohort -- a
+#               different training length, not a different dataset. One rule is what makes the arms comparable.
+#               ⚠ IT FORBIDS A CHAIN. Nothing is written until an epoch ends, so a link killed mid-epoch leaves no
+#               checkpoint and the next link starts from zero. `submit` refuses LINKS>1 under it and prints each
+#               run's measured hours per epoch, so LINK_TIME can be set to hold the whole run. On Codon a wall
+#               over 4 h routes to the 30-day `gpu` partition, which starts later than `short_gpu` but runs long.
+#
+# BAND picks which balanced tables COHORT=pseudomonadales_enterobacterales trains on (default odds_band2):
+#   odds_band2  THE TABLES OF RECORD. Every species left alone while its resistance ODDS are within [o/2, o*2] of
+#               PsA's, and one outside thinned only to the nearer edge; then filtered to genomes that have a
+#               protein parquet (PROJECT_STATE §3.11; David, 2026-12-15).
+#   balanced    the superseded strict rule (every species at PsA's exact rate), kept for reproducing older sizes.
+#
 # CHAINS, NOT ONE LONG JOB. Codon starts a GPU job of <= 4 h at once and makes a longer one wait about two days
 # (setup/codon/README.md), so each run is LINKS identical 4-hour jobs joined by --dependency=afterany, each resuming
 # from the newest complete checkpoint (finetune_amr_array.sh RESUME=1; the trainer restores the optimizer, the
@@ -65,7 +84,8 @@ set -euo pipefail
 # What the array reads from the environment (sbatch --export=ALL) must come from this driver, not a stale login shell
 unset N_SAMPLES MODEL LR EVAL_STEPS MAX_STEPS MAX_EPOCHS PATIENCE THRESHOLD SEED NUM_WORKERS EXTRA_HOLDOUTS \
       TASK DRUGS SPLIT_DIR SPLIT_MANIFEST_MD5 EMBEDDINGS_DIR OUT_ROOT REPO EXPECT_SHA RESUME MODEL_REVISION \
-      MIC_OBJECTIVE MIC_DIR MIC_CELLS MIC_SIGMA MIC_SIGMA_LR PRECISION FREEZE_LAYERNORM_GAINS REQUIRE_ALL_EMBEDDINGS
+      MIC_OBJECTIVE MIC_DIR MIC_CELLS MIC_SIGMA MIC_SIGMA_LR PRECISION FREEZE_LAYERNORM_GAINS \
+      REQUIRE_ALL_EMBEDDINGS EVAL_EVERY_EPOCH
 
 ROOT=${BACPREDICT_AMR_ROOT:?the AMR root (Codon profile: BACPREDICT_AMR_ROOT)}
 LOGS=${BACPREDICT_LOGS:?the logs root (Codon profile: BACPREDICT_LOGS)}
@@ -98,18 +118,29 @@ pseudomonadales)
     SOURCE=$P/pseudomonadales_random_holdout/splits
     INTERVALS=$P/pseudomonadales_random_holdout/intervals
     OTHER_SPECIES=(acinetobacter)
+    STOPPING=${STOPPING:-epoch12}
     BASE_binary=
     BASE_mic=$P/pseudomonadales_random_holdout/models/censored_interval ;;
 pseudomonadales_enterobacterales)
-    SOURCE=$P/pseudomonadales_enterobacterales_random_holdout/splits   # written by `pool`
+    SOURCE=$P/pseudomonadales_enterobacterales_random_holdout/splits_embeddable   # `pool`, then filtered
     INTERVALS=$P/pseudomonadales_enterobacterales_random_holdout/intervals
     OTHER_SPECIES=(acinetobacter "${ENTERO_UNITS[@]}")
-    NULL_SPLITS=$T/unthinned_balanced/splits
     SPLIT_DRUGS=("${DRUGS[@]}")   # the other species are thinned for these drugs only
-    BASE_binary=$T/unthinned_balanced/models/binary
-    BASE_mic=$T/unthinned_balanced/models/censored_interval ;;
+    # THE TABLES OF RECORD (PROJECT_STATE §3.11, David 2026-12-15): odds band 2, and filtered to genomes that have
+    # a protein parquet. BAND=balanced gives the superseded strict tables; both were built from the same sources.
+    BAND=${BAND:-odds_band2}
+    SPLIT_SUFFIX=_${BAND}_embeddable
+    NULL_SPLITS=$T/unthinned_${BAND}_embeddable/splits
+    STOPPING=${STOPPING:-epoch12}
+    BASE_binary=$T/unthinned_${BAND}_embeddable/models/binary
+    BASE_mic=$T/unthinned_${BAND}_embeddable/models/censored_interval ;;
 *) echo "unknown COHORT $COHORT (psaonly, pseudomonadales, pseudomonadales_enterobacterales)"; exit 2 ;;
 esac
+SPLIT_SUFFIX=${SPLIT_SUFFIX:-}
+# comparator: each model type's own step-based rule, read from its results.json -- what arm i was trained under.
+# epoch12: evaluate once an epoch, patience 12 epochs, 40-epoch schedule (David, 2026-12-15). One rule for both
+# model types and every cohort size, which is what makes arms comparable.
+STOPPING=${STOPPING:-comparator}
 read -r -a K_LIST <<<"${KS:-4 6}"
 read -r -a TYPES <<<"${MODEL_TYPES:-binary mic}"
 LINKS=${LINKS:-4}
@@ -122,7 +153,7 @@ SMOKE_K=${SMOKE_K:-4}
 arm_dir() {  # the models directory name of a model type
     case $1 in binary) echo binary ;; mic) echo censored_interval ;; *) echo "unknown model type $1" >&2; exit 2 ;; esac
 }
-splits_of() { echo "$T/sketchlib_prune_k$1/splits"; }
+splits_of() { echo "$T/sketchlib_prune_k$1/splits$SPLIT_SUFFIX"; }
 models_of() { echo "$T/sketchlib_prune_k$1/models/$(arm_dir "$2")"; }
 list_args() {  # the thinned list of each species for k = $1. PsA's k 6 lists were written at gamma 0.7, which is
     # the same partition as 0.8 (gamma is inert under prune: PROJECT_STATE §3.11)
@@ -172,25 +203,52 @@ submit_link() {  # sbatch ONCE, leave the id in LAST_JOB, print the resource lin
          "| $(grep -m1 -oE 'ReqTRES=[^ ]+' <<<"$job") | $(grep -m1 -oE 'TimeLimit=[^ ]+' <<<"$job")" \
          "| $(grep -m1 -oE 'Partition=[^ ]+' <<<"$job") | $(grep -m1 -oE 'Dependency=[^ ]+' <<<"$job")"
 }
+steps_per_epoch() {  # $1 = split table -> optimizer steps in one epoch, at batch 1 x accumulation 8
+    local n
+    n=$("$PY" -c 'import sys
+from bacpredict.engine.splits.load_splits import load_splits
+print(len(load_splits(sys.argv[1])[1]))' "$1")
+    echo $(( (n + 7) / 8 ))
+}
 recipe() {  # $1 = model type, $2 = split table, $3 = patience override (the smoke's, or empty) -> the --export
     # fragment that sets the stopping rule and the loss
+    local spe loss
+    case $1 in
+    binary) loss="TASK=pa_ast" ;;
+    mic)    loss="TASK=pa_mic_ast,MIC_DIR=$INTERVALS,MIC_OBJECTIVE=censored,MIC_CELLS=all" ;;
+    *) echo "unknown model type $1" >&2; exit 2 ;;
+    esac
+    if [[ $STOPPING == epoch12 ]]; then
+        # David, 2026-12-15: "the early stopping should be 12 epochs. Long." ONE rule for both model types and
+        # every cohort size. The comparators' rules are both step windows, so the same window spans a different
+        # number of epochs on every cohort -- the MIC one spans ~6 epochs on the unthinned PsA cohort and ~10 on
+        # the k 4 thinned one, which is a different training length, not a different dataset. The schedule stays
+        # 40 epochs, as every arm-i run had, so patience is what ends the run and not the ceiling.
+        spe=$(steps_per_epoch "$2")
+        echo "$loss,EVAL_EVERY_EPOCH=1,PATIENCE=${3:-12},MAX_STEPS=$((spe * 40)),MAX_EPOCHS=40"
+        return
+    fi
     case $1 in
     binary)
-        local n spe
-        n=$("$PY" -c 'import sys
-from bacpredict.engine.splits.load_splits import load_splits
-print(len(load_splits(sys.argv[1])[1]))' "$2")
-        spe=$(( (n + 7) / 8 ))
-        echo "TASK=pa_ast,EVAL_STEPS=$((spe / 2)),PATIENCE=${3:-30},MAX_STEPS=$((spe * 40))" ;;
+        spe=$(steps_per_epoch "$2")
+        echo "$loss,EVAL_STEPS=$((spe / 2)),PATIENCE=${3:-30},MAX_STEPS=$((spe * 40))" ;;
     mic)
-        echo "TASK=pa_mic_ast,EVAL_STEPS=250,PATIENCE=${3:-15},MAX_STEPS=100000,MIC_DIR=$INTERVALS,MIC_OBJECTIVE=censored,MIC_CELLS=all" ;;
+        echo "$loss,EVAL_STEPS=250,PATIENCE=${3:-15},MAX_STEPS=100000" ;;
     esac
 }
 chain() {  # $1 = job name, $2 = OUT_ROOT, $3 = drug, $4 = k, $5 = model type, $6 = links, $7 = link-1 wall,
     # $8 = later links' wall, $9 = "smoke" for the 10-genome smoke. Submits the links and records their ids.
     local name=$1 out_root=$2 drug=$3 k=$4 type=$5 links=$6 wall1=$7 wall=$8 smoke=${9:-}
-    local s md5 sha live prev= i exports
+    local s md5 sha live prev= i exports spe epoch_h
     s=$(splits_of "$k")
+    if [[ $STOPPING == epoch12 && $links -gt 1 ]]; then
+        # Nothing is written until an epoch ends, so a link killed mid-epoch leaves no checkpoint and the next
+        # link restarts from zero -- forever, if the epoch is longer than the wall. A chain is only safe here if
+        # every epoch fits a link, which this script cannot promise. One long job instead.
+        echo "REFUSE $name: STOPPING=epoch12 writes a checkpoint only at an epoch boundary, so LINKS=$links would" >&2
+        echo "  restart from zero at every wall. Submit it as LINKS=1 with a LINK_TIME that holds the whole run." >&2
+        exit 2
+    fi
     live=$(live_jobs_for "$out_root" "$drug")
     [[ -z $live ]] || { echo "SKIP $name: job(s) $(tr '\n' ' ' <<<"$live")already queued or running for $out_root/$drug"; return 0; }
     md5=$(md5sum < "$s/split_manifest.json" | cut -d' ' -f1)
@@ -200,6 +258,12 @@ chain() {  # $1 = job name, $2 = OUT_ROOT, $3 = drug, $4 = k, $5 = model type, $
     exports+=",EMBEDDINGS_DIR=$ESM,LOG_ROOT=$LOGS,MODEL_REVISION=$MODEL_REVISION,REQUIRE_ALL_EMBEDDINGS=1,HF_HUB_OFFLINE=1"
     # the smoke: 10 genomes, and patience off (on train = validate the AUROC saturates within a few epochs)
     exports+=",NUM_WORKERS=$CORES,$(recipe "$type" "$s/${drug}_split.csv" "${smoke:+1000}")${smoke:+,N_SAMPLES=10}"
+    if [[ $STOPPING == epoch12 && -z $smoke ]]; then
+        # 4.101 s/step measured on Codon's A100 (PROJECT_STATE §3.11); the run ends at patience, not at 40 epochs
+        spe=$(steps_per_epoch "$s/${drug}_split.csv")
+        epoch_h=$("$PY" -c "print(f'{$spe * 4.101 / 3600:.1f}')")
+        echo "  $drug $type k$k: $spe steps/epoch, ~${epoch_h} h an epoch at 4.101 s/step -- the wall must hold one"
+    fi
     mkdir -p "$out_root/$drug" "$LOGS"
     for ((i = 1; i <= links; i++)); do
         submit_link --job-name="$name" --gres="${BACPREDICT_GPU_GRES:-gpu:a100:1}" --cpus-per-task="$CORES" \
