@@ -7194,6 +7194,28 @@ to 63.0 GPU-hours per epoch** (the rate band would have been 72.0) — at ~20 ep
 **≈2,000 → ≈2,550 GPU-hours** for arm iii. **No extra embedding**: every genome in these tables is inside the
 re-embed already.
 
+**A band of 3 was measured, not adopted (2026-12-15).** David asked what the next width would give. Built into
+`$HPC_WORK/band_sizing_odds3/{null,k4,k6}` — scratch, deliberately not in the processed tree — from the same three
+filtered sources, `git_sha` `0a50b8a`, seed 0. It adds **+43.0 % over strict against the band of 2's +28.8 %**:
+343,780 → 491,518 train rows, so **+48,819 (+11.0 %) on top of the band of 2**. Per arm-drug the gain over strict
+runs +20.5 % to +51.0 %.
+
+**It is rejected on David's own criterion.** Species-only AUROC rises to **0.613–0.677**, and ceftazidime breaches
+the 0.66 he set as the most species identity may be worth: **null 0.677, k 4 0.668, k 6 0.664**. Under the band of
+2 the worst cell is 0.635.
+
+**Where the extra rows come from, and why they are the expensive kind.** At ×3 two whole species are admitted
+untouched that ×2 excluded — `ecoli_shigella` on ciprofloxacin (33,289 at 35.9 %R against PsA's 61.8) and on
+ceftazidime (26,179 at 28.8 against 48.4), and `acinetobacter` on ciprofloxacin (4,997 at 81.9). Each enters at a
+rate far from the reference's, so each carries species → label signal directly. Meropenem admits nothing new at ×3
+(Salmonella 0.1 %R, `ecoli_shigella` 4.3 %R stay out at both widths); its +44.8 % is the excluded species being
+thinned only to a wider edge. Tobramycin gains almost nothing (+1.3 % to +1.7 % over the band of 2) because four of
+its five other species are already inside at ×2. So the widening buys ciprofloxacin data chiefly, the drug that is
+already the largest and dearest to train, and buys it in the form that most restores the shortcut.
+
+**Cost of the band of 3, had it been taken:** 63.0 → **70.0 GPU-hours an epoch** across the three arms, ≈2,550 →
+≈2,830 GPU-hours for arm iii.
+
 **Superseded, kept but not to be trained on**: `unthinned_balanced/splits`, `unthinned_rate_band2/splits`,
 `unthinned_odds_band2/splits`, and `sketchlib_prune_k{4,6}/{splits,splits_rate_band2,splits_odds_band2}`. The first
 of each pair holds unembeddable rows; the odds-banded ones predate the inward rounding. **An earlier table in this
