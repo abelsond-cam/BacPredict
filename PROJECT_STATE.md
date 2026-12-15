@@ -5773,6 +5773,47 @@ comparison number yet.
       identical perturbation, so **loss function is not what separates the arms**. It does not say
       what the k6 binary checkpoint is doing differently. ⚠ fp32, as the other three arms. No test,
       no null, no p-value, no swap-size statistic, and **no conclusion is drawn here**.
+  - **Integrated gradients on the k6 censored-MIC cipro model** (David, 2026-12-14: *"Yes, lets run
+    IG on k6 to compare."*). SLURM **54624774** `pa-attr-ciprofloxacin`, array 0-19, **all 20
+    COMPLETED**; smoke **54611670**; GPU a100 x1 per task, cpu=8 mem=32G 03:00:00 `short_gpu`,
+    account `jlees`, code `b68fe16`, checkpoint `…/sketchlib_prune_k6/models/censored_interval/
+    ciprofloxacin` (`checkpoint-4750`). Method identical to arm B: integrated_gradients, cohort-mean
+    baseline, 200 steps, fp32, internal batch 4. Cohort: the committed **300-genome**
+    `attribution_cohorts/ciprofloxacin.csv`, a strict subset of arm B's 1,452. Local
+    `results/IG_attribution/psa/k6_mic/` (300 parquets md5-verified 300/300); provenance in that
+    directory's `SOURCES.md`.
+    - ⚠ **Arm B's IG was a CSD3 run.** Its baseline manifest records `/rds/project/rds-4k08a2yyQLw/…`,
+      which is why the first smoke failed in 8 s on `check_baseline_store`. The manifest was not
+      edited; the baseline was rebuilt on Codon (SLURM **54610649**) and is **bit-identical** to the
+      CSD3 one - `torch.equal` True, max elementwise |diff| **0.000e+00**, over 1,225 genomes and
+      7,576,329 proteins. So the CSD3 and Codon copies of `esm_with_pseudogenes` hold identical data
+      across 7.58 M protein vectors, and both arms are measured from the same origin.
+    - **The check stage**: 300/300 done, 0 stale, 0 failures, 273 s/genome median, **|completeness
+      error| max 0.0069**. Aggregated with arm B's own `build_per_genome_node_raw.py` unchanged:
+      **1,855,095 rows, 0 unmapped proteins** - the same row count, genome set and (genome, node)
+      key set as arm B on the same 300, so both arms read the same 8,860 nodes (>= 20 of 300).
+    - **Numbers of record, from `ig_node_summary_armB_vs_k6_cohort300.csv`.** Global median |attr|
+      per genome x node: arm B **5.974e-04**, k6 **6.793e-04**. ***gyrA* (1762)**: arm B median
+      |attr| 1.144e-03, **rank 3,393 / 8,860**, 1.92x global; k6 7.898e-04, **rank 4,582**, **1.16x**.
+      ***parC* (2204)**: 5.733e-04 rank 5,529 -> 4.999e-04 rank 6,701. ***gyrB* (3116)**: 9.088e-04
+      rank 3,937 -> 1.124e-03 **rank 3,316**. *gyrA* and *parC* each fall ~1,180 places; *gyrB* rises
+      621.
+    - **No dual hump in either arm**, node 1762 by ARDaP *gyrA* genotype (hit 144 / none 155):
+      arm B hit median -6.495e-04 / none -1.628e-03, separation **0.329 SD**; k6 hit **+8.156e-04** /
+      none **+4.869e-04**, separation **0.130 SD**. AUROC of (-attr) for hit vs none: **0.3990** and
+      **0.4012**. k6 puts 107 of 144 hit and 107 of 155 none in one bin of 12 over [-0.01, +0.01].
+      ⚠ **The sign reverses between arms** - frac > 0 at *gyrA* is 0.197 (arm B) against 0.813 (k6),
+      the same direction reversal the substitution arms show.
+    - **The *gyrA* neighbourhood**: in arm B *serC* PA3167 outranks *gyrA* (2,897 vs 3,393); in k6
+      *gyrA* leads its own block (4,582 vs 5,220) but the whole PA3163-PA3173 block fell and *gyrA*
+      sits at the 52nd percentile of 8,860.
+    - **IG against substitution, per genome, same model and same 300 genomes** (`delta_score` is
+      after - before, so agreement means a **negative** correlation): arm B Pearson **+0.498**
+      / Spearman **+0.215**; k6 Pearson -0.078 (p=0.18) / Spearman **-0.152** (p=8.5e-03). On k6 the
+      hit pool is IG +8.156e-04 (84.7 % positive) with substitution -1.633e-05 (90.3 % negative).
+      ⚠ The two methods' magnitudes differ ~100x and no test compares the two arms' correlations.
+    - No null, no permutation, no multiple-testing family, and **no conclusion is drawn here**. Every
+      arm B figure above is recomputed on the same 300 genomes; the 1,452-genome numbers are not quoted.
   - ⚠ **Open with David (2026-12-13): the precision policy, and a codebase audit behind it.** He asked
     that substitution match how the model is run - bf16 - with a default config file making it explicit.
     The audit found training, evaluation and every embedding store already default to bf16
