@@ -608,3 +608,147 @@ def test_displacement_gradient_is_the_one_step_approximation_of_the_integral() -
         wrapped, inputs, method="integrated_gradients", baseline=baseline, n_steps=32)
     one_step = displacement_times_gradient(wrapped, inputs, baseline)
     np.testing.assert_allclose(one_step, integral, rtol=1e-5, atol=1e-7)
+
+
+# --------------------------------------------------------------------------------------------
+# GradientSHAP: an expectation over real susceptible donors, not over their mean.
+# --------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def banked_baseline(tmp_path):
+    """A reference whose two gate-passing nodes each carry three individual donors."""
+    width, bank = 4, 3
+    node_ids = [10, 11, 12]
+    consensus = torch.stack([torch.full((width,), v) for v in (0.5, -1.5, 9.0)])
+    torch.manual_seed(17)
+    donors = torch.randn(2, bank, width)  # nodes 10 and 11 only; node 12 is below the gate
+    reference = tmp_path / "ref.pt"
+    torch.save({
+        "node_ids": torch.tensor(node_ids, dtype=torch.int64),
+        "consensus": consensus,
+        "n_donors": torch.tensor([50, 50, 3], dtype=torch.int64),
+        "n_single_copy_donors": torch.tensor([50, 50, 3], dtype=torch.int64),
+        "donor_bank": donors,
+        "bank_node_ids": torch.tensor([10, 11], dtype=torch.int64),
+        "width": width,
+    }, reference)
+    reference.with_suffix(".json").write_text(json.dumps({"esm_dir": str(tmp_path)}))
+    assignments = tmp_path / "nuna.parquet"
+    pd.DataFrame([{"genome_id": "G1", "flat_index": i, "node_id": n}
+                  for i, n in enumerate(node_ids)]).to_parquet(assignments)
+    return reference, assignments, donors, consensus
+
+
+def test_a_donor_draw_takes_real_copies_for_banked_slots_and_the_mean_elsewhere(banked_baseline) -> None:
+    """Each slot gets the picked individual donor; a below-gate slot still follows below_gate."""
+    from bacpredict.engine.explain.gene_attribution import NodeBaseline
+
+    reference, assignments, donors, _ = banked_baseline
+    builder = NodeBaseline(reference, assignments, ["G1"], min_donors=20)
+    baseline = builder.donor_draw("G1", torch.randn(1, 3, 4), np.array([2, 0, 0]))
+
+    torch.testing.assert_close(baseline[0, 0], donors[0, 2])
+    torch.testing.assert_close(baseline[0, 1], donors[1, 0])
+    torch.testing.assert_close(baseline[0, 2], torch.zeros(4))  # below the gate: zero, as specified
+
+
+def test_a_draw_is_a_chimera_not_one_genome(banked_baseline) -> None:
+    """Independent per-slot draws: slot 0 can take donor 2 while slot 1 takes donor 0."""
+    from bacpredict.engine.explain.gene_attribution import NodeBaseline
+
+    reference, assignments, donors, _ = banked_baseline
+    builder = NodeBaseline(reference, assignments, ["G1"], min_donors=20)
+    baseline = builder.donor_draw("G1", torch.randn(1, 3, 4), np.array([1, 2, 0]))
+    torch.testing.assert_close(baseline[0, 0], donors[0, 1])
+    torch.testing.assert_close(baseline[0, 1], donors[1, 2])
+
+
+def test_gradient_shap_is_reproducible_from_the_seed(banked_baseline) -> None:
+    """The parquet's resume contract records the seed, so the same seed must give the same numbers."""
+    from bacpredict.engine.explain.gene_attribution import (
+        NodeBaseline,
+        attribute_genome_gradient_shap,
+    )
+
+    reference, assignments, _, _ = banked_baseline
+    builder = NodeBaseline(reference, assignments, ["G1"], min_donors=20)
+    wrapped = LogitForward(_LayerNormFirstToy())
+    inputs = _varied_toy_inputs(n=3)
+
+    first, _, _ = attribute_genome_gradient_shap(wrapped, inputs, builder, "G1", n_samples=6, seed=4)
+    again, _, _ = attribute_genome_gradient_shap(wrapped, inputs, builder, "G1", n_samples=6, seed=4)
+    other, _, _ = attribute_genome_gradient_shap(wrapped, inputs, builder, "G1", n_samples=6, seed=5)
+    np.testing.assert_array_equal(first, again)
+    assert not np.allclose(first, other)
+
+
+def test_stratified_draw_uses_every_banked_donor_exactly_once(banked_baseline) -> None:
+    """With n_samples equal to the bank size, the stratified draw is a complete sweep — no RNG in it."""
+    from bacpredict.engine.explain.gene_attribution import (
+        NodeBaseline,
+        attribute_genome_gradient_shap,
+    )
+
+    reference, assignments, _, _ = banked_baseline
+    builder = NodeBaseline(reference, assignments, ["G1"], min_donors=20)
+    wrapped = LogitForward(_ToyModel())
+    inputs = _toy_inputs(n=3)
+
+    a, _, _ = attribute_genome_gradient_shap(
+        wrapped, inputs, builder, "G1", n_samples=3, draw="stratified", seed=1)
+    b, _, _ = attribute_genome_gradient_shap(
+        wrapped, inputs, builder, "G1", n_samples=3, draw="stratified", seed=2)
+    # The donors are the same three in both; only alpha differs, and the toy is linear in its input,
+    # so the attribution does not depend on where along the path the gradient was taken.
+    np.testing.assert_allclose(a, b, rtol=1e-6, atol=1e-8)
+
+
+def test_gradient_shap_matches_captum_on_a_toy(banked_baseline) -> None:
+    """Pin our written-out estimator to captum's reference implementation.
+
+    captum's ``GradientShap`` hands ``NoiseTunnel`` no ``nt_samples_batch_size``, so every sample goes
+    through the model in one batch — unusable at 20 x 6,100 proteins. On a toy both fit, and with many
+    draws from the same donor pool the two must converge to the same expectation.
+    """
+    pytest.importorskip("captum")
+    from captum.attr import GradientShap
+
+    from bacpredict.engine.explain.gene_attribution import (
+        NodeBaseline,
+        attribute_genome_gradient_shap,
+    )
+
+    reference, assignments, _, _ = banked_baseline
+    builder = NodeBaseline(reference, assignments, ["G1"], min_donors=20)
+    wrapped = LogitForward(_LayerNormFirstToy())
+    inputs = _varied_toy_inputs(n=3)
+
+    # captum needs the distribution as a tensor; build the same one our draw samples from.
+    pool = torch.stack([builder.donor_draw("G1", inputs["protein_embeddings"], np.full(3, k))[0]
+                        for k in range(3)])
+    torch.manual_seed(0)
+    np.random.seed(0)
+    captum_attr = GradientShap(wrapped).attribute(
+        inputs=inputs["protein_embeddings"], baselines=pool, n_samples=400, stdevs=0.0,
+        additional_forward_args=(inputs["attention_mask"], inputs["contig_ids"]),
+    )[0].double().sum(dim=1).numpy()
+    ours, _, _ = attribute_genome_gradient_shap(
+        wrapped, inputs, builder, "G1", n_samples=400, draw="stratified", seed=0)
+
+    # Monte Carlo on both sides, so compare the expectation, not the realisation.
+    np.testing.assert_allclose(ours, captum_attr, rtol=0.15, atol=5e-3)
+
+
+def test_gradient_shap_without_a_bank_is_refused(node_baseline_parts) -> None:
+    """A reference built with --bank-size 0 has no donors to draw; failing loudly beats the mean."""
+    from bacpredict.engine.explain.gene_attribution import (
+        NodeBaseline,
+        attribute_genome_gradient_shap,
+    )
+
+    reference, assignments, _ = node_baseline_parts
+    builder = NodeBaseline(reference, assignments, ["G1"], min_donors=20)
+    with pytest.raises(ValueError, match="--bank-size"):
+        attribute_genome_gradient_shap(
+            LogitForward(_LayerNormFirstToy()), _varied_toy_inputs(n=3), builder, "G1", n_samples=2)

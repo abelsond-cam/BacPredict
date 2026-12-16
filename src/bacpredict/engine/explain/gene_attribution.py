@@ -84,8 +84,11 @@ from bacpredict.engine.gene_lr.locate_gene import flatten_proteins
 logger = logging.getLogger(__name__)
 
 DTYPES = {"bf16": torch.bfloat16, "fp32": torch.float32}
-GRADIENT_METHODS = ("integrated_gradients", "input_x_gradient")
-METHODS = ("ablation", *GRADIENT_METHODS)
+GRADIENT_METHODS = ("integrated_gradients", "input_x_gradient")  # the straight-line path methods
+# gradient_shap is a gradient method but not a path one: it averages over a *distribution* of baselines
+# instead of integrating one line, so it has no completeness identity and takes no n_steps.
+METHODS = ("ablation", *GRADIENT_METHODS, "gradient_shap")
+NEEDS_BASELINE = (*GRADIENT_METHODS, "gradient_shap")
 
 
 class LogitForward(torch.nn.Module):
@@ -504,6 +507,10 @@ class NodeBaseline:
             raise ValueError("--below-gate cohort_mean needs --baseline, the generic-protein vector")
         counts = payload.get("n_single_copy_donors", payload["n_donors"])
         node_ids = payload["node_ids"].numpy()
+        self.bank = payload.get("donor_bank")
+        self._bank_row: dict[int, int] = {}
+        if self.bank is not None:
+            self._bank_row = {int(node): row for row, node in enumerate(payload["bank_node_ids"].tolist())}
         self._row = {int(node): row for row, node in enumerate(node_ids)}
         self._donors = counts.numpy()
         usable = self._donors >= self.min_donors
@@ -550,10 +557,8 @@ class NodeBaseline:
                 f"{sample}: store has {n_proteins} proteins but Nuna has {nodes.shape[0]} rows — "
                 "the flat index does not line up, so the baseline would be measured against the wrong genes"
             )
-        rows = np.array([self._row.get(int(node), -1) for node in nodes], dtype=np.int64)
+        rows, usable = self._resolve(nodes, n_proteins)
         known = rows >= 0
-        usable = np.zeros(n_proteins, dtype=bool)
-        usable[known] = self._donors[rows[known]] >= self.min_donors
 
         if self.below_gate == "hold":
             baseline = embeddings.clone()
@@ -569,6 +574,140 @@ class NodeBaseline:
             "n_slots_below_gate": int(n_proteins - usable.sum()),
             "n_slots_unknown_node": int((~known).sum()),
         }
+
+    def _resolve(self, nodes: np.ndarray, n_proteins: int) -> tuple[np.ndarray, np.ndarray]:
+        """Each slot's row in the reference matrix, and whether its node clears the donor gate."""
+        rows = np.array([self._row.get(int(node), -1) for node in nodes], dtype=np.int64)
+        known = rows >= 0
+        usable = np.zeros(n_proteins, dtype=bool)
+        usable[known] = self._donors[rows[known]] >= self.min_donors
+        return rows, usable
+
+    def donor_draw(self, sample: str, embeddings: torch.Tensor, pick: np.ndarray) -> torch.Tensor:
+        """One baseline *genome* assembled from individual donors — not the mean of them.
+
+        GradientSHAP is an expectation over donors, and that is not the expectation's donor: the model
+        is not linear in its input, so ``E[f(donor)] != f(E[donor])``. Each slot takes the ``pick[i]``-th
+        banked susceptible copy of its own node, so the draw is independent per slot (David,
+        2026-12-16). ⚠ A baseline built that way is a chimera no real genome resembles: linkage between
+        neighbouring genes is destroyed, which matters here because a determinant's neighbours are
+        known to carry its information.
+
+        Slots whose node is below the gate follow ``below_gate``, exactly as the mean baseline does, so
+        the two methods are measured against the same reference everywhere.
+
+        Parameters
+        ----------
+        sample : str
+            The genome id.
+        embeddings : torch.Tensor
+            Its ``[1, n_proteins, width]`` input.
+        pick : numpy.ndarray
+            ``[n_proteins]`` of bank indices, one donor per slot.
+
+        Returns
+        -------
+        torch.Tensor
+            ``[1, n_proteins, width]``, same device and dtype as ``embeddings``.
+
+        Raises
+        ------
+        ValueError
+            If the reference carries no donor bank — rebuild it with ``--bank-size``.
+        """
+        if self.bank is None:
+            raise ValueError("this node reference holds no donor bank: rebuild with --bank-size")
+        baseline, _ = self.for_genome(sample, embeddings)  # the mean, then overwrite the banked slots
+        nodes = self.assignments.node_ids(sample)
+        bank_rows = np.array([self._bank_row.get(int(node), -1) for node in nodes], dtype=np.int64)
+        banked = bank_rows >= 0
+        if banked.any():
+            where = np.flatnonzero(banked)
+            drawn = self.bank[torch.from_numpy(bank_rows[banked]), torch.from_numpy(pick[banked] % self.bank.shape[1])]
+            baseline[0, torch.from_numpy(where)] = drawn.to(embeddings)
+        return baseline
+
+    def bank_size(self) -> int:
+        """How many individual donors per node the bank holds (0 if there is none)."""
+        return 0 if self.bank is None else int(self.bank.shape[1])
+
+
+def attribute_genome_gradient_shap(
+    wrapped: LogitForward,
+    inputs: dict,
+    node_baseline: NodeBaseline,
+    sample: str,
+    *,
+    n_samples: int = 20,
+    draw: str = "random",
+    seed: int = 0,
+) -> tuple[np.ndarray, float, float]:
+    """GradientSHAP against a per-slot distribution of real susceptible donors.
+
+    Written out rather than called through ``captum.attr.GradientShap`` for one reason: that class
+    hands ``NoiseTunnel`` no ``nt_samples_batch_size``, so all ``n_samples`` genomes go through the
+    30-layer model in one batch. At 20 samples of ~6,100 proteins that is a ~470 MB input and far more
+    in activations — it will not fit beside the model. One draw at a time is the same estimator with a
+    batch we control. ``test_gradient_shap_matches_captum_on_a_toy`` pins the two together.
+
+    The estimator, with ``stdevs = 0``::
+
+        attr = mean over s of   (x - b_s) * grad f(alpha_s * x + (1 - alpha_s) * b_s),
+        b_s drawn from the baseline distribution, alpha_s ~ U(0, 1)
+
+    Parameters
+    ----------
+    wrapped : LogitForward
+        The model, returning ``[batch]`` logits.
+    inputs : dict
+        Forward kwargs from :func:`load_genome`.
+    node_baseline : NodeBaseline
+        Supplies the per-slot donor draws.
+    sample : str
+        The genome id, for the draw and for the seed.
+    n_samples : int, default 20
+        Draws to average. Each is one forward-backward pass, so 20 costs a tenth of a 200-step IG.
+    draw : {"random", "stratified"}, default "random"
+        ``random`` is captum's: each slot's donor is drawn with replacement, so over a 20-donor bank
+        ``n_samples=20`` touches about 63 % of the donors. ``stratified`` uses donor ``s`` of every
+        node at draw ``s``, so each is used exactly once — the same estimand, lower variance.
+    seed : int, default 0
+        Combined with ``sample`` so a resume reproduces the genome's numbers exactly.
+
+    Returns
+    -------
+    attributions : numpy.ndarray
+        ``[n_proteins]`` float64, summed over the embedding width (never divided).
+    base_logit : float
+        The model's logit for the genome.
+    baseline_logit : float
+        The mean logit over the drawn baselines — reported for scale. ⚠ GradientSHAP has **no**
+        completeness guarantee, so ``sum(attr)`` is an estimate of ``f(x) - E[f(b)]``, not an identity.
+    """
+    extra = (inputs["attention_mask"], inputs["contig_ids"])
+    embeddings = inputs["protein_embeddings"]
+    n_proteins = int(embeddings.shape[1])
+    bank = node_baseline.bank_size()
+    if bank == 0:
+        raise ValueError("gradient_shap needs a node reference built with --bank-size")
+    rng = np.random.default_rng(abs(hash((sample, seed))) % (2**32))
+
+    with torch.no_grad():
+        base_logit = float(wrapped(embeddings, *extra).item())
+
+    total = torch.zeros(n_proteins, dtype=torch.float64)
+    baseline_logits = []
+    for step in range(n_samples):
+        pick = (rng.integers(0, bank, size=n_proteins) if draw == "random"
+                else np.full(n_proteins, step % bank, dtype=np.int64))
+        baseline = node_baseline.donor_draw(sample, embeddings, pick)
+        with torch.no_grad():
+            baseline_logits.append(float(wrapped(baseline, *extra).item()))
+        alpha = float(rng.uniform(0.0, 1.0))
+        scaled = (alpha * embeddings + (1.0 - alpha) * baseline).detach().requires_grad_(True)
+        (gradient,) = torch.autograd.grad(wrapped(scaled, *extra).sum(), scaled)
+        total += ((embeddings - baseline) * gradient)[0].double().sum(dim=1).cpu()
+    return (total / n_samples).numpy(), base_logit, float(np.mean(baseline_logits))
 
 
 def displacement_times_gradient(
@@ -748,6 +887,13 @@ def main(argv: list[str] | None = None) -> None:
                              "endpoint this architecture handles worst), hold (its own value, so it contributes "
                              "exactly zero), or cohort_mean (the generic protein, same endpoint as zero but a "
                              "path the quadrature can resolve).")
+    parser.add_argument("--shap-samples", type=int, default=20,
+                        help="gradient_shap: donor draws to average. Each is one forward-backward pass.")
+    parser.add_argument("--shap-draw", choices=("random", "stratified"), default="random",
+                        help="random is captum's (donors drawn with replacement); stratified uses each banked "
+                             "donor exactly once — same estimand, lower variance.")
+    parser.add_argument("--shap-seed", type=int, default=0,
+                        help="Combined with the genome id, so a resume reproduces its numbers.")
     parser.add_argument("--displacement-gradient", action="store_true",
                         help="Also write (x - b).grad f(x) per protein: one-step IG, one extra pass, a free "
                              "comparator for whether curvature along the path is doing the work.")
@@ -802,10 +948,13 @@ def main(argv: list[str] | None = None) -> None:
     node_baseline = None
     node_baseline_sha256 = "none"
     if args.node_baseline is not None:
-        if args.method not in GRADIENT_METHODS:
+        if args.method not in NEEDS_BASELINE:
             parser.error("--node-baseline only applies to a gradient method")
         if args.nuna_assignments is None:
             parser.error("--node-baseline needs --nuna-assignments, the table it was built from")
+    if args.method == "gradient_shap" and args.node_baseline is None:
+        parser.error("gradient_shap draws its baselines from the donor bank: pass --node-baseline "
+                     "(built with --bank-size) and --nuna-assignments")
     if args.method in GRADIENT_METHODS:
         if args.node_baseline is not None and args.baseline is not None and args.below_gate != "cohort_mean":
             parser.error("--baseline and --node-baseline are two different baselines; pass --node-baseline "
@@ -844,6 +993,8 @@ def main(argv: list[str] | None = None) -> None:
                   b"bacpredict_node_baseline_sha256": node_baseline_sha256.encode(),
                   b"bacpredict_min_donors": (str(args.min_donors) if node_baseline else "na").encode(),
                   b"bacpredict_below_gate": (args.below_gate if node_baseline else "na").encode(),
+                  b"bacpredict_shap": (f"{args.shap_samples}:{args.shap_draw}:{args.shap_seed}"
+                                       if args.method == "gradient_shap" else "na").encode(),
                   b"bacpredict_checkpoint": str(Path(args.checkpoint).resolve()).encode(),
                   b"bacpredict_n_steps": (str(args.n_steps) if args.method in GRADIENT_METHODS else "na").encode()}
     manifest: list[dict] = []
@@ -917,6 +1068,14 @@ def main(argv: list[str] | None = None) -> None:
                     check_group_constant=first,
                 )
                 baseline_logit = float("nan")
+            elif args.method == "gradient_shap":
+                attributions, base_logit, baseline_logit = attribute_genome_gradient_shap(
+                    wrapped, inputs, node_baseline, sample,
+                    n_samples=args.shap_samples, draw=args.shap_draw, seed=args.shap_seed,
+                )
+                # No completeness identity to check: this is an expectation over baselines, not an
+                # integral along one path. Record the slot counts so the reference is still auditable.
+                _, slot_counts = node_baseline.for_genome(sample, inputs["protein_embeddings"])
             else:
                 genome_baseline = baseline_vector
                 if node_baseline is not None:
@@ -968,7 +1127,7 @@ def main(argv: list[str] | None = None) -> None:
                 "base_logit": np.full(n_proteins, base_logit, dtype=np.float64),
                 "baseline_logit": np.full(n_proteins, baseline_logit, dtype=np.float64),
             }
-            if args.displacement_gradient and args.method in GRADIENT_METHODS:
+            if args.displacement_gradient and args.method in GRADIENT_METHODS:  # not for gradient_shap
                 columns["displacement_gradient"] = displacement
             table = pa.Table.from_pydict(columns)
             # dtype travels with the data, so a later reader never has to guess which precision

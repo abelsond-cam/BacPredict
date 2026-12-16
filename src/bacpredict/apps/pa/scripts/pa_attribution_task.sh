@@ -19,6 +19,11 @@
 #   SPLIT_TABLE        MODE=node-baseline only: the drug's <drug>_split.csv, the one reader of labels
 #   BANK_SIZE          MODE=node-baseline only: individual donor vectors per node, for GradientSHAP (default 0)
 #   DISPLACEMENT       MODE=ig: 1 also writes (x - b).grad f(x), one-step IG, for one extra pass
+#   METHOD             MODE=ig: integrated_gradients (default) or gradient_shap. gradient_shap averages
+#                      over SHAP_SAMPLES (20) draws from the reference's donor bank instead of integrating
+#                      one path, so it needs NODE_BASELINE built with a bank, takes no n_steps, and has no
+#                      completeness identity to check. SHAP_DRAW: random (captum's, with replacement) or
+#                      stratified (each banked donor once).
 #
 # The cohorts are read from the checkout itself (apps/pa/attribution_cohorts/<drug>.csv), so what ran is what is
 # committed at EXPECT_SHA. The checkout's .venv is the shared one; bacpredict is imported from $REPO/src, and the log
@@ -78,8 +83,13 @@ node-baseline)
 ig)
     : "${DRUG:?}" "${CHECKPOINT:?}" "${OUT_DIR:?}"
     args=(--organism pa --cohort-csv "$COHORTS/$DRUG.csv" --checkpoint "$CHECKPOINT" --out-dir "$OUT_DIR"
-          --esm-dir "$ESM" --parquet-dir "$PARQ"
-          --method integrated_gradients --dtype fp32 --n-steps 200 --internal-batch-size 4)
+          --esm-dir "$ESM" --parquet-dir "$PARQ" --dtype fp32 --method "${METHOD:-integrated_gradients}")
+    if [[ ${METHOD:-integrated_gradients} == gradient_shap ]]; then
+        args+=(--shap-samples "${SHAP_SAMPLES:-20}" --shap-draw "${SHAP_DRAW:-random}"
+               --shap-seed "${SHAP_SEED:-0}")
+    else
+        args+=(--n-steps 200 --internal-batch-size 4)
+    fi
     if [[ -n ${NODE_BASELINE:-} ]]; then
         # The per-slot baseline replaces the cohort-mean one, except under BELOW_GATE=cohort_mean, where slots
         # below the donor gate fall back to it and both are passed.

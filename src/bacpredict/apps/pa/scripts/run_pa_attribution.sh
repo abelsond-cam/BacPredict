@@ -34,7 +34,8 @@
 # Per-slot baseline: PA_NUNA (assignment parquet), PA_SPLIT_DIR (<drug>_split.csv lives here), PA_NODE_BASELINE (set on
 # `smoke`/`submit` to use it; node-baseline writes it to OUT/baseline/node_susceptible_<drug>.pt by default),
 # PA_MIN_DONORS (20), PA_BELOW_GATE (zero|hold|cohort_mean), PA_BANK_SIZE (0), PA_DISPLACEMENT (1 to also write
-# one-step IG). ⚠ These change what every score means, so give them their own PA_ATTR_OUT.
+# one-step IG), PA_METHOD (integrated_gradients | gradient_shap), PA_SHAP_{SAMPLES,DRAW,SEED} (20, random, 0).
+# ⚠ These change what every score means, so give them their own PA_ATTR_OUT.
 # Cluster: BACPREDICT_{GPU,CPU}_{ACCOUNT,PARTITION}, BACPREDICT_GPU_GRES, BACPREDICT_LOGS — CSD3's when unset; Codon's
 # profile (~/.bashrc.d/codon_env.sh) sets them. A partition variable set but EMPTY drops --partition: Codon's submit
 # plugin refuses any partition named *gpu* and routes a --gres job itself (short_gpu if <= 4 h, else gpu).
@@ -55,6 +56,7 @@ SHARDS=${PA_ATTR_SHARDS:-10}
 NUNA=${PA_NUNA:-$ROOT/processed/paeruginosa_cabbage_v2/nuna/nuna_assignments_L7n00.parquet}
 SPLIT_DIR=${PA_SPLIT_DIR:-$ROOT/processed/cross_species_psaonly_v2/splits}
 MIN_DONORS=${PA_MIN_DONORS:-20} BELOW_GATE=${PA_BELOW_GATE:-zero} BANK_SIZE=${PA_BANK_SIZE:-0}
+METHOD=${PA_METHOD:-integrated_gradients}
 DRUGS=(amikacin tobramycin ciprofloxacin meropenem imipenem piperacillin-tazobactam ceftazidime cefepime)
 TASK=src/bacpredict/apps/pa/scripts/pa_attribution_task.sh
 REPO=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
@@ -92,7 +94,7 @@ common() {  # the exports every task gets: the checkout, its SHA, the store, the
             # unless the stage sets them, so nothing exported in the login shell leaks into a run
     printf 'ALL,REPO=%s,EXPECT_SHA=%s,ESM=%s,PARQ=%s,BASELINE=%s,LIMIT=,N_SHARDS=,NUNA=%s,MIN_DONORS=%s,%s' \
         "$1" "$(git -C "$1" rev-parse HEAD)" "$ESM" "$PARQ" "$BASELINE" "$NUNA" "$MIN_DONORS" \
-        "BELOW_GATE=$BELOW_GATE,BANK_SIZE=$BANK_SIZE,NODE_BASELINE=${PA_NODE_BASELINE:-},DISPLACEMENT=${PA_DISPLACEMENT:-0}"
+        "BELOW_GATE=$BELOW_GATE,BANK_SIZE=$BANK_SIZE,NODE_BASELINE=${PA_NODE_BASELINE:-},DISPLACEMENT=${PA_DISPLACEMENT:-0},METHOD=$METHOD,SHAP_SAMPLES=${PA_SHAP_SAMPLES:-20},SHAP_DRAW=${PA_SHAP_DRAW:-random},SHAP_SEED=${PA_SHAP_SEED:-0}"
 }
 need_baseline() {  # a per-slot run needs the cohort-mean baseline only as the below-gate fallback
     if [[ -n ${PA_NODE_BASELINE:-} ]]; then
@@ -190,7 +192,8 @@ check | check-smoke)
         [[ $stage == check ]] || { out=$OUT/smoke/ciprofloxacin_ig_fp32; expect_all=0; }
         [[ -d $out ]] || { echo "$d: no output directory $out"; rc=1; continue; }
         "$REPO/.venv/bin/python" -I - "$REPO/src/bacpredict/apps/pa/attribution_cohorts/$d.csv" "$out" "$expect_all" \
-            "$BASELINE" "$MODELS/$d" "$ESM" "$PARQ" "${PA_NODE_BASELINE:-}" "$MIN_DONORS" "$BELOW_GATE" <<'EOF' || rc=1
+            "$BASELINE" "$MODELS/$d" "$ESM" "$PARQ" "${PA_NODE_BASELINE:-}" "$MIN_DONORS" "$BELOW_GATE" \
+            "$METHOD" <<'EOF' || rc=1
 # A genome is done only if its parquet was attributed from the inputs this run would use: the same store, baseline
 # (sha256), checkpoint, IG steps, precision and method, the keys gene_attribution writes into every parquet's metadata.
 # Failures come from the shard manifests, newest file last, for genomes that are not done.
@@ -201,8 +204,8 @@ import pyarrow.parquet as pq
 cohort, out, expect_all = pd.read_csv(sys.argv[1], dtype={"Sample": str}), Path(sys.argv[2]), sys.argv[3] == "1"
 node_baseline = sys.argv[8]
 want = {b"bacpredict_checkpoint": str(Path(sys.argv[5]).resolve()), b"bacpredict_esm_dir": str(Path(sys.argv[6]).resolve()),
-        b"bacpredict_parquet_dir": str(Path(sys.argv[7]).resolve()), b"bacpredict_n_steps": "200",
-        b"bacpredict_dtype": "fp32", b"bacpredict_method": "integrated_gradients"}
+        b"bacpredict_parquet_dir": str(Path(sys.argv[7]).resolve()), b"bacpredict_dtype": "fp32",
+        b"bacpredict_method": sys.argv[11], b"bacpredict_n_steps": "na" if sys.argv[11] == "gradient_shap" else "200"}
 # A per-slot run records a node-baseline sha256 and its gate, and (unless cohort_mean is the fallback) no
 # cohort-mean baseline at all. Comparing the wrong set would report every genome stale, or worse, accept a
 # genome attributed against a different reference as satisfying this run.
@@ -242,8 +245,10 @@ for s in done:
     rows.append((s, len(a), f[0], f0[0], a.sum() - (f[0] - f0[0])))
 r = pd.DataFrame(rows, columns=["Sample", "n_proteins", "f_x", "f_baseline", "completeness_abs_err"])
 if len(r):
+    tail = ("" if sys.argv[11] == "gradient_shap" else
+            f"; |completeness error| max {r.completeness_abs_err.abs().max():.4f}")
     print(f"  f(baseline) across genomes: min {r.f_baseline.min():+.4f} max {r.f_baseline.max():+.4f} "
-          f"sd {r.f_baseline.std():.4f}; |completeness error| max {r.completeness_abs_err.abs().max():.4f}")
+          f"sd {r.f_baseline.std():.4f}{tail}")
     if len(r) <= 10:
         print(r.to_string(index=False))
 sys.exit(1 if stale or len(bad) or (expect_all and len(missing)) else 0)
