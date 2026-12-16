@@ -22,6 +22,12 @@ AMR-GNN supplement and the run scripts.
 > why σ is measured and fixed rather than learned, what the censored arm buys over a binary and a point
 > model, what it does *not* buy, and the one confound (a lineage-specific MIC offset) that an ST-disjoint
 > holdout would settle. Argument and mechanics; numbers cited to their artifacts, state in `PROJECT_STATE.md`.
+>
+> [`gene_subset_prediction_methods.md`](gene_subset_prediction_methods.md) — **pooling only the genes a Nuna
+> family screen selects, instead of the whole genome**: why a mean over ~6,400 genes is suspected of burying
+> the determinant, the frozen-ESM arms and the pooling-masked fine-tune that is read against them, how the
+> gene sets are chosen and how absence is handled, the store trap that silently misaligns every node, and why
+> *gyrB* is invisible to the ESM screen. Read it before touching `pool_mask` or a node-set mean.
 
 ## Where the data lives
 

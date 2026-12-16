@@ -1,0 +1,375 @@
+# Gene-subset prediction — pooling the determinants instead of the whole genome
+
+**What this is for.** The PsA fine-tunes predict resistance well and do not appear to read the causal
+determinants. This document holds the argument and the mechanics of an alternative: instead of pooling every
+gene in the genome, pool only genes selected by **Nuna** gene family, and ask whether the determinant signal
+survives better. Worked on *P. aeruginosa* ciprofloxacin, where we know what the answer should be (*gyrA*).
+
+> ⛔ [`PROJECT_STATE.md`](../../../../PROJECT_STATE.md) is the authority on status, what is in flight and what
+> has run. **This file holds mechanics and argument only, and deliberately records no state.** Every number
+> below names the artifact it was read from; a number without a path is a quotation, not a fact. Where this
+> file and `PROJECT_STATE.md` disagree, the state file wins.
+
+Root `$AMR = $BACPREDICT_AMR_ROOT`. Design set by David, 2026-12-16.
+
+---
+
+## 1. The premise — a mean over ~6,400 genes buries the determinant
+
+Bacformer's genome classification head pools **every** protein in the genome into one vector and reads a
+linear classifier off it. A *P. aeruginosa* genome has about 6,400 CDS, so a determinant enters that mean at a
+weight of roughly 1/6,400, with the rest contributing variance that is not about the drug. The hypothesis is
+that this makes the causal gene hard for the head to find — and that restricting what is pooled should help.
+
+Two measurements already support it. Both are read from
+`results/linear_heads/psa/ciprofloxacin/{esm,bacformer_frozen}_imputed_zero/per_node_lr_ciprofloxacin.csv`
+(the per-node screen of `PROJECT_STATE.md` §3.9, zero-imputed, 7,724 nodes, fit on the 4,522-genome unthinned
+train split and scored on its 1,393-genome holdout at a 63.3 % base rate):
+
+| node | gene | ESM-C holdout AUROC | frozen Bacformer holdout AUROC | prevalence |
+|---|---|--:|--:|--:|
+| 1762 | *gyrA* | **0.8423** (rank 1 of 7,724) | 0.8273 | 0.998 |
+| 2204 | *parC* | 0.7656 (rank 2) | 0.7626 | 0.997 |
+| 3116 | *gyrB* | 0.5753 | **0.7036** | 0.995 |
+
+Against the whole-genome fine-tunes on that same holdout, from
+`$AMR/processed/thinned_random_holdout/psaonly/readout_binary.csv` (`PROJECT_STATE.md` §3.11, Phase 1c):
+
+| model | full holdout | `test_thinned` k6 |
+|---|--:|--:|
+| unthinned binary | 0.8659 | 0.8405 |
+| k6-thinned binary | 0.8156 | 0.8001 |
+
+**One gene through a logistic head scores 0.8423, above the k6 whole-genome fine-tune's 0.8156 and 2.4 pp
+under the unthinned one's 0.8659.** The information is in what the model is shown; the question is whether the
+architecture can use it.
+
+The second measurement is the smearing. On frozen Bacformer, 19 of the top 20 nodes lie within 5 PAO1 PA
+numbers of *gyrA*, *parC*, *mexZ* or *oprD*, against 43 of 5,496 (0.56 %) PA-numbered nodes genome-wide, and
+the determinant leads none of its own loci (`PROJECT_STATE.md` §3.9). **Frozen Bacformer ranks loci, not
+genes.** That is why ESM-C and Bacformer are both carried below rather than one being assumed better.
+
+## 2. A gene is a Nuna node, never a Bakta symbol
+
+Every gene set here is a set of **Nuna node ids**. A node is a set of syntelogues — homology *and* genomic
+context — so it carries at most one gene per genome and names the same gene in every assembly. A Bakta symbol
+is an annotation label and can name different things in different genomes; a CD-HIT/BLAST cluster can hold
+several paralogues of one genome. Neither is usable as a cross-genome unit.
+
+The reader is [`engine/embedding/nuna_assignments.py`](../../engine/embedding/nuna_assignments.py) — the one
+reader of an assignment table — with `NunaNodeLocator` in
+[`engine/embedding/segment_locator.py`](../../engine/embedding/segment_locator.py). Assignment table:
+`$AMR/processed/paeruginosa_cabbage_v2/nuna/nuna_assignments_L7n00.parquet`.
+
+**`flat_index` is the whole contract**: it is the protein's position in the genome's flat protein order, which
+is also `gene_lr.locate_gene.flatten_proteins`' order and row *i* of the embedding store. If it slips by one,
+every node's vectors come from the neighbouring gene and nothing downstream notices.
+
+**The three ciprofloxacin node ids are verified, not assumed.** Each was matched to PAO1 by genomic coordinate
+in `results/IG_attribution/psa/annotation/pao1_stover_node_pa_numbers.csv`, in both PAO1-reference genomes it
+covers, one-to-one in both directions: **1762 ↔ PA3168 *gyrA*, 2204 ↔ PA4964 *parC*, 3116 ↔ PA0004 *gyrB***.
+Re-verify the same way before trusting a new id.
+
+## 3. Two stages, and what each is a baseline for
+
+| stage | representation | what it asks |
+|---|---|---|
+| **A** — frozen ESM mean + pinned head | mean of the selected genes' ESM-C vectors; no Bacformer | Is the signal linearly readable from the selected genes alone? CPU-only. |
+| **B** — pooling-masked fine-tune | whole genome through Bacformer with **full attention**; the genome head pools **only** the selected rows | Does fine-tuning through Bacformer add anything over the frozen mean? GPU. |
+
+**Stage A is the baseline Stage B is measured against** (David, 2026-12-16) — arm for arm, same gene set, same
+split table, same read-outs, so only the representation and the fine-tuning differ. That comparison carries no
+confound, which is what makes it the comparison of record.
+
+Stage B's question, in David's words, is *whether the fine-tuning mechanism through Bacformer is any help*. It
+is not expected to help for a single gene, but it may recover ESM's 0.8423 against frozen Bacformer's 0.8273
+at *gyrA* — and once several genes enter the mean it is the point of the exercise.
+
+## 4. Cohort, splits and read-outs
+
+Split table: `$AMR/processed/thinned_random_holdout/psaonly/sketchlib_prune_k6/splits/ciprofloxacin_split.csv`
+— PsA only, thinned by genome neighbours at sketchlib `prune` k 6 (`PROJECT_STATE.md` §3.11). It is the
+cleanest, fastest cohort for a method test.
+
+⛔ **Read it only through `bacpredict.engine.splits.load_splits` and `load_thinned_split_ids`.** Nothing else
+may resolve a holdout — resolving one any other way is the 2026-07 read-out leak (root `CLAUDE.md`,
+*Data-leakage guarantees*). Never filter `split` or `thinned_keep` by hand.
+
+Counts, from that directory's `split_manifest.json` (`tables.ciprofloxacin.counts`), usable as a reader gate:
+**train 2,429 · validate 600 · holdout 1,393 · `test_thinned` k 6 758 · ST155 `holdout_st` 123.**
+
+**Three read-outs for every arm**, all of record:
+
+- the **full holdout** (1,393) — comparable to every PsA number already published internally;
+- **`test_thinned` k 6** (758) — the de-duplicated subset, cluster-disjoint from thinned train. The full test
+  set is *not*: a test genome that is not its cluster's representative can have its representative in train
+  (`PROJECT_STATE.md` §3.11), so the full-holdout score still contains same-cluster, same-call pairs;
+- **ST155** (123) — a lineage held out of training whole. An arm leaning on lineage has nothing to lean on.
+
+**Primary metric AUROC**, threshold-free and comparable to everything of record. AUPRC, balanced accuracy,
+sensitivity and specificity are also reported, at a **validate-derived** Youden threshold —
+`compute_full_metrics` and `youden_threshold` in
+[`engine/finetune/metrics.py`](../../engine/finetune/metrics.py) already produce all of them. ⚠ Balanced
+accuracy is **reported, never used to select**: it is an operating point, not the model, and a thinned
+training set shifts calibration without changing ranking (`PROJECT_STATE.md` §3.11 measured both moving in
+opposite directions).
+
+## 5. The gene sets
+
+| arm | node set | size |
+|---|---|--:|
+| `pool_gyra` | 1762 | 1 |
+| `pool_fq3` | 1762, 3116, 2204 (*gyrA*, *gyrB*, *parC*) | 3 |
+| `pool_top100` | the top 100 by train out-of-fold AUROC | 100 |
+| `pool_allgenes` | every gene the genome carries — the comparator, **Stage A only** | ~6,400 |
+
+**Selection.** The top 100 are ranked by `fit_one_segment_imputed` out-of-fold AUROC computed **on the k6
+train split alone**, with the holdout passed as `eval_ids` so it never participates. Selecting on train and
+reporting on holdout is clean. The train-OOF figure of an already-selected set is optimistic and is never
+quoted as a result.
+
+**The set is chosen once, on ESM, and reused unchanged in Stage B.** If Stage B re-selected on Bacformer it
+would be a different experiment and B could not be read against A. Selecting on Bacformer instead is a
+separate question — §13.2.
+
+⚠ **Arms (ii) and (iii) are not nested.** On ESM, *gyrB* ranks 4,344 of 7,724 and is nowhere near the top-100
+cut, so `pool_top100` **excludes a gene `pool_fq3` deliberately includes**. Say so whenever they are compared.
+See §10.
+
+**The top-100 band is flat.** From the same per-node CSV, ranked by train-OOF AUROC: rank 1 = 0.8442, rank 2 =
+0.7680, rank 3 = 0.7339, **rank 100 = 0.7006** — 98 of the top 100 inside a 0.033-wide band. Prevalence across
+the 100: min 0.755, median 0.987, **42 of 100 core (> 0.99)**. Two consequences, to be tested rather than
+assumed:
+
+1. A plain mean over 100 genes still weights *gyrA* at **1/100**. That is ~64× its weight in the 6,400-gene
+   mean, but `pool_top100` may still score below `pool_gyra`. If it does, that is the dilution hypothesis
+   confirming itself at a smaller *n*, not a failure of the approach.
+2. **58 of the top 100 are accessory**, so the absence rule below genuinely bites for `pool_top100`. It is
+   near-irrelevant for the other arms, whose genes are all > 0.99 prevalent.
+
+## 6. Absence, and the denominator
+
+For node set `S` and genome `g`, with `present(g) = S ∩ nodes(g)`:
+
+- **Primary — fixed denominator** (David's preference, 2026-12-16):
+  `mean = Σ_{n ∈ present(g)} v_n / |S|`. An absent gene contributes a zero vector and pulls the mean toward
+  the origin, so **presence/absence is encoded** alongside sequence variation.
+- **Secondary — present-only denominator**: `… / |present(g)|`. Sees sequence variance only and is blind to
+  presence. Run as a second row for `pool_top100`, the only arm where the two can differ materially.
+
+At `|S| = 1` the two coincide, except that an absent genome gets a zero vector rather than being dropped —
+which is the `impute_absent_zero` mode already of record as the ranking mode (David, 2026-12-11: *"for rank,
+really we have to do impute absent zero"*). The alternative of a mean-embedding donor for absent genomes was
+considered and rejected by him in that same turn.
+
+⚠ **Do not confuse this with the per-node screen's `carrier_only` mode**, which fits and scores each node on
+its own carrier population, so AUROCs are not comparable across nodes.
+
+## 7. Stage A mechanics
+
+**Ranking.** [`scripts/run_pa_node_linear_heads.sh`](scripts/run_pa_node_linear_heads.sh) `heads-all esm`
+with `HEADS_IMPUTE=1`, pointed at the k6 split directory. Its store, Nuna parquet, min-prevalence, folds and
+seed defaults are already the right ones.
+
+**Set means.** `engine/segment_amr_lr/node_set_mean_lr.py` — ⚠ **shared engine**, so a change there touches
+every organism. It takes a node-set spec (explicit ids, or top *N* from a ranking CSV), the Nuna parquet, the
+store directory, the split table and the denominator mode; builds one mean vector per genome through
+`NunaNodeLocator.records()` rather than opening `.pt` files a second way; and fits with the **pinned head,
+unchanged** — `LOGREG_KW` (`C=1`, lbfgs, L2, no class weights) plus `StandardScaler`, via `fit_one_segment` /
+`fit_score_step` in [`engine/segment_amr_lr/fit_lr.py`](../../engine/segment_amr_lr/fit_lr.py).
+
+Keeping the head pinned is the point: **only the feature set differs** between a single-node head, a set mean
+and the whole-genome mean, which is what makes the arms comparable to each other and to the catalogue heads of
+`fit_catalogue_call_heads.py`.
+
+Output: one row per (arm, denominator mode, read-out) with the full metric set, and a manifest recording the
+node ids, store path, store md5s, split md5 and git SHA.
+
+Driver: `scripts/run_pa_gene_subset_heads.sh`, stages `rank` / `heads` / `collect`, shaped on the existing
+node-head driver (pinned worktree, `EXPECT_SHA`, logs off `$HOME`).
+
+`pool_allgenes` is the same module with the node set = every node the genome carries. It costs nothing extra
+and is **not optional**: without it there is no frozen whole-genome reference to say a subset beat the mean.
+
+## 8. Stage B mechanics — separating the pooling mask from the attention mask
+
+Bacformer's `BacformerGenomeClassificationHead` is:
+
+```python
+x = einsum("ijk,ij->ik", features, padding_mask) / padding_mask.sum(1).unsqueeze(1)   # mask-normalised mean
+x = self.norm(x)        # LayerNorm
+x = self.dropout(x)
+x = self.out_proj(x)    # Linear -> 1 logit
+```
+
+and `BacformerLargeForGenomeClassification.forward` passes **the same `attention_mask`** to the encoder and to
+that head. One tensor does both jobs: it masks attention *and* weights the pool. **Separating them is the
+whole change.**
+
+`engine/finetune/pooled_subset_model.py` — ⚠ **shared engine** — subclasses the stock model with
+`forward(..., pool_mask=None)`: the encoder is called with the **full** `attention_mask`, then
+`self.classifier(last_hidden_state, pool_mask)`. Loss handling is untouched
+(`problem_type="binary_classification"`).
+
+- **Empty-mask guard.** A genome carrying none of the selected nodes gives `pool_mask.sum() == 0`, a divide by
+  zero, and a NaN that poisons the run. Clamp the denominator to ≥ 1 so the pooled vector is exactly 0;
+  `LayerNorm(0)` is well defined and yields the head's bias — a consistent "absent" representation and the
+  direct analogue of §6's zero imputation. At *gyrA*'s 0.998 prevalence this fires on roughly 5 of 2,429 train
+  genomes: rare enough to go unnoticed, frequent enough to matter.
+- **Dataset.** `LabelInjectingFileDataset` ([`engine/finetune/datasets.py`](../../engine/finetune/datasets.py))
+  attaches `pool_mask` from `NunaAssignments.node_ids(sample)` against the selected set. `collate_fn` in
+  [`engine/finetune/finetune_amr.py`](../../engine/finetune/finetune_amr.py) pads it with `0.0`, the pattern
+  the surprisal `panel` key already uses.
+- **Alignment guard, per genome.** Assert the assignment's node count equals the `.pt`'s real-protein row
+  count, reusing `real_protein_indices` / `real_protein_rows` from
+  [`engine/embedding/protein_pooling.py`](../../engine/embedding/protein_pooling.py), which already carry the
+  "off by an injected CLS" length guard. One mismatched genome silently shifts the mask.
+- **CLI.** `finetune_amr --nuna-parquet … --pool-nodes <ids | ranking.csv:N>`, refusing to run unless
+  `--embeddings-dir` is the with-pseudogenes store (§9.1), and recording the node ids in `results.json`.
+
+Arms `pool_gyra`, `pool_fq3`, `pool_top100`, all on the same store, split table and stopping rule, so **only
+the pooled gene set differs between them** — and each is read against its own Stage A arm.
+
+**Stage A smoke → Stage B overfit → Stage C**, per root `CLAUDE.md` §0.2. ⚠ The new `pool_mask` path needs its
+own smoke: a smoke that passes on the stock path proves nothing about it. GPU sizing and the account cap are
+in `PROJECT_STATE.md` §5 and the active cluster's doc — read that before tuning any `#SBATCH` directive.
+
+## 9. Traps
+
+**9.1 The store mismatch — a silent row misalignment.** Nuna's `flat_index` for PsA is defined on
+`$AMR/processed/esm_with_pseudogenes` (the pseudogene-inclusive build added **128,697 pseudogene CDS** across
+9,044 genomes — `PROJECT_STATE.md` §3.9), while the thinned fine-tune reads `$AMR/processed/esm`, built
+**without** them (`ESM=$P/esm` in [`scripts/train_pa_thinned_models.sh`](scripts/train_pa_thinned_models.sh)).
+A pseudogene anywhere in a genome shifts every later protein's flat index. **Every arm here reads
+`esm_with_pseudogenes`.** Read the wrong store and each node picks up a neighbouring gene's vector, with no
+error anywhere.
+
+**9.2 The whole-genome fine-tune of record is not a clean comparator.** The k6 binary model's 0.8156 differs
+from these arms in **store** (no pseudogenes) *and* **stopping rule** (it predates the 12-epoch patience of
+`PROJECT_STATE.md` §3.11). A matched whole-genome re-train on the pseudogene store would settle both and is
+**deferred to publication** (David, 2026-12-16: *"The model with pseudogenes included will be almost identical
+to current random set. For publication we should do this, but not as part of initial model development."*).
+Until it exists: **0.8156 is a rough reference, never an attribution** — a difference against it cannot be
+assigned to the gene subset. Stage A, arm for arm, is the comparator that can.
+
+**9.3 Restricting the pooling does not prevent a lineage shortcut.** The encoder keeps full attention, so
+*gyrA*'s output token can read lineage-marking neighbours. The frozen-Bacformer evidence says this happens:
+the 19-of-20 locus clustering in §1, and *gyrB* gaining +0.158 on context alone. **A `pool_gyra` fine-tune's
+*gyrA* token is not "*gyrA* alone".** This is the central interpretive caveat for Stage B. The read-outs that
+can see it are `test_thinned`, ST155, and Stage B against Stage A.
+
+**9.4 Naming.** `PROJECT_STATE.md` §3.11 already uses *arm i / ii / iii* for its three species cohorts
+(PsA-only, Pseudomonadales, three-order). These arms are named for what they pool — `pool_gyra`, `pool_fq3`,
+`pool_top100`, `pool_allgenes` — and never "arm i" in a path, a job name or a table.
+
+## 10. Limitation — *gyrB* is invisible to the ESM screen
+
+*gyrB* is usually thought of as a causal fluoroquinolone driver. A data-driven top-100 selection does not pick
+it up. Ranks from the per-node CSVs of §1 (the unthinned screen):
+
+| store | *gyrA* (1762) | *parC* (2204) | *gyrB* (3116) | rank-100 cut, train OOF |
+|---|--:|--:|--:|--:|
+| ESM-C | rank 1 · 0.8442 | rank 2 · 0.7680 | **rank 4,344** · 0.5564 | 0.7006 |
+| frozen Bacformer | rank 1 · 0.8329 | rank 13 · 0.7530 | **rank 123** · 0.7142 | 0.7152 |
+
+- **On ESM, *gyrB* is near chance** — rank 4,344 of 7,724. Hence §5's non-nesting warning.
+- **On frozen Bacformer it misses the cut by 0.0010**, after gaining **+0.158** over ESM: the largest ESM →
+  Bacformer move of the three determinants, and the only positive one.
+- ⚠ Whether that gain is *gyrB* itself becoming readable in genomic context, or its PA0001–PA0005
+  replication-gene neighbourhood bleeding in through the measured locus effect of §1, **is not resolved and
+  must not be asserted either way.**
+
+**This needs addressing** (David, 2026-12-16). A determinant a screen cannot see is a limit on every
+selection-driven arm, not only this one. The follow-up is §13.2.
+
+## 11. Verification gates
+
+Nothing downstream is trusted until these pass.
+
+1. **End-to-end regression against a known number.** `pool_gyra` through the *new* set-mean module on the
+   **unthinned** v2 splits must reproduce **0.8423** holdout AUROC exactly. One test exercising the store, the
+   Nuna index, the node→row mapping and the pinned head together.
+2. **All-ones pooling equivalence.** With `pool_mask == attention_mask`, the subclass's logits must equal the
+   stock `BacformerLargeForGenomeClassification`'s **bit for bit** on the same input. If they differ, the
+   wrapper is wrong.
+3. **Empty-mask finiteness.** `pool_mask` all zeros → a finite logit equal to `out_proj(LayerNorm(0))`, no
+   NaN, finite gradient.
+4. **Split-reader gate.** `load_splits` on the k6 ciprofloxacin table returns the §4 counts. If train is not
+   2,429, stop and resolve before anything else.
+5. **Row alignment.** On ≥ 20 random genomes, the Nuna node count equals the `.pt`'s real-protein row count,
+   and node 1762's vector drawn through the Stage B mask equals the one `NunaNodeLocator.records()` returns.
+
+Unit tests under `tests/engine/`: the empty-mask guard, the all-ones equivalence, fixed-vs-present
+denominator, and a `pool_mask` surviving `collate_fn` padding in a mixed-length batch.
+
+## 12. Variants available but not run by default
+
+- **(b) Balanced accuracy as a *selection* metric.** It is reported for every arm already (§4). Using it to
+  select a checkpoint (HF `metric_for_best_model`) changes the estimator and needs its own decision.
+- **(c) LayerNorm before the linear head.** Bacformer's head already does `LayerNorm(mean) → Linear` (§8),
+  while the pinned LR head does per-feature `StandardScaler` on train statistics. Both normalise, differently:
+  per sample across dimensions, against per dimension across samples. A LayerNorm-head variant of the Stage A
+  arms is the exact match if wanted.
+- **(d) Centring ± whitening of the ESM vectors.** Centring is **already in** the pinned head via
+  `StandardScaler`. Whitening — the full 960 × 960 covariance, ZCA or PCA — is the genuinely new part and is
+  cheap at this dimension.
+
+**On the frozen mean of three being a strange object.** Averaging three unrelated protein families blends
+unrelated directions in ESM space and attenuates each gene by 1/3; with *gyrB* at 0.5753 on ESM, `pool_fq3`
+may well score below `pool_gyra`. It is kept because it is cheap to compute and trivial to fit — and because
+**Stage A → Stage B on that arm is the sharpest single contrast here** (David, 2026-12-16: *"in the finetune
+we hope it will not. That is the point of FT."*). If fine-tuning can make a pooled mean of three informative
+where the frozen mean is not, that is the fine-tune earning its keep, measured directly.
+
+## 13. Open directions
+
+Each comes **after** this method has been shown to work at all.
+
+**13.1 Concatenate instead of pooling a mean** (David, 2026-12-16: *"a separate and very interesting idea …
+It may perform better than taking the mean."*). A mean attenuates each gene by 1/|S|; a concatenation keeps
+each gene's variation separable. Shapes: `pool_fq3` → 3 × 960 = 2,880 features against ~2,429 train genomes;
+`pool_top100` → 100 × 960 = **96,000**, p/n ≈ 40. So it needs a penalised estimator with **gene-level
+groups**, not the pinned `C=1` head — the natural fit being [`gene_array_lasso`](../../gene_array_lasso/) and
+its verified skglm sparse-group-lasso stack, one group per node, 960 dimensions per group. ⚠ That estimator is
+a decision to take deliberately. It has **no Stage B counterpart**: Bacformer's genome head pools, it does not
+concatenate, so this is a frozen-embedding experiment or it needs its own head design.
+
+**13.2 Select on Bacformer rather than ESM, and score the selection against the catalogues** (David,
+2026-12-16: *"Bacformer embeddings see the top hits well and also see some of the interactions better than
+ESM."*). §10's *gyrB* result is the prompt. The question: does a top-*N* chosen on frozen Bacformer recover
+more known causal elements than the same *N* chosen on ESM, at *N* = 100 and larger (500 was raised)? **The
+read-out is catalogue recall, not AUROC** — how much of the drug's catalogue lands inside the selected *N*,
+per store, per *N*. That is what says whether the selection step drops known biology before the model sees it.
+Inputs exist: ARDaP via [`ardap_variant_groups.py`](ardap_variant_groups.py) and `ardap_hit_tags.parquet`;
+CARD via `paeruginosa_cabbage_v2/card_rgi/rgi_calls.parquet` and
+[`engine/ref_catalogues/card_rgi_ceiling.py`](../../engine/ref_catalogues/card_rgi_ceiling.py); both frozen
+rankings are written.
+
+⚠ **A Bacformer-selected set may not be a set of genes.** Given the locus clustering of §1, higher recall
+could mean it sees the gene, or that it sees the neighbourhood and sweeps the gene in. Recall alone cannot
+separate those.
+
+**13.3 The join is the weak point, and on PsA it cannot be fixed — so screen more than one organism** (David,
+2026-12-16: *"This is a limitation of ARDaP. It can't be avoided on PsA. But means we should also use CARD on
+Kp AMR, TbProfiler on Tb AMR. That allows us to better assess how we are choosing."*).
+
+A catalogue names a *gene*; a ranking names a *node*. The existing route is the PAO1 coordinate map of §2.
+**Determinants with no PAO1 CDS — acquired genes on plasmids and integrons — do not join at all**, so a
+PsA-only recall figure is biased toward chromosomal genes and cannot be de-biased on PsA.
+
+| organism | catalogue | what it adds |
+|---|---|---|
+| PsA | ARDaP, with CARD/RGI beside it | the fluoroquinolone case this document starts from |
+| **Kp** | **CARD**, Kleborate as comparator | **the acquired, plasmid-borne determinants PsA's join cannot reach** — carbapenemases, ESBLs, aminoglycoside-modifying enzymes |
+| TB | TB-Profiler / WHO v2 | the opposite extreme — an almost purely chromosomal-SNP catalogue against a clean H37Rv join |
+
+- **Kp is the leg that tests the gap**, and CARD is already its ceiling of record with Kleborate as
+  comparator, so the comparator question is settled before the screen starts. A practical bonus: Nuna's
+  kp-71k reads the Kp protein store built *without* pseudogenes — the same store the Kp AST models use — so
+  §9.1 does not apply there.
+- **TB needs a Nuna build first**, and is heavily lineage-confounded: the precedent of record is the TB
+  mini-set at 0.977 collapsing to 0.574 once its clonal marker was removed. Any TB recall figure needs a
+  within-lineage control before it means anything.
+
+**13.4 Cross-species prediction** of PsA with *A. baumannii* / Pseudomonadota / Enterobacterales, and **13.5
+adding samples back** — whether the cohort needs to stay thinned at all.
