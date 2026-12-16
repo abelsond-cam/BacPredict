@@ -393,6 +393,41 @@ both sides of the comparison:
   §13.1, not this; at two or three genes an L2 head with a selected penalty is well posed and keeps the arms
   on one estimator.
 
+#### 10.2 The presence/absence comparator — what a one-hot of the catalogue can and cannot represent
+
+David, 2026-12-16: *"what I was thinking of, in 'interaction' was … one hot encoded mutations of gyrA, gyrB,
+parC from ARDaP. The concatenated vector of these can 'interact' in a presence absence state, but they can't
+interact in the way ESM embeddings can … They don't capture the particular changes in the structure. So the
+question is, does the use of ESM in mean = concat help to capture this, vs a presence/absence model."*
+
+**The arm.** One column per `gene:variant` ARDaP tags for the drug, restricted to the ESM arms' own gene set;
+a genome's cell is 1 where ARDaP tagged that exact call. `--interactions` adds one column per **pair** of
+calls, 1 where a genome carries both — the only interaction a presence/absence model can express.
+[`fit_catalogue_onehot_arms.py`](fit_catalogue_onehot_arms.py) borrows the ESM arms' shape rather than
+[`fit_catalogue_call_heads.py`](fit_catalogue_call_heads.py)'s: the same `READOUTS`, the same
+`fit_score_step`, the same output columns, so the two tables concatenate and a paired bootstrap runs across
+them on the same genomes.
+
+**Three things that keep it honest.**
+
+1. **No missing values, and none imputed** — every genome gets a row and an untagged genome is zeros. That is
+   sound **only** because ARDaP called every genome of the cohort; `assert_every_genome_was_called` checks it
+   against the calls table and refuses otherwise. A zero row for a genome ARDaP never ran on would be a
+   missing value wearing the costume of a negative.
+2. **The gene set is the ESM arms' gene set**, so the acquired FQ determinants (`aac(6')-Ib-cr`, the *qnr*
+   family) are excluded: they are gene presence, not a change within *gyrA* / *gyrB* / *parC*, and no ESM arm
+   sees them either. This handicaps the one-hot arm against the whole-catalogue head of record, by design.
+3. **The penalty is selected on validate**, because an interaction arm is several times wider than its base
+   arm and a fixed `C` would confound width with representation.
+
+⚠ **What it does not fix, and what that costs an interpretation.** ARDaP files an off-catalogue change as
+`natural_variation`, which never reaches the tag table, so a zero means *no catalogued change*, not *no
+change* — while the ESM vector sees the residue whatever the catalogue thinks of it. **That asymmetry is the
+experiment, not a flaw in it**, but it is the reason a win for ESM cannot by itself be read as "embeddings
+represent structure": seeing an uncatalogued variant at all explains it just as well, and so does *gyrB*
+sequence marking lineage. The results are in `PROJECT_STATE.md` §3.11; the three candidate explanations are
+separated by §13.4's explicit product terms on ESM principal components, not by this arm.
+
 **Where an interaction genuinely *can* live: Stage B.** Bacformer's attention makes *gyrA*'s output row a function
 of *gyrB*'s input row — a real interaction, computed **before** anything is pooled. That is the one place in this
 plan where the conformational hypothesis is representable at all. Two things follow:

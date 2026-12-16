@@ -1,5 +1,7 @@
 # BacPredict — project state
 
+> **2026-12-16 @ this commit (`run-on-codon`) — §3.11's ARDaP one-hot arms only**: the eight AUROCs read in session from each arm's own CSV, the call columns and per-call carrier counts from each `*_manifest.json`, and the per-gene coverage recomputed in session from `catalogue_call_matrix` over the k6 universe read through `load_splits`. ARDaP coverage was checked against `ardap_calls.parquet`: **all 4,545 universe genomes were called**, so an untagged genome is a no-hit and its zero row is a negative, not a missing value — the arm refuses to run otherwise. Every bootstrap was computed in session with `paired_arm_bootstrap`, which asserts the two arms scored the same genomes with the same labels before resampling. BLAS threads pinned to 1 for every job here and for the concat arms they are set against. **Not independently re-verified by a second agent.** Nothing else re-verified.
+>
 > **2026-12-16 @ this commit (`run-on-codon`) — §3.11's concatenation arms only**: the four AUROCs read in session from each arm's own `*_set_mean_lr_ciprofloxacin.csv`, and the selected `C` from the `c` / `c_selected_on` columns the same files carry. The paired bootstrap was computed in session from the arms' `*_set_mean_scores_ciprofloxacin.npz` — 2,000 resamples of the genome index, the same genomes for both arms of each pair, asserted equal by sample id and by label before resampling. BLAS threads were pinned to 1 for all four jobs, so the comparison does not inherit the ±0.001 thread spread recorded below; the pinned-`C` arms it is set against were **not** re-run under that pinning, so the 0.8775 → 0.8832 comparison carries that spread. **Not independently re-verified by a second agent.** Nothing else re-verified.
 >
 > **2026-12-16 @ this commit (`run-on-codon`) — §3.11's Stage A gene-subset arm only**: every AUROC read in session from the arms' own collected CSV and cross-checked against each arm's `*_manifest.json` (node ids, store path, split-table md5, ranking md5, git sha) and its `*_scores_*.npz`; the holdout AUROC of `pool_gyra` recomputed from that npz and matched the CSV to every digit. Split sizes read through `load_splits` on the k6 table itself and matched §3.11's recorded counts exactly (train 2,429 · validate 600 · holdout 1,393 · `test_thinned` 758 · ST155 123). The per-node ranking's ranks and prevalences computed in session from the ranking CSV. **The thread-count finding is a measurement, not an inference**: one fit varied only by `threadpool_limits` over 1/2/4/8 threads, after float32-vs-float64 and universe composition were each tested and returned bit-identical probabilities. **Not independently re-verified by a second agent**, and the Phase 1c fine-tune AUROCs quoted beside the arms are the existing records, not re-measured. Nothing else re-verified.
@@ -7608,6 +7610,60 @@ thread** (0.8422949 against the screen's 0.8422894 — the chain from store to N
 verified); the Stage A differences above are 3–9 pp, 30–90× the noise; but **a per-node ranking's order near the
 rank-100 cut is not reproducible across thread counts**, because ranks 3–100 span only 0.068. No fix applied —
 pinning threads or tightening `tol` is a decision for David.
+
+**ESM beats the catalogue's own calls on the same three genes — and all of the advantage is *gyrB*.**
+David, 2026-12-16: *"does the use of ESM in mean = concat help to capture this, vs a presence/absence
+model."* The comparator is ARDaP's calls for the **same genes**, one-hot, through the **same** head and
+the **same** three read-outs, with the penalty selected on validate as the ESM concat arms' is
+(`apps/pa/fit_catalogue_onehot_arms.py`; jobs 57813013–57813017 and 57816283 @ `19a1572`/`9219ef2`, 4 s–1 m each).
+Read from `…/sketchlib_prune_k6/gene_subset_heads/onehot_*_catalogue_onehot_ciprofloxacin.csv` and
+`pool_gyra_selc_set_mean_lr_ciprofloxacin.csv`. The acquired FQ determinants (`aac(6')-Ib-cr`, the *qnr*
+family) are **excluded by design** — they are gene presence, not a change within these three genes, and no
+ESM arm sees them either.
+
+| arm | representation | features | holdout (1,393) | `test_thinned` (758) | ST155 (123) |
+|---|---|--:|--:|--:|--:|
+| `onehot_gyra` | 9 ARDaP calls | 9 | 0.8480 | 0.8282 | 0.8971 |
+| `pool_gyra_selc` | ESM *gyrA* | 960 | 0.8452 | 0.8305 | 0.9052 |
+| `onehot_gyra_gyrb` | 12 calls | 12 | 0.8611 | 0.8395 | 0.9016 |
+| `onehot_gyra_gyrb_x` | + all 12 pairwise products | 24 | 0.8611 | 0.8395 | 0.9061 |
+| `concat_gyra_gyrb` | ESM *gyrA*+*gyrB* | 1,920 | **0.8846** | **0.8711** | **0.9285** |
+| `onehot_fq3` | 15 calls | 15 | 0.8648 | 0.8447 | 0.8970 |
+| `onehot_fq3_x` | + all 27 realised products | 42 | 0.8642 | 0.8436 | 0.8922 |
+| `concat_fq3` | ESM *gyrA*+*gyrB*+*parC* | 2,880 | 0.8836 | 0.8725 | 0.9118 |
+
+**Paired bootstrap, 2,000 resamples of the same genomes** (`engine/segment_amr_lr/paired_arm_bootstrap.py`,
+computed in session):
+
+| comparison | holdout | `test_thinned` | ST155 |
+|---|---|---|---|
+| ESM − one-hot, *gyrA* only | −0.0028 [−0.0127, +0.0068] | +0.0023 [−0.0126, +0.0171] | +0.0081 [−0.0125, +0.0298] |
+| ESM − one-hot, *gyrA*+*gyrB* | **+0.0235 [+0.0123, +0.0345]** | **+0.0316 [+0.0145, +0.0480]** | +0.0269 [−0.0000, +0.0574] |
+| ESM − one-hot, three genes | **+0.0188 [+0.0066, +0.0316]** | **+0.0278 [+0.0106, +0.0453]** | +0.0148 [−0.0141, +0.0447] |
+| one-hot: pairwise products − calls alone, *gyrA*+*gyrB* | **0.0000 [0.0000, 0.0000]** | **0.0000 [0.0000, 0.0000]** | +0.0045 [−0.0049, +0.0189] |
+| one-hot: pairwise products − calls alone, three genes | −0.0006 [−0.0021, +0.0003] | −0.0011 [−0.0036, +0.0002] | −0.0048 [−0.0190, +0.0045] |
+
+**Three findings, and they are measurements.**
+
+1. **On *gyrA* alone the two representations are indistinguishable.** 960 ESM dimensions do no better
+   than nine catalogued calls, on every read-out. Where the catalogue describes a gene well — *gyrA*'s
+   Thr83Ile alone is carried by 1,945 of 4,545 genomes — the embedding adds nothing measurable.
+2. **The whole ESM advantage arrives with *gyrB*.** The gain from adding *gyrB* to *gyrA*, bootstrapped
+   within each representation: **ESM +0.0394 [+0.0235, +0.0553]** holdout (+0.0406 `test_thinned`) against
+   **one-hot +0.0131 [+0.0081, +0.0184]** (+0.0113). Both are real; the intervals do not overlap.
+3. **Presence/absence interaction buys nothing.** Adding every pairwise product of the calls changes the
+   *gyrA*+*gyrB* arm by **exactly zero** on both large read-outs — the fit is unchanged — and makes the
+   three-gene arm very slightly worse. So the one kind of interaction a one-hot model *can* express is not
+   what is missing from it.
+
+**Catalogue coverage of the k6 universe, which is the obvious candidate and is not yet tested as a cause:**
+*gyrA* 9 call columns / 2,092 genomes (46.0 %); ***gyrB* 3 call columns / 151 genomes (3.3 %)**; *parC* 3 /
+1,367 (30.1 %); any of the three, 2,170 (47.7 %). 727 resistant genomes carry no call in any of the three.
+⚠ **No mechanism is claimed here.** An ESM vector of *gyrB* sees all 4,545 genomes' residues whatever the
+catalogue thinks of them, so a win is equally consistent with uncatalogued variation, with *gyrB* sequence
+marking lineage, and with the embedding representing the structural consequence of a change. The ST155
+read-out speaks a little against the lineage reading — ESM still leads inside one clone — but at n = 123.
+§13.4's explicit product terms on ESM principal components are what separate the first from the third.
 
 **In flight (2026-12-16 20:16) — Stage C of the gene-subset arm, four pooling-masked fine-tunes.** Submitted
 from `/nfs/research/jlees/abelson/hpc_work/worktrees/bacpredict-8df38a8` with
