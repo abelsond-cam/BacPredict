@@ -99,7 +99,9 @@ HERE=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 PY="$HERE/.venv/bin/python"
 export PYTHONPATH="$HERE/src${PYTHONPATH:+:$PYTHONPATH}"
 P=$ROOT/processed
-ESM=$P/esm
+# The gene-subset arm reads esm_with_pseudogenes, the store Nuna's flat index is defined on; every other arm
+# reads $P/esm. Overridable rather than forked so the two share one chain, one resume rule and one set of guards.
+ESM=${PA_TRAIN_ESM:-$P/esm}
 ARRAY=src/bacpredict/engine/finetune/scripts/finetune_amr_array.sh
 # the comparators' base model, pinned: an unpinned load takes whatever refs/main points at on the day
 MODEL_REVISION=84f85c37a05e55559142b842c1569e265183b554
@@ -179,7 +181,14 @@ SMOKE_DRUG=${SMOKE_DRUG:-meropenem}
 SMOKE_K=${SMOKE_K:-4}
 
 arm_dir() {  # the models directory name of a model type
-    case $1 in binary) echo binary ;; mic) echo censored_interval ;; *) echo "unknown model type $1" >&2; exit 2 ;; esac
+    # Which genes the head pools is part of what defines a run, exactly as the stopping rule is (below), so it is
+    # part of the path: without POOL_ARM a gene-subset run would be written over the whole-genome comparator it is
+    # meant to be measured against. Set by apps/pa/scripts/train_pa_gene_subset_models.sh; empty everywhere else.
+    case $1 in
+    binary) echo "binary${POOL_ARM:+_$POOL_ARM}" ;;
+    mic)    echo "censored_interval${POOL_ARM:+_$POOL_ARM}" ;;
+    *) echo "unknown model type $1" >&2; exit 2 ;;
+    esac
 }
 splits_of() { echo "$T/sketchlib_prune_k$1/splits$SPLIT_SUFFIX"; }
 # ⚠ THE STOPPING RULE IS PART OF WHAT DEFINES A RUN, so it is part of the path. Without this, arm i's 12-epoch
@@ -301,6 +310,9 @@ sys.exit(0 if w >= h * 1.25 else 1)"; then
     # OUT_ROOT and DRUGS first and each followed by a comma: live_jobs_for matches on exactly that
     exports="ALL,OUT_ROOT=$out_root,DRUGS=$drug,RESUME=1,REPO=$HERE,EXPECT_SHA=$sha,SPLIT_DIR=$s,SPLIT_MANIFEST_MD5=$md5"
     exports+=",EMBEDDINGS_DIR=$ESM,LOG_ROOT=$LOGS,MODEL_REVISION=$MODEL_REVISION,REQUIRE_ALL_EMBEDDINGS=1,HF_HUB_OFFLINE=1"
+    # The gene-subset arm (apps/pa/scripts/train_pa_gene_subset_models.sh). Absent, nothing changes and the head
+    # pools the genome mean exactly as before.
+    [[ -n ${POOL_NODES:-} ]] && exports+=",NUNA_PARQUET=$NUNA_PARQUET,POOL_NODES=$POOL_NODES"
     # the smoke: 10 genomes, and patience off (on train = validate the AUROC saturates within a few epochs)
     exports+=",NUM_WORKERS=$CORES,$(recipe "$type" "$s/${drug}_split.csv" "${smoke:+1000}")${smoke:+,N_SAMPLES=10}"
     if [[ $STOPPING == epoch12 && -z $smoke ]]; then

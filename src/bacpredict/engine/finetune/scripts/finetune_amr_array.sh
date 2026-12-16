@@ -28,6 +28,12 @@
 #   MIC_SIGMA_LR    optional: learning rate for the drug's log sigma alone (MIC_OBJECTIVE=censored)
 #   MIC_SIGMA       optional: the fixed sigma in doubling dilutions; default is the assay scale
 #   EXTRA_HOLDOUTS  splits scored beside the holdout (default holdout_st; set it empty for the holdout only)
+#   NUNA_PARQUET    optional, with POOL_NODES: the Nuna assignment table the pool mask is built from. It must have
+#                   been built on EMBEDDINGS_DIR's store - the shared flat protein index is the only thing tying a
+#                   node to a row, and a mismatched store pools neighbouring genes without erroring anywhere.
+#   POOL_NODES      optional: pool the genome head over only these Nuna nodes instead of every protein, as node ids
+#                   ("1762 3116 2204") or the top N of a ranking ("<per_node_lr_<drug>.csv>:100"). The encoder keeps
+#                   the full attention mask. apps/pa/gene_subset_prediction_methods.md.
 #   EVAL_EVERY_EPOCH  optional, set non-empty: evaluate and checkpoint once per EPOCH, so PATIENCE counts epochs
 #                   rather than evaluations in an EVAL_STEPS window (David, 2026-12-15: early stopping is 12
 #                   epochs). EVAL_STEPS is then unused. ⚠ A CHAIN IS UNSAFE WITH THIS SET unless one epoch fits
@@ -198,5 +204,6 @@ uv run --project "$REPO" --no-sync python -X faulthandler -m bacpredict.engine.f
     ${MIC_OBJECTIVE:+--mic-objective "$MIC_OBJECTIVE"} ${MIC_DIR:+--mic-table "$mic_table"} \
     ${MIC_CELLS:+--mic-cells "$MIC_CELLS"} ${MIC_SIGMA_LR:+--mic-sigma-lr "$MIC_SIGMA_LR"} \
     ${MIC_SIGMA:+--mic-sigma "$MIC_SIGMA"} ${resume:+--resume-from-checkpoint "$resume"} \
+    ${NUNA_PARQUET:+--nuna-parquet "$NUNA_PARQUET"} ${POOL_NODES:+--pool-nodes "$POOL_NODES"} \
     --extra-holdouts ${extra[@]+"${extra[@]}"}
 echo "[$(date -Is)] done"

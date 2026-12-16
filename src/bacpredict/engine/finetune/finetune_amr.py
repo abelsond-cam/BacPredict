@@ -57,6 +57,7 @@ from bacpredict.engine.finetune.checkpoints import tolerate_custom_problem_type
 from bacpredict.engine.finetune.datasets import (
     IntervalInjectingFileDataset,
     LabelInjectingFileDataset,
+    PoolMaskDataset,
 )
 from bacpredict.engine.finetune.metrics import (
     build_results_payload,
@@ -672,6 +673,8 @@ def run(
     mic_cells: str = "all",
     mic_sigma_lr: float = 0.0,
     mic_sigma: float | None = None,
+    nuna_parquet: str | None = None,
+    pool_nodes: str | None = None,
 ):
     """Fine-tune Bacformer on TB AMR data with dynamic label injection.
 
@@ -857,11 +860,43 @@ def run(
     print(f"Number of train samples (with '{drug}'): {len(train_ids)}")
     print(f"Number of validation samples: {len(val_ids)}")
 
+    # The gene-subset arm: the encoder still sees the whole genome, but the genome head will pool only
+    # these Nuna nodes. Resolved here, before anything is built, so a bad spec fails in seconds rather
+    # than after a model has been pulled. The selection comes from the SAME resolver the frozen Stage A
+    # arms use, so a Stage B arm pools exactly the node set its Stage A arm averaged.
+    pool_node_ids: list[int] | None = None
+    pool_selection: dict | None = None
+    node_ids_by_genome: dict | None = None
+    if (pool_nodes is None) != (nuna_parquet is None):
+        raise ValueError("--pool-nodes and --nuna-parquet go together: the node set is meaningless without "
+                         "the table that says which protein of each genome carries it")
+    if pool_nodes is not None:
+        from bacpredict.engine.embedding.nuna_assignments import load_nuna_assignments
+        from bacpredict.engine.finetune.pooled_subset_model import resolve_pool_nodes
+
+        pool_node_ids, pool_selection = resolve_pool_nodes(pool_nodes, drug)
+        print(f"Pooling {len(pool_node_ids)} Nuna node(s): {pool_selection}")
+        assignments = load_nuna_assignments(nuna_parquet)
+        node_ids_by_genome = assignments.node_ids_by_genome
+        print(f"Nuna assignments: {len(node_ids_by_genome)} genomes from {nuna_parquet}")
+        if assignments.excluded:
+            print(f"  {len(assignments.excluded)} genome(s) excluded for a broken flat index")
+
     def make_dataset(ids: list[str]):
-        """Build a label dataset: the MIC interval 4-vector for a MIC-loss arm, else the 0/1 label."""
-        if use_mic_loss:
-            return IntervalInjectingFileDataset(ids, embeddings_path, intervals, drug)
-        return LabelInjectingFileDataset(ids, embeddings_path, label_map, drug)
+        """Build a label dataset: the MIC interval 4-vector for a MIC-loss arm, else the 0/1 label.
+
+        A gene-subset arm wraps whichever of those it built, so train, validate and every holdout are
+        masked the same way by construction — a holdout scored without the mask would silently be the
+        whole-genome comparator wearing this arm's name.
+        """
+        base = (
+            IntervalInjectingFileDataset(ids, embeddings_path, intervals, drug)
+            if use_mic_loss
+            else LabelInjectingFileDataset(ids, embeddings_path, label_map, drug)
+        )
+        if node_ids_by_genome is None:
+            return base
+        return PoolMaskDataset(base, node_ids_by_genome, set(pool_node_ids))
 
     train_dataset = make_dataset(train_ids)
     val_dataset = make_dataset(val_ids)
@@ -895,7 +930,10 @@ def run(
     load_dtype = torch.bfloat16 if precision == "bf16" else torch.float32
     print(f"Load dtype (explicit, from --precision {precision}): {load_dtype}")
 
-    print("Pooling: mask-normalised mean (stock genome head)")
+    if pool_node_ids is None:
+        print("Pooling: mask-normalised mean (stock genome head)")
+    else:
+        print(f"Pooling: mean over {len(pool_node_ids)} selected Nuna node(s), not the genome mean")
     # --model-revision pins the hub revision. Nothing pinned it before, so a rerun silently took
     # whatever refs/main pointed at: the complete-genomes repo has three revisions whose
     # modeling_bacformer.py differ (aeb56c93 28 Apr, ab3a91a2 25 May, 84f85c37 11 Aug), and the
@@ -914,6 +952,16 @@ def run(
         dtype=load_dtype,
         **hub_kwargs,
     )
+    # The gene-subset arm, applied to whatever class from_pretrained actually resolved (the pinned hub
+    # revision's, not the installed package's). After this the model REFUSES a batch without a
+    # pool_mask, so a scoring path that forgot one fails loudly instead of quietly reporting the
+    # genome mean under this arm's name.
+    if pool_node_ids is not None:
+        from bacpredict.engine.finetune.pooled_subset_model import attach_pool_mask_head
+
+        attach_pool_mask_head(bacformer_model)
+        print(f"Pooling: {len(pool_node_ids)} selected Nuna node(s); encoder keeps the full attention mask")
+
     if freeze_encoder:
         for param in bacformer_model.bacformer.parameters():
             param.requires_grad = False
@@ -972,6 +1020,12 @@ def run(
         if "panel" in samples[0]:
             panel_list = [s["panel"].squeeze(0) for s in samples]
             batch["panel"] = pad_sequence(panel_list, batch_first=True, padding_value=0.0)
+        # A gene-subset arm's pool mask. 0.0 is the only safe pad: a padded row holds no protein, so
+        # it must never enter the pooled mean. (The model multiplies by attention_mask too, so this is
+        # belt and braces — but a mask that silently lengthened would be unfindable afterwards.)
+        if "pool_mask" in samples[0]:
+            pool_list = [s["pool_mask"].squeeze(0) for s in samples]
+            batch["pool_mask"] = pad_sequence(pool_list, batch_first=True, padding_value=0.0)
         return batch
 
     training_args_dict = {
@@ -1097,6 +1151,15 @@ def run(
         "warmup_proportion": warmup_proportion,
         "max_steps": max_steps,
     }
+    if pool_node_ids is not None:
+        # What this arm actually pooled. Without it a results.json records an AUROC against a model
+        # whose defining choice — which genes the head averaged — is nowhere in the file.
+        run_config["pool_nodes"] = {
+            "nuna_parquet": nuna_parquet,
+            "node_ids": list(pool_node_ids),
+            "n_nodes": len(pool_node_ids),
+            **(pool_selection or {}),
+        }
     if use_mic_loss and trainer.state.best_model_checkpoint:
         # load_best_model_at_end restores the weights of the best checkpoint but knows nothing about sigma,
         # so without this the reported training sigma would be the LAST step's, not the selected model's.
@@ -1275,6 +1338,16 @@ class ArgumentParser(Tap):
     """Learning rate for the drug's log sigma alone (--mic-objective censored). **0 = held fixed**, which is
     the default and what the experiment runs: mu and sigma are jointly non-identified by the bare R/S cells, so
     a free sigma marches off (measured: 1.18 -> 2.5e5 on PsA amikacin). See mic_trainer's module docstring."""
+    nuna_parquet: str | None = None
+    """Nuna assignment table (genome, flat protein index, node). Required by --pool-nodes, and must have been
+    built on the store --embeddings-dir points at: the shared flat index is the only thing tying a node to a
+    row, and a mismatched store silently pools neighbouring genes."""
+    pool_nodes: str | None = None
+    """Pool the genome head over ONLY these Nuna nodes, instead of every protein. The encoder keeps the full
+    attention mask, so each gene is still read in genomic context; only what the head averages changes.
+    Either explicit ids ("1762 3116 2204") or the top N of a per-node ranking ("<ranking.csv>:100"), by its
+    train out-of-fold column — the same resolver the frozen Stage A arms select with, so a Stage B arm pools
+    exactly the set its Stage A arm averaged. See apps/pa/gene_subset_prediction_methods.md."""
 
 
 def resolve_task_paths(
@@ -1320,6 +1393,8 @@ if __name__ == "__main__":
         embeddings_dir=embeddings_dir,
         output_dir=args.output_dir,
         ast_sheet_path=ast_sheet_path,
+        nuna_parquet=args.nuna_parquet,
+        pool_nodes=args.pool_nodes,
         task=args.task,
         lr=args.lr,
         batch_size=args.batch_size,

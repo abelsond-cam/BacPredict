@@ -203,3 +203,76 @@ class IntervalInjectingFileDataset(LabelInjectingFileDataset):
         sample = super().__getitem__(idx)
         sample["labels"] = torch.tensor(self.interval_map[self.sample_ids[idx]], dtype=torch.float32)
         return sample
+
+
+class PoolMaskDataset(torch.utils.data.Dataset):
+    """Wraps a label dataset and attaches the ``pool_mask`` a gene-subset arm pools over.
+
+    A decorator rather than a subclass, so it composes with whichever label dataset an arm already
+    uses — :class:`LabelInjectingFileDataset` for the binary arm,
+    :class:`IntervalInjectingFileDataset` for a censored-MIC one — without either having to know about
+    gene subsets. ``sample["pool_mask"]`` is ``[1, n_proteins]``, the same leading-1 shape as
+    ``protein_embeddings``, so ``collate_fn`` pads it exactly like the other per-protein tensors.
+
+    ⚠ **The guard is the point of this class.** The mask indexes the embedding store's rows by Nuna's
+    flat protein index, and nothing downstream can tell a misaligned mask from a correct one: the run
+    simply pools the wrong genes and reports a plausible AUROC. So a genome whose assignment length
+    disagrees with its stored protein count raises rather than being quietly truncated, and a genome
+    the Nuna table does not cover at all is refused when the dataset is built, not when it is read —
+    by which point a 20-hour job is already running.
+
+    Parameters
+    ----------
+    base : torch.utils.data.Dataset
+        The label dataset to wrap. Must expose ``sample_ids`` and return a dict holding
+        ``protein_embeddings``.
+    node_ids_by_genome : dict[str, numpy.ndarray]
+        Per genome, its Nuna node id per protein in flat protein order —
+        :attr:`~bacpredict.engine.embedding.nuna_assignments.NunaAssignments.node_ids_by_genome`.
+    selected_nodes : set[int]
+        The node ids to pool. Chosen by
+        :func:`~bacpredict.engine.segment_amr_lr.node_set_mean_lr.resolve_nodes`, the same function
+        the frozen Stage A arms select with.
+    """
+
+    def __init__(
+        self,
+        base: torch.utils.data.Dataset,
+        node_ids_by_genome: dict[str, np.ndarray],
+        selected_nodes: set[int],
+    ) -> None:
+        from bacpredict.engine.finetune.pooled_subset_model import build_pool_mask
+
+        self._build_pool_mask = build_pool_mask
+        self.base = base
+        self.sample_ids = list(base.sample_ids)
+        self.node_ids_by_genome = node_ids_by_genome
+        self.selected_nodes = frozenset(int(n) for n in selected_nodes)
+        if not self.selected_nodes:
+            raise ValueError("selected_nodes is empty: a pooled-subset arm must pool at least one node")
+
+        uncovered = [s for s in self.sample_ids if node_ids_by_genome.get(str(s)) is None]
+        if uncovered:
+            raise KeyError(
+                f"{len(uncovered)} of {len(self.sample_ids)} genomes have no Nuna assignment and so no "
+                f"pool mask could be built for them: {uncovered[:10]}. Check that the assignment table "
+                "covers this cohort and was built on the embedding store being read."
+            )
+
+    def __len__(self) -> int:
+        return len(self.base)
+
+    def __getitem__(self, idx: int) -> dict:
+        sample = self.base[idx]
+        sample_id = str(self.sample_ids[idx])
+        node_ids = self.node_ids_by_genome[sample_id]
+        n_proteins = sample["protein_embeddings"].shape[1]
+        if len(node_ids) != n_proteins:
+            raise ValueError(
+                f"Nuna/embedding flat-order mismatch for {sample_id}: the assignment covers "
+                f"{len(node_ids)} proteins but the embedding holds {n_proteins}. The mask would select "
+                "neighbouring genes. This is what reading the wrong protein store looks like — Nuna's "
+                "flat index is defined on the with-pseudogenes store."
+            )
+        sample["pool_mask"] = self._build_pool_mask(node_ids, self.selected_nodes).unsqueeze(0)
+        return sample
