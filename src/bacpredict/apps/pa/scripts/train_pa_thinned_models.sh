@@ -159,6 +159,12 @@ odds_band2) BAND_ARGS=(--odds-band 2) ;;
 balanced)   BAND_ARGS=() ;;
 *) echo "unknown BAND ${BAND} (odds_band2, balanced)"; exit 2 ;;
 esac
+# ⚠ SEED 0, not 1. Balancing drops genomes at random from the class a species holds in excess, so the seed picks
+# WHICH ones; the sizes and rates are the same at any seed. Every balanced table of record was written at seed 0 by
+# the band_sizing scripts (`split_manifest.json` says so for all four `*_embeddable` directories), and this driver's
+# hard-coded 1 silently produced a different draw of the same size -- 7,093 of arm iii ciprofloxacin's 45,902 train
+# genomes swapped for others. Matching the record matters more than the value: the arms must be drawn alike.
+BALANCE_SEED=${BALANCE_SEED:-0}
 # comparator: each model type's own step-based rule, read from its results.json -- what arm i was trained under.
 # epoch12: evaluate once an epoch, patience 12 epochs, 40-epoch schedule (David, 2026-12-15). One rule for both
 # model types and every cohort size, which is what makes arms comparable.
@@ -414,7 +420,7 @@ splits)
     if [[ -n ${NULL_SPLITS:-} ]]; then
         echo "=== the null: unthinned, balanced to PsA's rate -> $NULL_SPLITS"
         "$PY" -m bacpredict.engine.splits.balance_species_to_reference_rate --split-dir "$SOURCE" \
-            --reference paeruginosa --seed 1 --drugs "${SPLIT_DRUGS[@]}" "${BAND_ARGS[@]}" \
+            --reference paeruginosa --seed "$BALANCE_SEED" --drugs "${SPLIT_DRUGS[@]}" "${BAND_ARGS[@]}" \
             --out-dir "$NULL_SPLITS" ${OVERWRITE:+--overwrite}
     fi
     for k in "${K_LIST[@]}"; do
@@ -426,7 +432,7 @@ splits)
         if [[ -n ${BALANCE:-} ]]; then
             echo "=== k $k, balanced to thinned PsA's rate -> $(splits_of "$k")"
             "$PY" -m bacpredict.engine.splits.balance_species_to_reference_rate --split-dir "$thinned" \
-                --reference paeruginosa --seed 1 --drugs "${SPLIT_DRUGS[@]}" "${BAND_ARGS[@]}" \
+                --reference paeruginosa --seed "$BALANCE_SEED" --drugs "${SPLIT_DRUGS[@]}" "${BAND_ARGS[@]}" \
                 --out-dir "$(splits_of "$k")" ${OVERWRITE:+--overwrite}
         fi
     done
