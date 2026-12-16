@@ -1,5 +1,7 @@
 # BacPredict — project state
 
+> **2026-12-16 @ this commit (`run-on-codon`) — §3.11's Stage A gene-subset arm only**: every AUROC read in session from the arms' own collected CSV and cross-checked against each arm's `*_manifest.json` (node ids, store path, split-table md5, ranking md5, git sha) and its `*_scores_*.npz`; the holdout AUROC of `pool_gyra` recomputed from that npz and matched the CSV to every digit. Split sizes read through `load_splits` on the k6 table itself and matched §3.11's recorded counts exactly (train 2,429 · validate 600 · holdout 1,393 · `test_thinned` 758 · ST155 123). The per-node ranking's ranks and prevalences computed in session from the ranking CSV. **The thread-count finding is a measurement, not an inference**: one fit varied only by `threadpool_limits` over 1/2/4/8 threads, after float32-vs-float64 and universe composition were each tested and returned bit-identical probabilities. **Not independently re-verified by a second agent**, and the Phase 1c fine-tune AUROCs quoted beside the arms are the existing records, not re-measured. Nothing else re-verified.
+>
 > **2026-12-16 @ this commit (`run-on-codon`) — ciprofloxacin's three chains, and the GPU account scope only**: the account cap read from `sacctmgr show qos gpu_queues` (`MaxTRESPerAccount`) and its membership from `sacctmgr show assoc account=jlees`; the GPU inventory from `sinfo -p gpu -N`. Stage A/B states from `sacct`, and the loss, AUROC and resume lines from the `overfit` stage's own output, which greps link 2's log. Each running chain's train size, patience, evaluation cadence and pinned base revision read from its own log; the out_root and link ids from each `chain_jobs.txt`; arm i's untouched Phase 1c `results.json` from its mtime. The GPU-hour columns are the projections already of record, not measurements. **The measured step rates (2.92 and 3.76 s/it) are the first few steps of two runs, not a run average.** Nothing else re-verified.
 >
 > **2026-12-16 @ this commit (`run-on-codon`) — arm ii's banded tables and the two driver defects only**: the band defect found by reading the built table (Acinetobacter at PsA's rate to the decimal) and confirmed against the module's CLI; the seed defect found by comparing the driver's build with the scratch build of the same size and then read from `split_manifest.json` for all four `*_embeddable` directories. The fix verified by reproduction, not by inspection: at seed 0 the driver reproduces the seed-0 arm ii build byte-for-byte on all four drugs, and its balancer reproduces arm iii's four `splits_odds_band2_embeddable` tables byte-for-byte. `splits_before_balancing` compared with `cmp` against the existing `splits`. The species-only AUROCs computed in session from the tables themselves. `check-splits` run for all three arms. **Not independently re-verified by a second agent.** Nothing else re-verified.
@@ -7546,6 +7548,58 @@ unthinned source has 106–197 train rows that do).
 - Arms g and h are a different **cut**, not a different gene set in kind: 84 % of each genome's genes are ≥ 95 %-core,
   against 66 % at the 99 % cut, so the g/h pair is a more lopsided split of the same genes.
 
+**Numbers of record — Stage A of the gene-subset arm: pooling only the genes a Nuna screen selects.** The argument
+and mechanics are [`apps/pa/gene_subset_prediction_methods.md`](src/bacpredict/apps/pa/gene_subset_prediction_methods.md);
+this block is the measurement. Frozen ESM-C means over a chosen Nuna node set, through the pinned probe head
+(`segment_amr_lr/fit_lr.LOGREG_KW` — `StandardScaler` + `LogisticRegression(C=1, lbfgs, L2)`). No Bacformer, no GPU:
+only the feature set differs between the arms. Cohort PsA-only ciprofloxacin, k6-thinned; split table
+`$AMR/processed/thinned_random_holdout/psaonly/sketchlib_prune_k6/splits/ciprofloxacin_split.csv` (md5
+`648b8ce62097…`), read through `load_splits` — train 2,429 · validate 600 · holdout 1,393 · `test_thinned` 758 ·
+`holdout_st` (ST155) 123. Store `$AMR/processed/esm_with_pseudogenes`, the one Nuna's `flat_index` is defined on;
+assignments `paeruginosa_cabbage_v2/nuna/nuna_assignments_L7n00.parquet` — 4,545 genomes pooled, 0 unreadable,
+0 multi-copy. Read from
+`$AMR/processed/thinned_random_holdout/psaonly/sketchlib_prune_k6/gene_subset_heads/gene_subset_heads_ciprofloxacin.csv`
+(jobs 57555926–57555929 @ `373ad21`).
+
+| arm | genes pooled | holdout 1,393 | `test_thinned` 758 | ST155 123 |
+|---|---|--:|--:|--:|
+| `pool_gyra` | *gyrA* (node 1762) | 0.8372 | 0.8181 | 0.8795 |
+| `pool_fq3` | *gyrA*, *gyrB*, *parC* (1762, 3116, 2204) | **0.8763** | **0.8656** | 0.9143 |
+| `pool_top100`, zeros imputed | top 100, fixed denominator | 0.8441 | 0.8220 | **0.9325** |
+| `pool_top100`, present only | top 100, present denominator | 0.8404 | 0.8129 | 0.9267 |
+| `pool_allgenes` | every gene (~6,400) — the comparator | 0.7829 | 0.7477 | 0.5837 |
+
+AUROC. AUPRC and the validate-Youden balanced accuracy / sensitivity / specificity are columns of the same CSV.
+`pool_gyra` zero-imputes 10 holdout-universe genomes that lack node 1762; every other arm has `n_empty = 0`, and
+`pool_top100` carries a minimum of 38 and a median of 95 of its 100 nodes per genome. **No whole-genome GPU arm was
+run** (David, 2026-12-16: a matched with-pseudogenes re-train is *"a waste of GPU time … for publication we should do
+this, but not as part of initial model development"*), so the Phase 1c fine-tune AUROCs above
+(k6-thinned binary 0.8156 holdout / 0.8001 `test_thinned`) differ from these arms in **store and stopping rule as well
+as gene set** and cannot carry an attribution. `pool_allgenes` is the comparator that can: same store, same split,
+same head.
+
+**Numbers of record — the k6 per-node ESM ranking that defines the top 100.** Refitted on this cohort's **train**
+split alone, so the holdout never takes part in the selection. Read from
+`$AMR/processed/thinned_random_holdout/psaonly/sketchlib_prune_k6/linear_heads/ciprofloxacin/esm_imputed_zero/per_node_lr_ciprofloxacin.csv`
+(md5 `5035177c8cdf…`; job 57519253 @ `373ad21`, 24 min, MaxRSS 73 GB): 7,729 nodes fitted, zero-imputed. By the train
+out-of-fold column — *gyrA* (1762) **rank 1, 0.8244**; *parC* (2204) rank 2, 0.7381; ***gyrB* (3116) rank 3,783 of
+7,729, 0.5478**; the rank-100 cut is 0.6489. Top-100 prevalence: min 0.253, median 0.980, **26 of 100 above 0.99**.
+So the k6 top 100 is more accessory-heavy than the unthinned one (min 0.755, 42 of 100 core, §3.9), and **it excludes
+*gyrB*, which `pool_fq3` deliberately includes — the two arms are not nested.**
+
+**⚠ The pinned probe head is reproducible only to ~±0.001, and the variable is BLAS thread count.** Found while
+running verification gate 1 (re-run `pool_gyra` on the **unthinned** v2 splits; it must reproduce the §3.9 screen's
+0.84229). It returned 0.84318. One fit, one node, one split table, varying only `threadpool_limits` (job 57572212):
+**1 thread 0.8422949 · 2 threads 0.8414196 · 4 threads 0.8423282 · 8 threads 0.8431824** — a spread of 0.0018, and
+the 8-thread value is the arm job's to every digit. Precision (float32 vs float64) and universe composition were each
+tested and **refuted** as causes (jobs 57565808, 57568716: identical probabilities). The cause is that `lbfgs` stops
+on a gradient tolerance (`tol=1e-4`, reached at ~505–511 iterations, well short of `max_iter=2000`), and with 960
+correlated features the stopping point moves with floating-point reduction order. Consequences: **gate 1 passes at one
+thread** (0.8422949 against the screen's 0.8422894 — the chain from store to Nuna index to node→row mapping to head is
+verified); the Stage A differences above are 3–9 pp, 30–90× the noise; but **a per-node ranking's order near the
+rank-100 cut is not reproducible across thread counts**, because ranks 3–100 span only 0.068. No fix applied —
+pinning threads or tightening `tol` is a decision for David.
+
 **Owns.**
 - `engine/genomes/sketch_assemblies.py`, `engine/genomes/sketchlib/{pixi.toml,pixi.lock}`
 - `engine/genomes/stage_assemblies.py`
@@ -7556,6 +7610,8 @@ unthinned source has 106–197 train rows that do).
   `engine/finetune/scripts/finetune_amr_array.sh`
 - `apps/pa/scripts/{run_psa_genome_neighbours,train_pa_thinned_models}.sh`
 - `apps/pa/count_genomes_to_embed_per_arm.py`
+- `engine/segment_amr_lr/node_set_mean_lr.py` (⚠ shared engine), `apps/pa/scripts/run_pa_gene_subset_heads.sh`,
+  `apps/pa/gene_subset_prediction_methods.md`, and the `gene_subset_heads/` directory of each cohort it is run on
 - `$AMR/processed/psa_genome_neighbours/` (Nuna writes `bacformer_means/` into it),
   `$AMR/processed/{acinetobacter,enterobacterales,enterobacter,entero_minor,kpsc,salmonella,ecoli_shigella}_genome_neighbours/`,
   `$AMR/processed/thinned_random_holdout/`, and the assemblies it staged into `$AMR/raw/contigs/`
