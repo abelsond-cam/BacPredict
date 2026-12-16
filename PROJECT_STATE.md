@@ -1,5 +1,7 @@
 # BacPredict — project state
 
+> **2026-12-16 @ this commit (`run-on-codon`) — §3.11's GPU costing for the reduced programme only**: the train rows for all three arms re-read in session from the tables of record by header name, counting only `split=train`, `thinned_keep=1`, `ast_label ∈ {0,1}` — what `load_splits` passes the trainer; arm ii's from the banded build in `$HPC_WORK/armii_odds_band2/k6`, which is scratch and **not** adopted into the processed tree. Convergence epochs read in session from twelve `trainer_state.json` files across three MIC cohorts (`thinned_random_holdout/psaonly/sketchlib_prune_k6`, `psaonly_mic`, `pseudomonadales_random_holdout`), as `best_model_checkpoint` step ÷ `global_step/epoch`. The hours are arithmetic on the 4.101 s/step already of record. **The epoch projections (18 / 23 / 26) are not measured** — they are best-epoch extrapolation plus David's 12-epoch patience, and the 40-epoch ceiling column is what bounds them. The embedding shortfall (287 genomes, all of them batch 3) checked against the 129,386-file `processed/esm` store. Nothing else re-verified.
+>
 > **2026-12-15 @ this commit (`run-on-codon`) — §3.11's rate-band option, its twelve cohort sizes and the null arm's unembeddable genomes only**: all twelve banded tables rebuilt by the module itself and their sizes cross-checked in session against a separately written sizing script that reads the source tables and reimplements the rule from the definition. One independent verifier, given only the twenty-four source and output CSV paths and the rule in words — not the module, not the reported values — re-read every one with stdlib `csv` and returned **all twelve trainable train counts and all 84 per-species counts exactly as recorded**, and confirmed that nothing was added (0/12 subset failures), that only susceptible genomes were ever dropped (0/84 species lost both classes; `dropped_1 = 0` everywhere), and that the reference species and the holdout, `holdout_st` and validate splits are byte-for-byte untouched (0/48 and 0/36 differences). It **refuted** the band itself on 9 of 72 species tests, all below the lower edge by 5.1e-07 to 2.3e-04 — read in session as integer rounding, not a defect: the kept count is `round(n_R * (1-low)/low)`, so the achieved rate misses the edge by at most ~1/2n, and the largest shortfall is the smallest unit (Salmonella meropenem, n = 152, bound 1/304 = 3.3e-03). The strict rule has always rounded the same way. The verifier also established that the non-train splits of every arm-iii table contain paeruginosa rows only, which is assumption 4 of the plan confirmed from the artifacts. The missing-protein counts were read in session against the 130,100-file `processed/protein_sequences` store and `raw/contigs`. The GPU-hour figures are arithmetic on the 4.101 s/step already of record. Nothing else re-verified.
 >
 > **2026-12-15 @ this commit (`run-on-codon`) — §3.11's odds band, verified independently.** A `verifier` given
@@ -7216,6 +7218,82 @@ already the largest and dearest to train, and buys it in the form that most rest
 **Cost of the band of 3, had it been taken:** 63.0 → **70.0 GPU-hours an epoch** across the three arms, ≈2,550 →
 ≈2,830 GPU-hours for arm iii.
 
+**Decision of record (David, 2026-12-16): the training programme is cut to fit the GPU.** His words:
+*"We can't run null, k 4 and k 6. It is too much on the GPU."* · *"Agree, arm ii (PsA + Acinetobacter) should be
+balanced at odd 2 as well."* · *"I think to make it achievable we should focus on one of binary or mic models. Lets do
+the mic. And do k 6. And consider just doing two drugs first, rather than 4."* So:
+
+- **MIC interval only** (`censored_interval`); the binary arm is not trained on the thinned cohorts.
+- **k 6 only.** k 4 and the unthinned null are not trained. The ladder is therefore the four cohorts already on one
+  PsA holdout — PsA unthinned (trained) → PsA k 6 (trained) → **Pseudomonadales k 6 banded** → **full k 6 banded** —
+  and it measures *cross-species gain under thinning*. **It cannot separate thinning from cross-species within the
+  cross-species cohort**, which is exactly what the dropped null would have done.
+- **Arm ii is banded at odds 2**, like arm iii. As built it was never balanced, and its species-only AUROC was
+  0.621–0.683 (meropenem 0.683 unthinned / 0.680 k 4 / 0.678 k 6) — past the 0.66 David set when he rejected the band
+  of 3. Banded it is 0.575–0.584. The banded k 6 tables cost 5–22 % of the as-built train rows: ciprofloxacin
+  4,768 → 4,047, ceftazidime 4,654 → 4,238, meropenem 5,364 → 4,182, tobramycin 2,852 → 2,643.
+- **Two drugs first** is open; the per-drug costs below are what the choice is made on.
+
+**Numbers of record — where the MIC arm converges, as a function of cohort size.** Read in session from each run's
+`trainer_state.json` (`best_model_checkpoint` step ÷ `global_step/epoch`), all `censored_interval`, all under
+`$AMR/processed/`:
+
+| cohort | artifact | train rows | best epoch, per drug (cipro / ceftaz / mero / tobra) | mean |
+|---|---|---|---|---|
+| PsA k 6 thinned | `thinned_random_holdout/psaonly/sketchlib_prune_k6/models/censored_interval` | 1,787–2,627 | 15.6 / 8.5 / 17.5 / 14.5 | **14.0** |
+| PsA unthinned | `psaonly_mic/models/censored_interval` | 3,568–4,824 | 12.4 / 10.7 / 10.0 / 8.4 | **10.4** |
+| Pseudomonadales unthinned | `pseudomonadales_random_holdout/models/censored_interval` | 5,904–10,624 | 7.6 / 6.6 / 7.3 / 8.1 | **7.4** |
+
+Best epoch falls as the cohort grows — a 4× cohort halves it. Those three points fit `best_epoch ∝ n^-0.46`, which
+extrapolated to arm iii's 16,709–45,902 rows gives 3.6–5.4 epochs. **The extrapolation is three points taken 2–5×
+beyond the largest measured cohort and is not relied on**: the planning figure below takes best epoch ≈ 6 for arm iii,
+above the extrapolation and just below the largest measured value, and adds David's 12-epoch patience.
+
+**Numbers of record — GPU hours for the reduced programme.** Train rows read by header name from the tables of record
+(arm i `thinned_random_holdout/psaonly/sketchlib_prune_k6/splits`; arm ii the banded build in
+`$HPC_WORK/armii_odds_band2/k6`, not yet adopted into the processed tree; arm iii
+`thinned_random_holdout/pseudomonadales_enterobacterales/sketchlib_prune_k6/splits_odds_band2_embeddable`), counting
+only `split=train`, `thinned_keep=1`, `ast_label ∈ {0,1}` — what `load_splits` passes the trainer. Steps per epoch
+`ceil(n/8)`, at the **4.101 s/step** of record. Arm i is re-run here because its trained models used the comparator's
+step-window stopping rule, not the 12-epoch one.
+
+| arm | cipro | ceftaz | mero | tobra | h/epoch | epochs | GPU-h |
+|---|---|---|---|---|---|---|---|
+| i PsA k 6 | 2,429 | 2,570 | 2,627 | 1,787 | 1.34 | 26 | 34.9 |
+| ii Pseudomonadales k 6 banded | 4,047 | 4,238 | 4,182 | 2,643 | 2.15 | 23 | 49.5 |
+| iii full k 6 banded | 45,902 | 30,751 | 18,929 | 16,709 | 15.99 | 18 | 287.8 |
+
+**Per drug, all three arms, with a 15 % allowance** for the per-epoch validate pass and for the part-epoch lost at
+each 24 h chain-link boundary:
+
+| drug | central GPU-h | +15 % | ceiling (40-epoch cap) | +15 % |
+|---|---|---|---|---|
+| ciprofloxacin | 139.9 | **160.9** | 298.4 | 343.1 |
+| ceftazidime | 102.2 | **117.6** | 214.0 | 246.1 |
+| meropenem | 72.0 | **82.8** | 146.7 | 168.7 |
+| tobramycin | 58.1 | **66.9** | 120.5 | 138.6 |
+| **all four** | 372.3 | **428.1** | 779.5 | 896.4 |
+| pair mero + cipro | 211.9 | **243.7** | 445.0 | 511.8 |
+| pair mero + ceftaz | 174.2 | **200.4** | 360.7 | 414.8 |
+| pair mero + tobra | 130.1 | **149.6** | 267.2 | 307.2 |
+
+The **ceiling** is the hard one to quote: every run to the recipe's `MAX_EPOCHS=40` schedule cap with early stopping
+never firing. It cannot be exceeded without changing the recipe.
+
+**Wall clock, one A100 per run** (arm iii, the long pole): ciprofloxacin 6.54 h/epoch → 4.9 days central, 10.9 days at
+the cap; ceftazidime 3.3 / 7.3; meropenem 2.0 / 4.5; tobramycin 1.8 / 4.0. Runs chain in 24 h links on the `gpu`
+partition (30-day wall), one epoch per checkpoint, so a lost link costs at most one epoch. The three arms of one drug
+are independent and run concurrently; the account's QOS cap is 16 GPUs for every agent on `abelson` together.
+
+**Caveats on the costing.** (1) **The epoch counts are the whole uncertainty** — the hours per epoch are arithmetic on
+a measured step rate, but 18 / 23 / 26 are projections from three cohorts, none of them cross-species. The ceiling
+column is what bounds them. (2) **4.101 s/step was measured on PsA**, which carries ~6,170 CDS a genome; the
+Enterobacterales carry fewer (*E. coli* ~4,500, *Salmonella* ~4,600), so arm iii's true step rate should be *below*
+4.101 and the estimate is conservative in that direction. A two-link GPU test on PsA k 6 tobramycin measured 3.50
+s/step, 15 % under the figure of record, which is kept. (3) Dropping the null means **arm iii has no same-cohort
+unthinned comparator**; the ladder's PsA rungs are the only baseline. (4) Arm ii's banded tables are in scratch and
+have not been built into the processed tree or verified by the independent route the other tables went through.
+
 **Superseded, kept but not to be trained on**: `unthinned_balanced/splits`, `unthinned_rate_band2/splits`,
 `unthinned_odds_band2/splits`, and `sketchlib_prune_k{4,6}/{splits,splits_rate_band2,splits_odds_band2}`. The first
 of each pair holds unembeddable rows; the odds-banded ones predate the inward rounding. **An earlier table in this
@@ -7542,6 +7620,7 @@ directory was consolidated. Several of these existed nowhere else.
 
 | Date | Decision |
 |---|---|
+| 2026-12-16 | **The thinned-cohort training programme is cut to MIC interval only, k 6 only, and arm ii is banded at odds 2.** David: *"We can't run null, k 4 and k 6. It is too much on the GPU."* · *"Agree, arm ii (PsA + Acinetobacter) should be balanced at odd 2 as well."* · *"focus on one of binary or mic models. Lets do the mic. And do k 6. And consider just doing two drugs first, rather than 4."* The binary arm is not trained on the thinned cohorts; k 4 and the unthinned null are not trained. **The cost is that nothing separates thinning from cross-species *within* the cross-species cohort** — the dropped null was the only arm that could. The ladder that remains is PsA unthinned → PsA k 6 → Pseudomonadales k 6 banded → full k 6 banded, all scored on the same 1,507-genome PsA holdout, and it measures cross-species gain under thinning. Arm ii is banded because as built its species-only AUROC reached 0.683 on meropenem, past the 0.66 David set when he rejected the band of 3. Costed in §3.11: **428 GPU-h central for four drugs, 896 at the 40-epoch ceiling**; mero + cipro 244 / 512. Which two drugs is open. |
 | 2026-12-15 | **Cross-species balancing is a band on the resistance ODDS of width 2, not on the rate.** With the reference's odds `o`, a species is left alone while its own odds lie in `[o/2, o*2]`, and one outside is thinned only as far as the nearer edge; the reference is never thinned. The strict 2026-11-25 rule is `band = 1`. David: *"it should be 2:1 odds ratio, not strict ratio… the model can only get to auroc of 0.66 on any one species… it will do better actually focussing on causes. So the gain of a large number of samples is worth it."* **Odds, not rates, because a band of rates saturates** — at a reference rate above 1/3, `p * 2 ≥ 1` has no ceiling and not one resistant genome is ever dropped. **Width 2, not 3**: 3 adds +11 % more rows but carries species-only AUROC to 0.677 on ceftazidime, past the 0.66 David set as the most species identity may be worth; 2 holds every cell at 0.571–0.635. David, confirming: *"The extra data is small and the extra to auroc is large."* `--rate-band` is kept in the code for reproducibility only. |
 | 2026-12-15 | **Early stopping is 12 epochs, evaluated once per epoch** (David: *"In general, in my view the early stopping should be 12 epochs. Long."*). This replaces each comparator's step-based rule wherever it is applied. It forces arm iii onto the long-wall `gpu` partition: five of its twelve runs have an epoch longer than one 4-hour `short_gpu` link, so a chained run would be killed before it ever wrote a checkpoint. |
 | 2026-07-19 | **Do not net out lineage.** The exercise is **raw AUROC recovery**. |
