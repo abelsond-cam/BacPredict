@@ -273,7 +273,11 @@ chain() {  # $1 = job name, $2 = OUT_ROOT, $3 = drug, $4 = k, $5 = model type, $
     local name=$1 out_root=$2 drug=$3 k=$4 type=$5 links=$6 wall1=$7 wall=$8 smoke=${9:-}
     local s md5 sha live prev= i exports spe epoch_h
     s=$(splits_of "$k")
-    if [[ $STOPPING == epoch12 && $links -gt 1 ]]; then
+    # ⚠ NOT for the smoke: it trains on TEN genomes, so its epoch is seconds, but steps_per_epoch reads the whole
+    # split table and would compute the full cohort's epoch -- which refused arm iii's smoke at "epoch ~2.70 h"
+    # for a run that takes under a minute. The trainer does not apply the 12-epoch rule to a smoke either
+    # (finetune_amr: `eval_every_epoch and split_source != "smoke"`), so there is nothing here to guard.
+    if [[ $STOPPING == epoch12 && $links -gt 1 && -z $smoke ]]; then
         # Nothing is written until an epoch ends, so a link killed mid-epoch leaves no checkpoint and the next
         # link restarts from zero -- forever, if the epoch is longer than the wall. A chain IS safe when every
         # epoch finishes inside one link; the margin covers startup, the end-of-epoch evaluation and the
