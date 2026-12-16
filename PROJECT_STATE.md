@@ -1,5 +1,7 @@
 # BacPredict — project state
 
+> **2026-12-16 @ this commit (`run-on-codon`) — §3.11's concatenation arms only**: the four AUROCs read in session from each arm's own `*_set_mean_lr_ciprofloxacin.csv`, and the selected `C` from the `c` / `c_selected_on` columns the same files carry. The paired bootstrap was computed in session from the arms' `*_set_mean_scores_ciprofloxacin.npz` — 2,000 resamples of the genome index, the same genomes for both arms of each pair, asserted equal by sample id and by label before resampling. BLAS threads were pinned to 1 for all four jobs, so the comparison does not inherit the ±0.001 thread spread recorded below; the pinned-`C` arms it is set against were **not** re-run under that pinning, so the 0.8775 → 0.8832 comparison carries that spread. **Not independently re-verified by a second agent.** Nothing else re-verified.
+>
 > **2026-12-16 @ this commit (`run-on-codon`) — §3.11's Stage A gene-subset arm only**: every AUROC read in session from the arms' own collected CSV and cross-checked against each arm's `*_manifest.json` (node ids, store path, split-table md5, ranking md5, git sha) and its `*_scores_*.npz`; the holdout AUROC of `pool_gyra` recomputed from that npz and matched the CSV to every digit. Split sizes read through `load_splits` on the k6 table itself and matched §3.11's recorded counts exactly (train 2,429 · validate 600 · holdout 1,393 · `test_thinned` 758 · ST155 123). The per-node ranking's ranks and prevalences computed in session from the ranking CSV. **The thread-count finding is a measurement, not an inference**: one fit varied only by `threadpool_limits` over 1/2/4/8 threads, after float32-vs-float64 and universe composition were each tested and returned bit-identical probabilities. **Not independently re-verified by a second agent**, and the Phase 1c fine-tune AUROCs quoted beside the arms are the existing records, not re-measured. Nothing else re-verified.
 >
 > **2026-12-16 @ this commit (`run-on-codon`) — ciprofloxacin's three chains, and the GPU account scope only**: the account cap read from `sacctmgr show qos gpu_queues` (`MaxTRESPerAccount`) and its membership from `sacctmgr show assoc account=jlees`; the GPU inventory from `sinfo -p gpu -N`. Stage A/B states from `sacct`, and the loss, AUROC and resume lines from the `overfit` stage's own output, which greps link 2's log. Each running chain's train size, patience, evaluation cadence and pinned base revision read from its own log; the out_root and link ids from each `chain_jobs.txt`; arm i's untouched Phase 1c `results.json` from its mtime. The GPU-hour columns are the projections already of record, not measurements. **The measured step rates (2.92 and 3.76 s/it) are the first few steps of two runs, not a run average.** Nothing else re-verified.
@@ -7606,6 +7608,42 @@ thread** (0.8422949 against the screen's 0.8422894 — the chain from store to N
 verified); the Stage A differences above are 3–9 pp, 30–90× the noise; but **a per-node ranking's order near the
 rank-100 cut is not reproducible across thread counts**, because ranks 3–100 span only 0.068. No fix applied —
 pinning threads or tightening `tol` is a decision for David.
+
+**Concatenation does not beat the pooled mean — the gyrA + gyrB gain is fully additive.** Four arms, each
+selecting its L2 penalty on **validate** from `0.001 … 100` so that width and penalty are not confounded
+(`run_pa_gene_subset_heads.sh concat`, jobs 57769910–57769913 @ `8df38a8`, 1m18s–1m58s each, BLAS threads pinned
+to 1). Read from
+`$AMR/processed/thinned_random_holdout/psaonly/sketchlib_prune_k6/gene_subset_heads/{concat_gyra_gyrb,concat_fq3,pool_gyra_gyrb_selc,pool_fq3_selc}_set_mean_lr_ciprofloxacin.csv`.
+
+| arm | combine | features | C | holdout (1,393) | `test_thinned` (758) | ST155 (123) |
+|---|---|--:|--:|--:|--:|--:|
+| `concat_gyra_gyrb` | concat | 1,920 | 0.01 | **0.8846** | 0.8711 | **0.9285** |
+| `pool_gyra_gyrb_selc` | mean | 960 | 0.10 | 0.8832 | 0.8695 | 0.9265 |
+| `concat_fq3` | concat | 2,880 | 0.01 | 0.8836 | 0.8725 | 0.9118 |
+| `pool_fq3_selc` | mean | 960 | 0.10 | 0.8801 | **0.8732** | 0.9244 |
+
+**Paired bootstrap of (concat − mean), 2,000 resamples of the same genomes, computed in session from the arms'
+own `*_set_mean_scores_ciprofloxacin.npz`:**
+
+| gene set | holdout | `test_thinned` | ST155 |
+|---|---|---|---|
+| *gyrA*+*gyrB* | +0.0014 [−0.0067, +0.0091] | +0.0017 [−0.0102, +0.0133] | +0.0020 [−0.0318, +0.0357] |
+| *gyrA*+*gyrB*+*parC* | +0.0035 [−0.0042, +0.0111] | −0.0007 [−0.0122, +0.0090] | −0.0126 [−0.0390, +0.0000] |
+
+**Every interval straddles zero** (bootstrap p 0.43–0.93) and the sign flips between read-outs. Concatenation
+frees the two genes' coefficient vectors and so **contains the mean as the special case of tied weights** — it is
+the ceiling of any *additive* use of a gene set. Reaching that ceiling and no further means **the pooled mean is
+already extracting everything an additive model can take from *gyrA* and *gyrB***, and nothing in Stage A needs
+an interaction to explain it (`apps/pa/gene_subset_prediction_methods.md` §10.1). ⚠ This bounds what Stage A
+shows; it does not test whether a *gyrA* × *gyrB* interaction exists. The two arms that could are Stage B, where
+attention mixes the genes before pooling, and §13.4's explicit product terms.
+
+**A second, separable finding: the pinned `C = 1` is under-regularised for these arms.** At a penalty selected on
+validate, `pool_gyra_gyrb` goes 0.8775 → **0.8832** holdout and 0.8630 → 0.8695 `test_thinned`; `pool_fq3` goes
+0.8763 → 0.8801 and 0.8656 → 0.8732. The chosen `C` is 0.10 for both mean arms and 0.01 for both concat arms —
+every selected value is below the pinned one. ⚠ The selected-`C` arms are **not** comparable with the pinned arms
+above them in this section, which are the numbers of record for the gene-set question; each output row carries
+`c` and `c_selected_on` so the two cannot be mixed by accident.
 
 **Stage B of the gene-subset arm — the pool-mask path is built and its gates pass** (apps/pa/scripts/
 `train_pa_gene_subset_models.sh`, which sets one arm's environment and delegates to `train_pa_thinned_models.sh`
