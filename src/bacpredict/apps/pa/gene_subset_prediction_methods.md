@@ -332,6 +332,14 @@ logit  =  Σ_k w_k · ( (v_A,k + v_B,k)/2 − μ_k ) / σ_k  +  b
    It does not (`PROJECT_STATE.md` §3.11). The variation is doing the work, not the mere presence of a second
    gene. (*gyrB* is 99.5 %-prevalent, so this is not a presence/absence effect either.)
 
+⚠ **And experiment A has now been run, so the bound is no longer hypothetical.** Concatenation neither beats
+the mean nor loses to it on either gene set, at a penalty selected on validate for both sides; every paired
+bootstrap interval straddles zero and the sign flips between read-outs (`PROJECT_STATE.md` §3.11). Since
+concatenation **is** the additive ceiling, reaching it and going no further says the pooled mean is already
+taking everything an additive model can take from these genes. **Nothing in Stage A requires an interaction to
+explain it.** That bounds what Stage A can show; it says nothing about whether a *gyrA* × *gyrB* interaction
+exists, which is what Stage B and §13.4 test.
+
 **What the result *is* evidence of, then.** A single shared linear functional `a`, applied to *gyrB*'s variation,
 adds information to what it extracts from *gyrA* — while no linear functional of *gyrB* alone separates R from S
 (its solo screen AUROC is near chance). That is a **suppressor / complementarity effect**, and it is entirely
