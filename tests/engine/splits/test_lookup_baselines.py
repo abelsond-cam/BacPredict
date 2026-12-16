@@ -118,23 +118,36 @@ def test_species_filter_is_the_readers_not_ours(table):
     assert s[s.baseline == "nn"].iloc[0].n_train == 4
 
 
-def test_shuffle_leaves_the_lineage_auroc_alone_and_the_gate_agrees(table):
+def test_the_null_is_reported_with_an_interval_and_every_draw_passes_the_gate(table):
     order = ["t1", "t2", "t3", "t4", "h1", "h2", "h3"]
     s, draws = lb.lookup_baselines(table, species="paeruginosa", sources=_sources(order),
                                    n_shuffles=50, seed=0)
-    assert len(draws) == 50
-    obs = float(s[s.baseline == "st"].iloc[0].auroc)
-    null = float(s[s.baseline == "st_shuffled"].iloc[0].auroc)
-    assert null == pytest.approx(obs, abs=1e-9)
-    lb.assert_shuffle_preserves_st(s)            # does not raise
-    row = s[s.baseline == "nn_shuffled"].iloc[0]
-    assert row.auroc_lo <= row.auroc <= row.auroc_hi
+    assert len(draws) == 50                      # assert_preserves_strata ran on each and did not raise
+    for base in ("nn_shuffled", "st_shuffled"):
+        row = s[s.baseline == base].iloc[0]
+        assert row.auroc_lo <= row.auroc <= row.auroc_hi
 
 
-def test_the_gate_catches_a_shuffle_that_broke_its_strata():
-    s = pd.DataFrame([{"baseline": "st", "auroc": 0.80}, {"baseline": "st_shuffled", "auroc": 0.52}])
-    with pytest.raises(AssertionError, match="moved the ST-only AUROC"):
-        lb.assert_shuffle_preserves_st(s)
+def test_the_gate_passes_a_within_lineage_permutation():
+    st = np.array(["a", "a", "a", "b", "b", "x:-"], dtype=object)
+    y = np.array([1, 1, 0, 1, 0, 1])
+    rng = np.random.default_rng(3)
+    for _ in range(20):
+        lb.assert_preserves_strata(y, lb.shuffle_within_st(y, st, rng), st)   # does not raise
+
+
+def test_the_gate_catches_a_permutation_that_crossed_a_lineage():
+    st = np.array(["a", "a", "b", "b"], dtype=object)
+    y = np.array([1, 1, 0, 0])
+    with pytest.raises(AssertionError, match="changed the R count of 2 lineage"):
+        lb.assert_preserves_strata(y, np.array([1, 0, 1, 0]), st)
+
+
+def test_the_gate_catches_a_permutation_that_moved_an_untyped_label():
+    st = np.array(["a", "a", "x:-", "x:-"], dtype=object)
+    y = np.array([1, 0, 1, 0])
+    with pytest.raises(AssertionError, match="untyped is not a lineage"):
+        lb.assert_preserves_strata(y, np.array([1, 0, 0, 1]), st)
 
 
 def test_auroc_matches_a_direct_roc_auc_score_on_the_same_vectors(table):

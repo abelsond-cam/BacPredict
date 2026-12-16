@@ -32,10 +32,12 @@ told apart from "the holdout had a near-clone in train".
 
 **The within-lineage null.** ``--n-shuffles`` permutations of ``ast_label`` within each ``st_key``, over
 train and holdout pooled, recomputing ``nn`` each time. Untyped genomes keep their own labels: they are not
-a lineage and must not be shuffled as one. Under this null every lineage keeps its exact R count, so the
-``st`` AUROC is invariant by construction — it is recomputed each draw and checked, because a shuffle that
-moves it is a shuffle that broke its own strata. The nearest-neighbour tie sets are computed once and only
-the labels change, so the draws cost no more than the first.
+a lineage and must not be shuffled as one. Every lineage keeps its exact R count over train and holdout
+together, which is asserted on each draw; what a permutation does move is how those R's are divided
+*between* the two splits, so the ``st`` baseline — which reads an ST's rate off train and scores holdout
+genomes with it — is **not** invariant under the null, and is reported for each draw rather than used as a
+check. The nearest-neighbour tie sets are computed once and only the labels change, so the draws cost no
+more than the first.
 
 Calls and splits come from :func:`load_splits` and nowhere else; ``st_key`` from
 :func:`load_split_annotation`. A genome the distance source has no sketch for is dropped and counted.
@@ -244,6 +246,7 @@ def lookup_baselines(
         nn_auroc, st_auroc = [], []
         for _ in range(n_shuffles):
             y_p = shuffle_within_st(y_all, st_all, rng)
+            assert_preserves_strata(y_all, y_p, st_all)
             yt, yh = y_p[:n_tr], y_p[n_tr:]
             nn_auroc.append(_metrics(yh, resistant_share(tied, n_tied, yt))["auroc"])
             st_auroc.append(_metrics(yh, st_rate_scores(st_hold, st_train, yt)[0])["auroc"])
@@ -259,22 +262,32 @@ def lookup_baselines(
     return pd.DataFrame(rows), draws
 
 
-def assert_shuffle_preserves_st(summary: pd.DataFrame, *, atol: float = 0.01) -> None:
-    """The gate: a within-lineage permutation must leave the lineage-only AUROC where it was.
+def assert_preserves_strata(y: np.ndarray, permuted: np.ndarray, st: np.ndarray,
+                            *, untyped_suffix: str = UNTYPED_SUFFIX) -> None:
+    """The gate on a draw: every lineage holds the same number of resistant genomes it held before.
 
-    Each lineage keeps its R count under the permutation, so the ``st`` baseline cannot move; if it has,
-    the strata are wrong and every other number from the same draws is meaningless.
+    This is what the null claims and all it claims — labels are exchangeable *within* a lineage, so a
+    lineage's own resistance rate over train and holdout together is fixed and only its genomes' identities
+    move. It is an exact statement about the permutation, checked exactly.
+
+    What it deliberately does not claim is that the ``st`` baseline is unchanged. That baseline reads a
+    lineage's rate off the **train** genomes alone and scores **holdout** genomes with it, and a
+    permutation does move labels across that boundary; its AUROC under the null is therefore a result to
+    report, not an invariant to assert.
     """
-    obs = summary.loc[summary["baseline"] == "st", "auroc"]
-    null = summary.loc[summary["baseline"] == "st_shuffled", "auroc"]
-    if obs.empty or null.empty:
-        return
-    d = abs(float(obs.iloc[0]) - float(null.iloc[0]))
-    if d > atol:
+    if permuted.sum() != y.sum():
+        raise AssertionError(f"the permutation changed the total R count: {y.sum()} -> {permuted.sum()}")
+    s = pd.Series(st)
+    untyped = s.str.endswith(untyped_suffix).to_numpy()
+    if not np.array_equal(permuted[untyped], y[untyped]):
+        raise AssertionError("the permutation moved an untyped genome's label; untyped is not a lineage")
+    before = pd.Series(y[~untyped]).groupby(s[~untyped].to_numpy()).sum()
+    after = pd.Series(permuted[~untyped]).groupby(s[~untyped].to_numpy()).sum()
+    bad = before[before != after]
+    if len(bad):
         raise AssertionError(
-            f"within-ST shuffle moved the ST-only AUROC by {d:.4f} (> {atol}): "
-            f"observed {float(obs.iloc[0]):.4f}, shuffled mean {float(null.iloc[0]):.4f}. "
-            "The permutation strata do not match the ST labels the ST baseline uses."
+            f"the permutation changed the R count of {len(bad)} lineage(s), e.g. "
+            f"{bad.index[0]}: {int(before[bad.index[0]])} -> {int(after[bad.index[0]])}"
         )
 
 
@@ -298,8 +311,6 @@ def main(argv: list[str] | None = None) -> int:
         args.split_table, species=args.species, sources=sources, arm=args.arm,
         n_shuffles=args.n_shuffles, seed=args.seed, label=args.label,
     )
-    assert_shuffle_preserves_st(summary)
-
     args.out_dir.mkdir(parents=True, exist_ok=True)
     stem = (args.label or args.split_table.stem).replace("/", "_").replace(" ", "_")
     summary.to_csv(args.out_dir / f"{stem}_lookup_summary.csv", index=False)
