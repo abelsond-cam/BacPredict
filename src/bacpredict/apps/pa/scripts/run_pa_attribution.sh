@@ -107,6 +107,12 @@ need_baseline() {  # a per-slot run needs the cohort-mean baseline only as the b
     [[ -s $BASELINE && -s ${BASELINE%.*}.json ]] || { echo "no baseline at $BASELINE: run the baseline stage" >&2
                                                      exit 1; }
 }
+job_tag() {  # a short, SLURM-safe suffix so two settings are two jobs, not one refused by live()
+    local tag=""
+    if [[ $METHOD == gradient_shap ]]; then tag="-shap"; fi
+    if [[ -n ${PA_NODE_BASELINE:-} ]]; then tag="$tag-$BELOW_GATE"; fi
+    echo "$tag"
+}
 run_tag() {  # one directory per set of scores. Two below-gate rules write the same filename with the same
              # columns and differ only in a metadata cell, so sharing a directory would let one silently
              # overwrite the other and leave no way to compare them.
@@ -164,13 +170,14 @@ node-baseline)
     ;;
 smoke)
     ar=$(pinned); need_baseline
-    (( $(live pa-attr-smoke) == 0 )) || { echo "a pa-attr-smoke job is already queued or running" >&2; exit 1; }
+    smoke_job=pa-attr-smoke$(job_tag)
+    (( $(live "$smoke_job") == 0 )) || { echo "a $smoke_job job is already queued or running" >&2; exit 1; }
     out=$OUT/smoke/ciprofloxacin_$(run_tag); claim "$out" "$(git -C "$ar" rev-parse HEAD)"
     # time: TB measured 162 s/genome at ~4,000 proteins; PsA genomes run to ~6,400, so ~4-7 min each, four of them,
     # plus the model load: ~35 min, ×1.5. mem: as run_gene_attribution.sh (the model sits on the GPU).
     # --nodes=1 --ntasks=1 are required: CSD3's site filter refuses a sub-node GPU job that leaves the node count open.
     submit "GPU x1" "${GPU_FLAGS[@]}" --nodes=1 --ntasks=1 --cpus-per-task=8 \
-        --mem=32G --time=00:50:00 --job-name=pa-attr-smoke --chdir="$out" \
+        --mem=32G --time=00:50:00 --job-name="$smoke_job" --chdir="$out" \
         --output="$LOGS/%x-%j.out" --error="$LOGS/%x-%j.out" \
         --export="$(common "$ar"),MODE=ig,DRUG=ciprofloxacin,CHECKPOINT=$MODELS/ciprofloxacin,OUT_DIR=$out,LIMIT=${PA_SMOKE_N:-4}" \
         "$ar/$TASK"
@@ -181,12 +188,13 @@ submit)
     sel=$(drugs "$@")  # an assignment, so an unknown drug stops the stage here
     for d in $sel; do  # every drug checked before any is submitted
         [[ -d $MODELS/$d ]] || { echo "no rung-2 model at $MODELS/$d" >&2; exit 1; }
-        (( $(live "pa-attr-$d") == 0 )) || { echo "pa-attr-$d is already queued or running" >&2; exit 1; }
+        (( $(live "pa-attr-$d$(job_tag)") == 0 )) || { echo "pa-attr-$d$(job_tag) is already queued or running" >&2
+                                                         exit 1; }
     done
     for d in $sel; do
         out=$OUT/${d}_$(run_tag); claim "$out" "$(git -C "$ar" rev-parse HEAD)"
         submit "GPU x1" "${GPU_FLAGS[@]}" --nodes=1 --ntasks=1 --cpus-per-task=8 \
-            --mem=32G --time="$PA_ATTR_TIME" --array=0-$((SHARDS - 1)) --job-name="pa-attr-$d" --chdir="$out" \
+            --mem=32G --time="$PA_ATTR_TIME" --array=0-$((SHARDS - 1)) --job-name="pa-attr-$d$(job_tag)" --chdir="$out" \
             --output="$LOGS/%x-%A_%a.out" --error="$LOGS/%x-%A_%a.out" \
             --export="$(common "$ar"),MODE=ig,DRUG=$d,CHECKPOINT=$MODELS/$d,OUT_DIR=$out,N_SHARDS=$SHARDS" \
             "$ar/$TASK"
