@@ -132,6 +132,8 @@ quoted as a result.
 would be a different experiment and B could not be read against A. Selecting on Bacformer instead is a
 separate question — §13.2.
 
+⚠ **A fourth set belongs here now.** Stage A's decomposition found *gyrA* + *gyrB* carrying essentially all of `pool_fq3`'s gain while *gyrA* + *parC* adds nothing (`PROJECT_STATE.md` §3.11), so `pool_gyra_gyrb` is the sharpest two-gene set to carry into Stage B — and §10.1 argues how that result should and should not be read. These three arms were chosen before it was run.
+
 ⚠ **Arms (ii) and (iii) are not nested.** On ESM, *gyrB* ranks 4,344 of 7,724 and is nowhere near the top-100
 cut, so `pool_top100` **excludes a gene `pool_fq3` deliberately includes**. Say so whenever they are compared.
 See §10.
@@ -288,6 +290,80 @@ it up. Ranks from the per-node CSVs of §1 (the unthinned screen):
 **This needs addressing** (David, 2026-12-16). A determinant a screen cannot see is a limit on every
 selection-driven arm, not only this one. The follow-up is §13.2.
 
+### 10.1 What the pooled mean can and cannot represent
+
+Stage A's two-gene arms raise a mechanistic question (David, 2026-12-16): *gyrB* predicts poorly alone yet
+carries almost the whole gain when averaged with *gyrA*, which looks like **interaction** — *gyrB* acting by
+changing *gyrA*'s conformation — rather than two independent linear contributions. The biology is plausible and
+the result is the most interesting one in Stage A. **This subsection is about what the Stage A estimator can
+represent, and the answer constrains what that result can be evidence of.**
+
+**The arm, written out.** The head is `StandardScaler` then `LogisticRegression`, so the logit is affine in the
+pooled vector. With `fixed` denominator over the set {A, B}, coordinate *k* of the feature is
+`(v_A,k + v_B,k)/2`, and standardisation is the per-coordinate affine map `(x_k − μ_k)/σ_k`. So
+
+```
+logit  =  Σ_k w_k · ( (v_A,k + v_B,k)/2 − μ_k ) / σ_k  +  b
+       =  a·v_A  +  a·v_B  +  const,            where a_k = w_k / (2 σ_k)
+```
+
+**Three consequences, none of them optional:**
+
+1. **There is no interaction term anywhere in it.** The logit is *additive and separable* in the two genes'
+   vectors. No product, no gating, no cross-coordinate coupling. Whatever is producing the gain, this model
+   cannot be reading an interaction, because it has nowhere to put one.
+2. **The pooled mean is strictly *less* expressive than a separate linear model on the two genes**, not more.
+   A concatenation head fits `a_A·v_A + a_B·v_B + const` with independent coefficient vectors; the mean is the
+   special case `a_A = a_B`. Every function the mean can represent, the concatenation can represent exactly.
+   So "the mean captures something a linear model on *gyrA* and on *gyrB* cannot" is the wrong way round: the
+   mean is a **restriction** of that model, with the two genes' weights tied.
+3. **The gain nevertheless proves that *gyrB*'s sequence varies informatively.** If `v_B` were constant across
+   genomes, then `Var[(v_A,k + c_k)/2] = Var[v_A,k]/4` and the centring absorbs `c_k`, so the standardised
+   feature would equal standardised `v_A` **exactly** and the arm would reproduce `pool_gyra` to every digit.
+   It does not (`PROJECT_STATE.md` §3.11). The variation is doing the work, not the mere presence of a second
+   gene. (*gyrB* is 99.5 %-prevalent, so this is not a presence/absence effect either.)
+
+**What the result *is* evidence of, then.** A single shared linear functional `a`, applied to *gyrB*'s variation,
+adds information to what it extracts from *gyrA* — while no linear functional of *gyrB* alone separates R from S
+(its solo screen AUROC is near chance). That is a **suppressor / complementarity effect**, and it is entirely
+available to an additive model: `a·v_B` need not separate the classes on its own, it need only correlate with the
+part of `a·v_A` that is *not* phenotype — lineage, assembly batch, an ESM artefact — so that the sum cancels it.
+A feature that is uninformative alone and valuable in combination is ordinary in linear models and needs no
+interaction to explain.
+
+⚠ **The contrast itself is clean.** `pool_gyra_parc` and `pool_gyra_gyrb` pool the same number of genes, have the
+same number of genomes carrying none of the set, and the same median carried count (`PROJECT_STATE.md` §3.11), so
+*parC*-vs-*gyrB* is a matched comparison. Only the step from one gene to two moves the empty count, and it moves
+it by nine genomes in a 4,545-genome universe — too few to produce the observed gap, but worth stating.
+
+**So the open question is sharp, and two cheap experiments separate the candidates.** Neither is in the current
+plan; both are frozen-embedding work, CPU-only, on the cohort already built.
+
+| experiment | features | what each outcome would mean |
+|---|---|---|
+| **A. Concatenate** | `[v_A ; v_B]`, 1,920 | ≥ the mean → the contribution is purely additive and the mean is just a cheap additive combiner. < the mean → **tying the weights helps**, which is a *regularisation* result (a 2× cut in free parameters under the pinned `C=1`), still not an interaction. Either way it is **the ceiling of any additive use of the two genes.** |
+| **B. An explicit interaction term** | top-*k* PCs of each gene plus their `k²` pairwise products (`k ≈ 20` → ~440 features, well posed on 2,429 train genomes) | A gain **over** experiment A is direct evidence of multiplicative *gyrA* × *gyrB* structure in ESM space — the thing the conformational hypothesis predicts — with no Bacformer involved. No gain over A argues the complementarity is linear. |
+
+⚠ Experiment A must not be read naively: 1,920 features on 2,429 train genomes under a fixed `C = 1` can lose to
+the tied model through variance alone. The comparison needs the penalty handled deliberately (a `C` sweep on
+train, or matched effective degrees of freedom) — otherwise "concatenation lost" means "concatenation overfitted".
+Choosing that penalty is a statistical decision, not an implementation detail.
+
+**Where an interaction genuinely *can* live: Stage B.** Bacformer's attention makes *gyrA*'s output row a function
+of *gyrB*'s input row — a real interaction, computed **before** anything is pooled. That is the one place in this
+plan where the conformational hypothesis is representable at all. Two things follow:
+
+- **`pool_gyra_gyrb` should be a Stage B arm.** It is now the most interesting two-gene set in the plan, and §5's
+  three arms were chosen before the decomposition was run.
+- **The comparison that isolates interaction is Stage B against the best *additive* frozen model — experiment A —
+  not against the mean.** Stage B beating the pooled mean would show only that it beat a weight-tied additive
+  model. Stage B beating concatenation is the result that cannot be explained additively.
+
+⚠ **And a caution on selection.** That *gyrB* sits at rank 123 on frozen Bacformer and rank 4,344 on ESM (§10) is
+suggestive, but it is a single gene on a single drug in a single organism. It motivates end-note 4's catalogue
+screen; it does not establish that Bacformer ranking selects determinants better, and nothing here should be
+written up as though it did (David, 2026-12-16: *"we need much more testing than n = 1 to conclude on that"*).
+
 ## 11. Verification gates
 
 Nothing downstream is trusted until these pass.
@@ -335,7 +411,7 @@ where the frozen mean is not, that is the fine-tune earning its keep, measured d
 
 Each comes **after** this method has been shown to work at all.
 
-**13.1 Concatenate instead of pooling a mean** (David, 2026-12-16: *"a separate and very interesting idea …
+**13.1 Concatenate instead of pooling a mean** — ⚠ **promoted by §10.1.** It is no longer just an alternative combiner: it is the **ceiling of any additive use of a gene set**, and so the comparison Stage B must beat before an interaction between genes can be claimed. (David, 2026-12-16: *"a separate and very interesting idea …
 It may perform better than taking the mean."*). A mean attenuates each gene by 1/|S|; a concatenation keeps
 each gene's variation separable. Shapes: `pool_fq3` → 3 × 960 = 2,880 features against ~2,429 train genomes;
 `pool_top100` → 100 × 960 = **96,000**, p/n ≈ 40. So it needs a penalised estimator with **gene-level
