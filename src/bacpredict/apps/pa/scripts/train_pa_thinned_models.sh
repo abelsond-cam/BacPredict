@@ -182,7 +182,11 @@ arm_dir() {  # the models directory name of a model type
     case $1 in binary) echo binary ;; mic) echo censored_interval ;; *) echo "unknown model type $1" >&2; exit 2 ;; esac
 }
 splits_of() { echo "$T/sketchlib_prune_k$1/splits$SPLIT_SUFFIX"; }
-models_of() { echo "$T/sketchlib_prune_k$1/models/$(arm_dir "$2")"; }
+# ⚠ THE STOPPING RULE IS PART OF WHAT DEFINES A RUN, so it is part of the path. Without this, arm i's 12-epoch
+# runs would be written over its Phase 1c models, which were trained under the comparator's step-window rule and
+# whose read-out is already recorded. The comparators themselves (BASE_binary, BASE_mic) keep the plain name.
+MODELS_DIR=models; [[ $STOPPING == comparator ]] || MODELS_DIR=models_$STOPPING
+models_of() { echo "$T/sketchlib_prune_k$1/$MODELS_DIR/$(arm_dir "$2")"; }
 list_args() {  # the thinned list of each species for k = $1. PsA's k 6 lists were written at gamma 0.7, which is
     # the same partition as 0.8 (gamma is inert under prune: PROJECT_STATE §3.11)
     local k=$1 psa
