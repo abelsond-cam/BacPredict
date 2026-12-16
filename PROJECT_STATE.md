@@ -7607,6 +7607,27 @@ verified); the Stage A differences above are 3–9 pp, 30–90× the noise; but 
 rank-100 cut is not reproducible across thread counts**, because ranks 3–100 span only 0.068. No fix applied —
 pinning threads or tightening `tol` is a decision for David.
 
+**Stage B of the gene-subset arm — the pool-mask path is built and its gates pass** (apps/pa/scripts/
+`train_pa_gene_subset_models.sh`, which sets one arm's environment and delegates to `train_pa_thinned_models.sh`
+rather than forking its chain). The encoder keeps the full `attention_mask`; the genome head averages only the
+rows a `pool_mask` selects. Gates, in the plan's order: **(2)** with `pool_mask == attention_mask` the logits and
+the loss equal the stock model's **bit for bit**; **(3)** an all-zero mask gives `out_proj(norm(0))` and a finite
+gradient, not NaN — both unit tests against the real model class. **Stage A/B per root `CLAUDE.md` §0.2 ran on
+Codon as a two-link chain per arm** (jobs 57631762–57631801 @ `a79c94a`, k6 ciprofloxacin): all three arms drove
+train loss to 0.0000 over the full 200-epoch smoke schedule with train-as-holdout AUROC 1.000, **and link 2
+resumed from link 1's checkpoint in every arm** (step 72 / 74 / 76, early-stopping counter restored). Each
+`results.json` records the node set it pooled: 1, 3 and 100 nodes, the last with its ranking md5.
+
+⚠ **Two defects the smoke caught that no unit test would have.** Both are fixed, both have regression tests, and
+both were invisible until a chain ran. **(a)** `BacformerLargeTrainer.compute_loss` does not call
+`model(**inputs)` — it pops four keys by name and drops the rest, so `pool_mask` never reached the forward pass.
+The model's own refusal fired instead of the arm silently training on the genome mean, which is what that refusal
+was written for. **(b)** `save_pretrained` writes `config.architectures` from `type(model).__name__` and
+`from_pretrained` looks that class up inside the file `__module__` names, so a runtime-built subclass wrote
+checkpoints that could not be reloaded — **link 1 trained and saved perfectly, link 2 died in 21 s**. The
+subclass now borrows its base's `__name__`, `__qualname__` and `__module__`. A one-link smoke would have passed
+both times.
+
 **Owns.**
 - `engine/genomes/sketch_assemblies.py`, `engine/genomes/sketchlib/{pixi.toml,pixi.lock}`
 - `engine/genomes/stage_assemblies.py`
