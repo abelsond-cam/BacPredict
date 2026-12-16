@@ -71,9 +71,16 @@ reference is never thinned. Rounded inwards.
 
 **Balanced + thinned** — then one genome per cluster, at k 6. The balanced set, then CPM thinning: a mutual
 6-nearest graph on the species' own sketchlib core+accessory distance (defined in §4), every discordant-call
-edge pruned,
-unweighted CPM at **γ 0.70**, one medoid kept per cluster. Applied to **train and validate**; holdout and
-`holdout_st` keep every row and carry a `thinned_keep` flag instead.
+edge pruned, unweighted CPM at **γ 0.70**, one medoid kept per cluster. Applied to **train and validate**;
+holdout and `holdout_st` keep every row and carry a `thinned_keep` flag instead, so a thinned model is scored
+on exactly the genomes its unthinned comparator was.
+
+⚠ **The clusters were drawn over every split, the holdout included.** Which training genome survives a cluster
+therefore depends in part on the held-out genomes that fell in it, and on their calls — the constraint that
+forbids an edge between two different calls used the holdout's calls too. That cost was accepted with the
+design (`apply_thinning_to_split_tables`'s own docstring; `PROJECT_STATE.md` §3.11). It is a property of how
+the thinned training set was **built**. It is not a property of the lookups of §4, which search the training
+genomes and nothing else (§10).
 
 ### The cohorts
 
@@ -655,6 +662,24 @@ condensed-index arithmetic and then recomputed a second, structurally different 
 on the ST counts: this document's `split_composition` and `lookup_baselines` give the same 772 / 722 /
 746 / 661 before thinning and 598 / 563 / 559 / 478 after.
 
+**Which genomes the lookup searches was itself checked, by recomputing it both ways.** The holdout is
+deliberately left unthinned, so it holds near-clones of itself; the question is whether a held-out genome can
+reach one of them instead of a training genome. Recomputed from the raw sketch and the raw ciprofloxacin
+split tables, independently of both modules
+(`hpc_work/sampling_bias/check_nn_reference_set.py`):
+
+| what the held-out genome is allowed to search | before thinning | after thinning |
+|---|---:|---:|
+| **the training genomes only** — what §4 reports | **0.702249** | **0.638167** |
+| the training and held-out genomes pooled, itself excluded | 0.719714 | 0.685561 |
+| held-out genomes whose nearest would be another held-out genome, under that pooled search | 358 of 1,393 (25.7 %) | 540 of 1,393 (38.8 %) |
+
+The reported figures are the first row, to six decimals; the second row is not what is reported anywhere here.
+The distinction is not cosmetic. Were the holdout able to search itself, thinning would appear to cost
+**−0.034** rather than −0.064 — because after thinning more than a third of held-out genomes would find their
+nearest genome inside the holdout, where thinning removed nothing, rather than in the training set they are
+meant to be scored against.
+
 Two caveats the verifier raised, both worth keeping:
 
 - **The row-selection rules were never exercised by this table.** `cross_species_psaonly_v2`'s
@@ -764,6 +789,9 @@ did only one of them would still be carrying the other.
   never independently verified.
 - **A within-PsA lookup cannot see the species dimension at all** (§2). The species shortcut is measured
   by the species-only AUROC of §8 and by nothing else here.
+- **The thinning that built the thinned tier clustered every split together**, so the held-out genomes and
+  their calls influenced which training genomes were dropped (§1). Accepted with the design, and separate from
+  the lookups, which search training genomes only (§10).
 - **The thinning of the species other than PsA has not been assessed** — Part 3 reports their balanced + thinned
   columns as built, and says nothing about residual bias within them.
 - **The ST scatter of §3 is only partly independently recomputed** (§10), and its threshold of 10 genomes is a
