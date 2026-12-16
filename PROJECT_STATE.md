@@ -1,5 +1,7 @@
 # BacPredict — project state
 
+> **2026-12-16 @ this commit (`run-on-codon`) — ciprofloxacin's three chains, and the GPU account scope only**: the account cap read from `sacctmgr show qos gpu_queues` (`MaxTRESPerAccount`) and its membership from `sacctmgr show assoc account=jlees`; the GPU inventory from `sinfo -p gpu -N`. Stage A/B states from `sacct`, and the loss, AUROC and resume lines from the `overfit` stage's own output, which greps link 2's log. Each running chain's train size, patience, evaluation cadence and pinned base revision read from its own log; the out_root and link ids from each `chain_jobs.txt`; arm i's untouched Phase 1c `results.json` from its mtime. The GPU-hour columns are the projections already of record, not measurements. **The measured step rates (2.92 and 3.76 s/it) are the first few steps of two runs, not a run average.** Nothing else re-verified.
+>
 > **2026-12-16 @ this commit (`run-on-codon`) — arm ii's banded tables and the two driver defects only**: the band defect found by reading the built table (Acinetobacter at PsA's rate to the decimal) and confirmed against the module's CLI; the seed defect found by comparing the driver's build with the scratch build of the same size and then read from `split_manifest.json` for all four `*_embeddable` directories. The fix verified by reproduction, not by inspection: at seed 0 the driver reproduces the seed-0 arm ii build byte-for-byte on all four drugs, and its balancer reproduces arm iii's four `splits_odds_band2_embeddable` tables byte-for-byte. `splits_before_balancing` compared with `cmp` against the existing `splits`. The species-only AUROCs computed in session from the tables themselves. `check-splits` run for all three arms. **Not independently re-verified by a second agent.** Nothing else re-verified.
 >
 > **2026-12-16 @ this commit (`run-on-codon`) — §3.11's GPU costing for the reduced programme only**: the train rows for all three arms re-read in session from the tables of record by header name, counting only `split=train`, `thinned_keep=1`, `ast_label ∈ {0,1}` — what `load_splits` passes the trainer; arm ii's from the banded build in `$HPC_WORK/armii_odds_band2/k6`, which is scratch and **not** adopted into the processed tree. Convergence epochs read in session from twelve `trainer_state.json` files across three MIC cohorts (`thinned_random_holdout/psaonly/sketchlib_prune_k6`, `psaonly_mic`, `pseudomonadales_random_holdout`), as `best_model_checkpoint` step ÷ `global_step/epoch`. The hours are arithmetic on the 4.101 s/step already of record. **The epoch projections (18 / 23 / 26) are not measured** — they are best-epoch extrapolation plus David's 12-epoch patience, and the 40-epoch ceiling column is what bounds them. The embedding shortfall (287 genomes, all of them batch 3) checked against the 129,386-file `processed/esm` store. Nothing else re-verified.
@@ -7345,6 +7347,51 @@ programme needs so that all three arms are one estimator — would have written 
 without a `.pt`. Every missing genome is in the 714-genome batch 3, whose ESM array (3 tasks) was submitted once the
 96,200-genome array drained; the store stood at 129,982 of 130,100. No `no interval` row in any of the four drugs of
 any arm.
+
+**Decision of record (David, 2026-12-16): hold at 8 GPUs, and do ciprofloxacin first, arm iii → ii → i.**
+*"lets cap the account at 8 GPUs. Leave half free"* · *"Lets run arm 3, then 2 then 1 on one drug first, then
+progress. Lets do cipro as we know we want the model to learn gyrA. If it doesn't do that, I'll be progressing to
+other methods anyway."*
+
+**The 16-GPU cap is the `jlees` SLURM account's, and that account has one user.** `sacctmgr show qos gpu_queues`
+gives `MaxTRESPerAccount = cpu=205,gres/gpu=16,mem=2400G`, and `sacctmgr show assoc account=jlees` lists `abelson`
+alone — so the 16 are not shared with the rest of the group, whose members hold their own accounts; what competes for
+them is this project's own agents. The `gpu` partition holds 15 nodes (11 × a100:4, 2 × h200:4, 1 × h200:8,
+1 × l40s:8); three were down or draining and one in maintenance, leaving **~44 usable A100s**, of which **2 were
+allocated cluster-wide** when ciprofloxacin was submitted. The 8-GPU cap is therefore a standing courtesy rule, not a
+response to contention.
+
+**Stage A/B passed on both cross-species cohorts, as two-link chains** (`sacct`: link 1 TIMEOUT at 00:05, link 2
+COMPLETED). Arm ii: train loss 1.4806 → 0.2414, train-as-holdout AUROC 1.000, link 2 resumed from `checkpoint-82`.
+Arm iii: 18.3470 → 0.0381, AUROC 1.000, resumed from `checkpoint-88`. **Arm iii's loss at step 1 is twelve times arm
+ii's** — the Enterobacterales MIC bounds start much further from the head's initialisation, and it converges anyway;
+noted, not explained. Arm i's epoch12 MIC path was already proven on a GPU (`6fd721f`), so it was not re-smoked.
+
+**A third silent defect, found by the smoke itself (`c15c8d0`).** The epoch-fits-the-link guard read
+`steps_per_epoch` from the whole split table and so refused arm iii's **ten-genome** smoke at *"epoch ~2.70 h"* for a
+run that takes under a minute. The trainer does not apply the 12-epoch rule to a smoke either
+(`eval_every_epoch and split_source != "smoke"`), so there was nothing there to guard. All three defects of this
+build produced a plausible artifact rather than an error.
+
+**In flight (2026-12-16 11:07) — ciprofloxacin, three arms, MIC interval, k 6, 12-epoch rule.** Submitted from
+worktree `c15c8d0`; all three chains write to `sketchlib_prune_k6/models_epoch12/censored_interval/ciprofloxacin/`,
+and arm i's Phase 1c model under `models/` is untouched (`results.json` mtime 2026-12-13). Each run's log confirms
+`Early stopping patience: 12`, `Evaluating once per epoch`, the pinned base revision, and its own train size.
+
+| arm | job (link 1) | train | steps/epoch | links | wall | partition | central | ceiling |
+|---|---|---|---|---|---|---|---|---|
+| iii full k 6 banded | 56964613 | 45,902 | 5,737 | 12 | 24 h | `gpu` | 118 GPU-h (4.9 d) | 262 (10.9 d) |
+| ii Pseudomonadales k 6 banded | 56965747 | 4,047 | 505 | 8 | 4 h | `short_gpu` | 13 GPU-h | 23 |
+| i PsA k 6 | 56966092 | 2,429 | 303 | 8 | 4 h | `short_gpu` | 9 GPU-h | 14 |
+
+All three on one A100, `cpu=8, mem=64G`. **140 GPU-h central, 299 at the 40-epoch ceiling**, 3 GPUs concurrently (4 on
+the account with the attribution agent's). Arm iii's 24 h link started **three seconds after submission** — the
+two-day `gpu` queue measured on 2026-12-13 was contention, not the partition. Early step rates are **2.92 s/it (arm
+ii) and 3.76 s/it (arm i)**, both under the 4.101 planning figure.
+
+⚠ **Arms ii and iii share a job-name prefix**, `thin-pse-k6-mic-<drug>`, because both cohort names begin `pse`. The
+duplicate-submission guard matches on the submission's own `--export` (OUT_ROOT and DRUGS) and is unaffected, but
+`squeue` alone cannot tell the two arms apart — read `chain_jobs.txt` under each model directory.
 
 **Superseded, kept but not to be trained on**: `unthinned_balanced/splits`, `unthinned_rate_band2/splits`,
 `unthinned_odds_band2/splits`, and `sketchlib_prune_k{4,6}/{splits,splits_rate_band2,splits_odds_band2}`. The first
