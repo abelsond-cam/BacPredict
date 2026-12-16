@@ -299,6 +299,18 @@ def attach_pool_mask_head(model: torch.nn.Module) -> torch.nn.Module:
     working on the model it was built for. The subclass is cached per base class, so attaching twice
     costs nothing and a resumed run re-attaches cleanly after ``from_pretrained`` rebuilds the base.
 
+    ⚠ **The subclass deliberately borrows its base's ``__name__``, ``__qualname__`` and ``__module__``.**
+    ``save_pretrained`` writes ``config.architectures = [type(model).__name__]`` and copies the source
+    file that ``__module__`` names, and ``from_pretrained`` then looks that class up by name inside that
+    file on the way back. A subclass built at runtime is in no file, so a distinct name turns every
+    checkpoint into one that cannot be reloaded — which is fatal only at **link 2** of a chain, after a
+    link has run and saved. Measured: the Stage B smoke's link 1 trained and checkpointed happily, and
+    link 2 died in 21 s with ``module … has no attribute
+    PoolMaskedBacformerLargeForGenomeClassification``. Borrowing the identity keeps the checkpoint
+    indistinguishable from a stock one; what makes the arm a subset arm is the ``pool_mask`` in each
+    batch, and ``run()`` re-attaches on every load, resume included. ``isinstance`` against
+    :class:`PoolMaskedGenomeClassificationMixin` is how to tell them apart in code.
+
     Raises
     ------
     TypeError
@@ -316,8 +328,12 @@ def attach_pool_mask_head(model: torch.nn.Module) -> torch.nn.Module:
     base = type(model)
     subclass = _ATTACHED.get(base)
     if subclass is None:
-        subclass = type(f"PoolMasked{base.__name__}", (PoolMaskedGenomeClassificationMixin, base), {})
+        subclass = type(base.__name__, (PoolMaskedGenomeClassificationMixin, base), {
+            "__qualname__": base.__qualname__,
+            "__module__": base.__module__,
+            "__doc__": base.__doc__,
+        })
         _ATTACHED[base] = subclass
     model.__class__ = subclass
-    logger.info("genome head now pools a chosen node set, not the genome mean (%s)", subclass.__name__)
+    logger.info("genome head now pools a chosen node set, not the genome mean")
     return model

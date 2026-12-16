@@ -184,6 +184,32 @@ def test_attaching_twice_is_the_same_model():
     assert isinstance(model, PoolMaskedGenomeClassificationMixin)
 
 
+def test_the_attached_class_is_indistinguishable_from_its_base_so_a_checkpoint_reloads():
+    """save_pretrained records type(model).__name__ and from_pretrained looks it up in __module__'s file.
+
+    A runtime subclass lives in no file, so a distinct name writes a checkpoint that cannot be reloaded —
+    and that only bites at link 2 of a chain, after a link has already trained and saved.
+    """
+    stock = _model()
+    pooled = attach_pool_mask_head(_model())
+
+    assert type(pooled).__name__ == type(stock).__name__
+    assert type(pooled).__qualname__ == type(stock).__qualname__
+    assert type(pooled).__module__ == type(stock).__module__
+    # and it is still really the pooled one
+    assert isinstance(pooled, PoolMaskedGenomeClassificationMixin)
+    assert not isinstance(stock, PoolMaskedGenomeClassificationMixin)
+
+
+def test_a_saved_pooled_checkpoint_names_the_stock_architecture(tmp_path):
+    pooled = attach_pool_mask_head(_model())
+    pooled.save_pretrained(tmp_path)
+    import json
+
+    architectures = json.loads((tmp_path / "config.json").read_text()).get("architectures")
+    assert architectures == ["BacformerLargeForGenomeClassification"], architectures
+
+
 def test_attaching_to_something_that_is_not_a_genome_classifier_is_refused():
     with pytest.raises(TypeError, match="has no .bacformer"):
         attach_pool_mask_head(torch.nn.Linear(4, 1))
