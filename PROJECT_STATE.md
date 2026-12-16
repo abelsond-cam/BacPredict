@@ -7643,6 +7643,30 @@ computed in session):
 | one-hot: pairwise products − calls alone, *gyrA*+*gyrB* | **0.0000 [0.0000, 0.0000]** | **0.0000 [0.0000, 0.0000]** | +0.0045 [−0.0049, +0.0189] |
 | one-hot: pairwise products − calls alone, three genes | −0.0006 [−0.0021, +0.0003] | −0.0011 [−0.0036, +0.0002] | −0.0048 [−0.0190, +0.0045] |
 
+**Gene by gene, alone — and *gyrA* is the exception, not the rule** (jobs 57861658–57861661 @ `17fd1af`,
+2 s–1 m 14 s each; same head, same selected-penalty rule, same read-outs):
+
+| gene | ESM (960) | one-hot ARDaP calls | ESM − one-hot, holdout | `test_thinned` |
+|---|--:|--:|---|---|
+| *gyrA* | 0.8452 | 0.8480 (9 calls) | −0.0028 [−0.0127, +0.0068] | +0.0023 [−0.0126, +0.0171] |
+| ***gyrB*** | **0.5713** | **0.5298 (3 calls)** | **+0.0415 [+0.0244, +0.0580]** | **+0.0559 [+0.0329, +0.0789]** |
+| *parC* | 0.7535 | 0.7435 (3 calls) | +0.0100 [−0.0061, +0.0258] | −0.0008 [−0.0237, +0.0218] |
+
+⚠ **So "ESM equals the one-hot gene by gene" holds for *gyrA* and *parC* and is false for *gyrB*.** ESM's *gyrB*
+vector beats the catalogue's three *gyrB* calls **on its own**, by more than the two representations differ once
+combined (+0.0415 alone against +0.0235 for *gyrA*+*gyrB*). The standalone gap is easy to miss because both
+numbers are near chance — 0.571 against 0.530 — but the interval excludes zero on both large read-outs. **The
+combined advantage therefore needs no interaction to explain**: a standalone advantage of that size, carried
+additively, already accounts for it, and the arm that wins (`concat_gyra_gyrb`) has no interaction term to carry
+one.
+
+**What *is* unusual, in both representations, is how much *gyrB* contributes relative to its solo AUROC.** It adds
+**+0.0394** to ESM *gyrA* from a solo 0.5713, and **+0.0131** to one-hot *gyrA* from a solo 0.5298. A feature near
+chance alone that is worth several points in combination is **suppressor behaviour** — ``b·v_B`` need not separate
+R from S; it need only correlate with the part of ``a·v_A`` that is not phenotype, so the sum cancels it. That is
+ordinary in an additive linear model (`apps/pa/gene_subset_prediction_methods.md` §10.1) and is **not** evidence of
+a *gyrA* × *gyrB* interaction.
+
 **Three findings, and they are measurements.**
 
 1. **On *gyrA* alone the two representations are indistinguishable.** 960 ESM dimensions do no better

@@ -77,6 +77,8 @@ SUBSET_CPUS=${SUBSET_CPUS:-8}
 
 read -r -a NAMED_ARR <<<"$NAMED_NODES"
 GYRA=${NAMED_ARR[0]}
+GYRB=${NAMED_ARR[1]}
+PARC=${NAMED_ARR[2]}
 GYRA_GYRB="${NAMED_ARR[0]} ${NAMED_ARR[1]}"
 FQ3=$(IFS=,; echo "${NAMED_ARR[*]}")
 # The penalty grid for the `concat` stage only. Concatenation is len(nodes) times wider than the mean,
@@ -228,7 +230,11 @@ stage_onehot() {
     mkdir -p "$SUBSET_OUT"
     local THREAD_PIN="OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1"
     echo "=== ARDaP one-hot arms, penalty selected on validate -> $SUBSET_OUT"
+    # Each gene ALONE in both representations, because "ESM and the one-hot are equal gene by gene" is a
+    # premise a combined result gets read through, and it is not true of every gene: measure it per gene.
     submit_onehot onehot_gyra         --genes gyrA             --select-c "$PENALTY_GRID"
+    submit_onehot onehot_gyrb         --genes gyrB             --select-c "$PENALTY_GRID"
+    submit_onehot onehot_parc         --genes parC             --select-c "$PENALTY_GRID"
     submit_onehot onehot_gyra_gyrb    --genes gyrA gyrB        --select-c "$PENALTY_GRID"
     submit_onehot onehot_gyra_gyrb_x  --genes gyrA gyrB        --select-c "$PENALTY_GRID" --interactions
     submit_onehot onehot_fq3          --genes gyrA gyrB parC   --select-c "$PENALTY_GRID"
@@ -261,6 +267,8 @@ stage_concat() {
     # One gene has nothing to combine, so mean and concat coincide — but it still needs a selected
     # penalty to be read beside the rest of this stage, and beside the one-hot arms.
     submit_arm pool_gyra_selc      --nodes "$GYRA"      --denominator fixed --combine mean   --select-c "$PENALTY_GRID"
+    submit_arm pool_gyrb_selc      --nodes "$GYRB"      --denominator fixed --combine mean   --select-c "$PENALTY_GRID"
+    submit_arm pool_parc_selc      --nodes "$PARC"      --denominator fixed --combine mean   --select-c "$PENALTY_GRID"
     submit_arm concat_gyra_gyrb    --nodes "$GYRA_GYRB" --denominator fixed --combine concat --select-c "$PENALTY_GRID"
     submit_arm concat_fq3          --nodes "$FQ3"       --denominator fixed --combine concat --select-c "$PENALTY_GRID"
     submit_arm pool_gyra_gyrb_selc --nodes "$GYRA_GYRB" --denominator fixed --combine mean   --select-c "$PENALTY_GRID"
