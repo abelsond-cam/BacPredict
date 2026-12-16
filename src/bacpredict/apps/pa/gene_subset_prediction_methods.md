@@ -273,6 +273,12 @@ it up. Ranks from the per-node CSVs of §1 (the unthinned screen):
 | frozen Bacformer | rank 1 · 0.8329 | rank 13 · 0.7530 | **rank 123** · 0.7142 | 0.7152 |
 
 - **On ESM, *gyrB* is near chance** — rank 4,344 of 7,724. Hence §5's non-nesting warning.
+- ⚠ **And yet it is what the three-gene mean gains from.** Stage A's two-gene arms (`PROJECT_STATE.md` §3.11)
+  found *gyrA* + *gyrB* carrying essentially all of `pool_fq3`'s increment over *gyrA* alone, while
+  *gyrA* + *parC* adds nothing — though *parC* is rank 2 and *gyrB* rank 3,783. **So a gene's solo screen
+  AUROC does not predict what it contributes to a pooled mean**, and this limitation is not a footnote about
+  one missing determinant: it is a limitation of ranking genes one at a time in order to pool them together.
+  §13's end-note 4 (select on Bacformer, score against the catalogues) is the follow-up that can test it.
 - **On frozen Bacformer it misses the cut by 0.0010**, after gaining **+0.158** over ESM: the largest ESM →
   Bacformer move of the three determinants, and the only positive one.
 - ⚠ Whether that gain is *gyrB* itself becoming readable in genomic context, or its PA0001–PA0005
@@ -315,8 +321,12 @@ denominator, and a `pool_mask` surviving `collate_fn` padding in a mixed-length 
   cheap at this dimension.
 
 **On the frozen mean of three being a strange object.** Averaging three unrelated protein families blends
-unrelated directions in ESM space and attenuates each gene by 1/3; with *gyrB* at 0.5753 on ESM, `pool_fq3`
-may well score below `pool_gyra`. It is kept because it is cheap to compute and trivial to fit — and because
+unrelated directions in ESM space and attenuates each gene by 1/3, so the expectation written here before
+Stage A ran was that `pool_fq3` might score *below* `pool_gyra`. ⚠ **Stage A refuted that** — and the
+two-gene decomposition showed the gain is *gyrB*'s, not *parC*'s, which is the reverse of what each gene's
+solo AUROC predicts (the numbers are `PROJECT_STATE.md` §3.11; no mechanism is claimed for it yet). Read
+§10 with that in mind: the gene the ESM screen cannot see is the gene that carries the increment. The arm
+is kept because it is cheap to compute and trivial to fit — and because
 **Stage A → Stage B on that arm is the sharpest single contrast here** (David, 2026-12-16: *"in the finetune
 we hope it will not. That is the point of FT."*). If fine-tuning can make a pooled mean of three informative
 where the frozen mean is not, that is the fine-tune earning its keep, measured directly.

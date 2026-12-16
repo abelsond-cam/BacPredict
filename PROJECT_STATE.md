@@ -7564,14 +7564,21 @@ assignments `paeruginosa_cabbage_v2/nuna/nuna_assignments_L7n00.parquet` — 4,5
 | arm | genes pooled | holdout 1,393 | `test_thinned` 758 | ST155 123 |
 |---|---|--:|--:|--:|
 | `pool_gyra` | *gyrA* (node 1762) | 0.8372 | 0.8181 | 0.8795 |
-| `pool_fq3` | *gyrA*, *gyrB*, *parC* (1762, 3116, 2204) | **0.8763** | **0.8656** | 0.9143 |
+| `pool_gyra_parc` | *gyrA*, *parC* (1762, 2204) | 0.8394 | 0.8165 | 0.8751 |
+| `pool_gyra_gyrb` | *gyrA*, *gyrB* (1762, 3116) | 0.8775 | **0.8630** | 0.9041 |
+| `pool_fq3` | *gyrA*, *gyrB*, *parC* (1762, 3116, 2204) | **0.8763** | 0.8656 | 0.9143 |
 | `pool_top100`, zeros imputed | top 100, fixed denominator | 0.8441 | 0.8220 | **0.9325** |
 | `pool_top100`, present only | top 100, present denominator | 0.8404 | 0.8129 | 0.9267 |
 | `pool_allgenes` | every gene (~6,400) — the comparator | 0.7829 | 0.7477 | 0.5837 |
 
 AUROC. AUPRC and the validate-Youden balanced accuracy / sensitivity / specificity are columns of the same CSV.
 `pool_gyra` zero-imputes 10 holdout-universe genomes that lack node 1762; every other arm has `n_empty = 0`, and
-`pool_top100` carries a minimum of 38 and a median of 95 of its 100 nodes per genome. **No whole-genome GPU arm was
+`pool_top100` carries a minimum of 38 and a median of 95 of its 100 nodes per genome. **The two-gene arms decompose `pool_fq3`, and not the way either gene's
+solo AUROC predicts** (David, 2026-12-16, asked for exactly this test; jobs 57590858 and 57590862 @ `373ad21`).
+*parC* is rank 2 of 7,729 alone (0.7381 train OOF) and adds **0.002** holdout over *gyrA* alone, **−0.002** on
+`test_thinned`. *gyrB* is rank 3,783 alone (0.5478) and adds **+0.040** holdout and **+0.045** on `test_thinned` —
+essentially the whole of `pool_fq3`'s gain, from the one gene a data-driven top-100 selection excludes. Stated as
+a measurement; no mechanism is claimed here. **No whole-genome GPU arm was
 run** (David, 2026-12-16: a matched with-pseudogenes re-train is *"a waste of GPU time … for publication we should do
 this, but not as part of initial model development"*), so the Phase 1c fine-tune AUROCs above
 (k6-thinned binary 0.8156 holdout / 0.8001 `test_thinned`) differ from these arms in **store and stopping rule as well
