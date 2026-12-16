@@ -93,8 +93,12 @@ run_arm() {  # run_arm <arm> <stage…>
     # POOL_ARM puts the arm in the models path, so a subset run can never be written over the whole-genome
     # comparator; PA_TRAIN_ESM swaps the store for this arm only. STOPPING=epoch12 and the binary model type are
     # the rules of record (David, 2026-12-15), so only the pooled gene set differs between the three arms.
+    # ⚠ The smoke has its own cohort variables (SMOKE_K, SMOKE_DRUG), and they default to k 4 / meropenem.
+    # Pinned here to this arm's own cohort: a smoke that exercised a different split table than Stage C will
+    # would be testing the pool-mask path against genomes the arm never trains on.
     POOL_ARM=$arm POOL_NODES=$spec NUNA_PARQUET=$NUNA PA_TRAIN_ESM=$ESM \
     COHORT=psaonly STOPPING=${STOPPING:-epoch12} KS=${KS:-6} ONLY=${ONLY:-$DRUG} MODEL_TYPES=${MODEL_TYPES:-binary} \
+    SMOKE_K=${SMOKE_K:-6} SMOKE_DRUG=${SMOKE_DRUG:-$DRUG} \
         bash "$DRIVER" "$@"
 }
 
