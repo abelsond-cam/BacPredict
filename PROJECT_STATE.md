@@ -1,5 +1,7 @@
 # BacPredict — project state
 
+> **2026-12-16 @ this commit (`run-on-codon`) — arm ii's banded tables and the two driver defects only**: the band defect found by reading the built table (Acinetobacter at PsA's rate to the decimal) and confirmed against the module's CLI; the seed defect found by comparing the driver's build with the scratch build of the same size and then read from `split_manifest.json` for all four `*_embeddable` directories. The fix verified by reproduction, not by inspection: at seed 0 the driver reproduces the seed-0 arm ii build byte-for-byte on all four drugs, and its balancer reproduces arm iii's four `splits_odds_band2_embeddable` tables byte-for-byte. `splits_before_balancing` compared with `cmp` against the existing `splits`. The species-only AUROCs computed in session from the tables themselves. `check-splits` run for all three arms. **Not independently re-verified by a second agent.** Nothing else re-verified.
+>
 > **2026-12-16 @ this commit (`run-on-codon`) — §3.11's GPU costing for the reduced programme only**: the train rows for all three arms re-read in session from the tables of record by header name, counting only `split=train`, `thinned_keep=1`, `ast_label ∈ {0,1}` — what `load_splits` passes the trainer; arm ii's from the banded build in `$HPC_WORK/armii_odds_band2/k6`, which is scratch and **not** adopted into the processed tree. Convergence epochs read in session from twelve `trainer_state.json` files across three MIC cohorts (`thinned_random_holdout/psaonly/sketchlib_prune_k6`, `psaonly_mic`, `pseudomonadales_random_holdout`), as `best_model_checkpoint` step ÷ `global_step/epoch`. The hours are arithmetic on the 4.101 s/step already of record. **The epoch projections (18 / 23 / 26) are not measured** — they are best-epoch extrapolation plus David's 12-epoch patience, and the 40-epoch ceiling column is what bounds them. The embedding shortfall (287 genomes, all of them batch 3) checked against the 129,386-file `processed/esm` store. Nothing else re-verified.
 >
 > **2026-12-15 @ this commit (`run-on-codon`) — §3.11's rate-band option, its twelve cohort sizes and the null arm's unembeddable genomes only**: all twelve banded tables rebuilt by the module itself and their sizes cross-checked in session against a separately written sizing script that reads the source tables and reimplements the rule from the definition. One independent verifier, given only the twenty-four source and output CSV paths and the rule in words — not the module, not the reported values — re-read every one with stdlib `csv` and returned **all twelve trainable train counts and all 84 per-species counts exactly as recorded**, and confirmed that nothing was added (0/12 subset failures), that only susceptible genomes were ever dropped (0/84 species lost both classes; `dropped_1 = 0` everywhere), and that the reference species and the holdout, `holdout_st` and validate splits are byte-for-byte untouched (0/48 and 0/36 differences). It **refuted** the band itself on 9 of 72 species tests, all below the lower edge by 5.1e-07 to 2.3e-04 — read in session as integer rounding, not a defect: the kept count is `round(n_R * (1-low)/low)`, so the achieved rate misses the edge by at most ~1/2n, and the largest shortfall is the smallest unit (Salmonella meropenem, n = 152, bound 1/304 = 3.3e-03). The strict rule has always rounded the same way. The verifier also established that the non-train splits of every arm-iii table contain paeruginosa rows only, which is assumption 4 of the plan confirmed from the artifacts. The missing-protein counts were read in session against the 130,100-file `processed/protein_sequences` store and `raw/contigs`. The GPU-hour figures are arithmetic on the 4.101 s/step already of record. Nothing else re-verified.
@@ -7293,6 +7295,56 @@ Enterobacterales carry fewer (*E. coli* ~4,500, *Salmonella* ~4,600), so arm iii
 s/step, 15 % under the figure of record, which is kept. (3) Dropping the null means **arm iii has no same-cohort
 unthinned comparator**; the ladder's PsA rungs are the only baseline. (4) Arm ii's banded tables are in scratch and
 have not been built into the processed tree or verified by the independent route the other tables went through.
+
+**Decided by David, 2026-12-16: train all four drugs, all three arms.** *"Those numbers are fine. Lets do all four
+with i), ii) and iii). Good experiments."* So twelve runs: four drugs × three arms × MIC interval × k 6, under the
+12-epoch rule. 428 GPU-h central, 896 at the 40-epoch ceiling.
+
+**Arm ii's banded tables are built**, at
+`$AMR/processed/thinned_random_holdout/pseudomonadales/sketchlib_prune_k6/splits_odds_band2`, by the driver's own
+`splits` stage (`COHORT=pseudomonadales KS=6`), from
+`sketchlib_prune_k6/splits_before_balancing` — which the same run wrote and which is **byte-identical to the existing
+`splits`**, so the thinning is unchanged and only the balancing is new. No `filter` stage: every genome of this cohort
+was sketched and clustered, and `check-splits` is what proves none of the kept ones lacks an embedding. Train rows
+(PsA never thinned; only Acinetobacter moves):
+
+| drug | as built | banded | Acinetobacter | species-only AUROC, as built → banded |
+|---|---|---|---|---|
+| ciprofloxacin | 4,768 | **4,047** | 2,339 → 1,618 (83.2 → 75.7 %R) | 0.638 → **0.580** |
+| ceftazidime | 4,654 | **4,238** | 2,084 → 1,668 (73.2 → 66.5 %R) | 0.621 → **0.581** |
+| meropenem | 5,364 | **4,182** | 2,737 → 1,555 (78.2 → 61.5 %R) | 0.678 → **0.580** |
+| tobramycin | 2,852 | **2,643** | 1,065 → 856 (64.5 → 55.8 %R) | 0.621 → **0.576** |
+
+**Two defects in the driver, found by building arm ii and fixed before anything trained.** Both are the silent kind:
+each produced a complete, well-formed table that was not the table it was named.
+
+1. **`BAND` named a directory but never reached the balancer** (`d48e27e`). `splits` called
+   `balance_species_to_reference_rate` with no band flag, so it always wrote **strict** tables — every species at the
+   reference's exact rate — into a directory called `splits_odds_band2`. Caught because arm ii's first banded build
+   put Acinetobacter at PsA's rate to the decimal (meropenem 44.5 %R, 1,077 genomes) instead of the band's 61.5 % and
+   1,555. **Arm iii's tables of record were never affected**: they were built outside this driver by the band_sizing
+   scripts, which passed `--odds-band 2` themselves. The strict build was deleted and rebuilt.
+2. **The driver balanced at seed 1; every table of record was written at seed 0** (`c4e9e49`). Balancing drops
+   genomes at random from the class a species holds in excess, so the seed decides *which* ones — sizes and rates are
+   identical at any seed. The two draws of arm iii ciprofloxacin share 38,809 of 45,902 train genomes; **7,093 are
+   swapped**. `split_manifest.json` records `seed: 0` for all four `*_embeddable` directories. The driver now defaults
+   to 0 (`BALANCE_SEED` overrides), so it reproduces the record instead of competing with it.
+
+**Verification of the rebuild.** At seed 0 the driver's `splits` stage reproduces the seed-0 arm ii build
+**byte-for-byte on all four drugs**, and its balancer reproduces **arm iii's four `splits_odds_band2_embeddable`
+tables byte-for-byte** from `splits_before_balancing_embeddable`. Both arms are therefore drawn alike, from one code
+path, at one seed.
+
+**Also fixed (`e3f905c`): the stopping rule now names the models directory.** `STOPPING=epoch12` writes to
+`models_epoch12/`. Arm i already holds MIC models under `sketchlib_prune_k6/models/` trained with the comparator's
+step-window rule, and their Phase 1c read-out is recorded here; re-running arm i under the 12-epoch rule — which the
+programme needs so that all three arms are one estimator — would have written straight over them.
+
+**`check-splits`, 2026-12-16** (`KS=6`, the four drugs): arm i **PASS**, 7,655 genomes, 0 without a `.pt`. Arm ii
+**ok** on all ten drugs, 12,272 genomes, **2** without a `.pt`. Arm iii **ok** on all four, 68,850 genomes, **52**
+without a `.pt`. Every missing genome is in the 714-genome batch 3, whose ESM array (3 tasks) was submitted once the
+96,200-genome array drained; the store stood at 129,982 of 130,100. No `no interval` row in any of the four drugs of
+any arm.
 
 **Superseded, kept but not to be trained on**: `unthinned_balanced/splits`, `unthinned_rate_band2/splits`,
 `unthinned_odds_band2/splits`, and `sketchlib_prune_k{4,6}/{splits,splits_rate_band2,splits_odds_band2}`. The first
