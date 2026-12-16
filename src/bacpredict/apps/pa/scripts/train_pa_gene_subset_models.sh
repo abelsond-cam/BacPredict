@@ -21,12 +21,16 @@
 #   submit        Stage C — one chain per arm
 #   status        per arm: finished, newest checkpoint, live jobs
 #
-# THE ARMS, and why they are these three (Stage A's numbers, PROJECT_STATE §3.11):
+# THE ARMS, and why they are these four (Stage A's numbers, PROJECT_STATE §3.11):
 #   pool_gyra     gyrA alone. Frozen ESM 0.8372 holdout. Unlikely to gain from fine-tuning — one token's
 #                 contextualised row — but it is the cleanest test of whether the mechanism helps at all.
-#   pool_fq3      gyrA, gyrB, parC. Frozen 0.8763, the best Stage A arm. ⚠ Stage A's decomposition showed the
-#                 gain is gyrB's, not parC's (gyrA+gyrB 0.8775, gyrA+parC 0.8394), which is not what either
-#                 gene's solo AUROC predicts.
+#   pool_gyra_gyrb  gyrA + gyrB. Frozen 0.8775 holdout — the best Stage A arm, and the one that made the
+#                 three-gene set look informative: gyrA+parC is 0.8394, barely above gyrA's 0.8372. gyrB
+#                 is rank 3,783 of 7,729 alone (0.5478), so this pairing is not what either gene's solo
+#                 AUROC predicts. David, 2026-12-16: fine-tune it.
+#   pool_fq3      gyrA, gyrB, parC. Frozen 0.8763 — within noise of gyrA+gyrB, so parC adds nothing here.
+#                 Kept because it is the set the plan named, and because parC is a catalogue determinant
+#                 whose contribution the fine-tune may yet find where the frozen mean cannot.
 #   pool_top100   the top 100 of THIS cohort's train out-of-fold ranking. Frozen 0.8441 — worse than three genes.
 #                 Excludes gyrB (rank 3,783 of 7,729 on ESM), so it is not nested inside pool_fq3.
 # Each is read against its own Stage A arm. There is no whole-genome GPU arm: David, 2026-12-16, deferred the
@@ -58,6 +62,7 @@ TOP_N=${PA_TOP_N:-100}
 # (results/IG_attribution/psa/annotation/pao1_stover_node_pa_numbers.csv). Re-verify the same way before
 # trusting any new id: a node id is only meaningful against the build it was read from.
 GYRA=${PA_GYRA:-1762}
+GYRA_GYRB=${PA_GYRA_GYRB:-1762 3116}
 FQ3=${PA_FQ3:-1762 3116 2204}
 
 DRIVER=$HERE/src/bacpredict/apps/pa/scripts/train_pa_thinned_models.sh
@@ -66,10 +71,11 @@ die() { echo "ERROR: $*" >&2; exit 2; }
 
 nodes_of() {  # nodes_of <arm> -> the --pool-nodes spec
     case $1 in
-    pool_gyra)   echo "$GYRA" ;;
-    pool_fq3)    echo "$FQ3" ;;
-    pool_top100) echo "$RANKING:$TOP_N" ;;
-    *) die "unknown arm $1 (pool_gyra | pool_fq3 | pool_top100)" ;;
+    pool_gyra)      echo "$GYRA" ;;
+    pool_gyra_gyrb) echo "$GYRA_GYRB" ;;
+    pool_fq3)       echo "$FQ3" ;;
+    pool_top100)    echo "$RANKING:$TOP_N" ;;
+    *) die "unknown arm $1 (pool_gyra | pool_gyra_gyrb | pool_fq3 | pool_top100)" ;;
     esac
 }
 
@@ -92,7 +98,7 @@ run_arm() {  # run_arm <arm> <stage…>
     echo "=== $arm: pooling $spec"
     # POOL_ARM puts the arm in the models path, so a subset run can never be written over the whole-genome
     # comparator; PA_TRAIN_ESM swaps the store for this arm only. STOPPING=epoch12 and the binary model type are
-    # the rules of record (David, 2026-12-15), so only the pooled gene set differs between the three arms.
+    # the rules of record (David, 2026-12-15), so only the pooled gene set differs between the arms.
     # ⚠ The smoke has its own cohort variables (SMOKE_K, SMOKE_DRUG), and they default to k 4 / meropenem.
     # Pinned here to this arm's own cohort: a smoke that exercised a different split table than Stage C will
     # would be testing the pool-mask path against genomes the arm never trains on.
@@ -102,7 +108,7 @@ run_arm() {  # run_arm <arm> <stage…>
         bash "$DRIVER" "$@"
 }
 
-ARMS=(pool_gyra pool_fq3 pool_top100)
+ARMS=(pool_gyra pool_gyra_gyrb pool_fq3 pool_top100)
 stage=${1:-}; shift || true
 [[ $# -gt 0 ]] && ARMS=("$@")
 
@@ -114,7 +120,7 @@ arms)
     echo "splits  $K/splits/${DRUG}_split.csv"
     echo "ranking $RANKING"
     for a in "${ARMS[@]}"; do
-        printf '%-12s nodes %-40s -> %s\n' "$a" "$(nodes_of "$a")" \
+        printf '%-15s nodes %-40s -> %s\n' "$a" "$(nodes_of "$a")" \
             "$K/models_${STOPPING:-epoch12}/binary_$a/$DRUG"
     done
     echo

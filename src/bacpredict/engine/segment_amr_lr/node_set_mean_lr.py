@@ -92,7 +92,7 @@ import pandas as pd
 
 from bacpredict.engine.embedding.nuna_assignments import NunaAssignments, load_nuna_assignments
 from bacpredict.engine.embedding.segment_locator import read_embedding_rows
-from bacpredict.engine.segment_amr_lr.fit_lr import fit_score_step
+from bacpredict.engine.segment_amr_lr.fit_lr import LOGREG_KW, fit_score_step
 from bacpredict.engine.splits.load_splits import load_split_ids, load_splits, load_thinned_split_ids
 
 logger = logging.getLogger(__name__)
@@ -100,6 +100,7 @@ logger = logging.getLogger(__name__)
 #: Denominator rules. ``fixed`` divides by ``|S|`` (absence encoded); ``present`` by the number of
 #: selected nodes the genome actually carries (variance only).
 DENOMINATORS = ("fixed", "present")
+COMBINES = ("mean", "concat")
 
 #: The read-outs every arm is scored on, as ``name -> (split_value, thinned_only)``. ``holdout`` is the
 #: whole held-out set; ``test_thinned`` is the cluster-disjoint subset of it; ``holdout_st`` is the
@@ -162,6 +163,26 @@ def _pool_one_genome(
     return total, len(present), True
 
 
+def _concat_one_genome(node_ids: np.ndarray, emb: np.ndarray, selected: np.ndarray) -> tuple[np.ndarray, int]:
+    """Lay one genome's selected nodes side by side → ``(block_vector, n_present_nodes)``.
+
+    One ``dim``-wide block per node of ``selected``, **in that array's order**, so column *j* means the
+    same gene in every genome — the whole point of concatenating rather than pooling. A node the genome
+    does not carry leaves its block zero, which is the same absence convention the ``fixed`` denominator
+    uses; a node carried more than once contributes the mean of its copies, as in :func:`_pool_one_genome`.
+    """
+    dim = emb.shape[1]
+    block = np.zeros(len(selected) * dim, dtype=np.float64)
+    n_present = 0
+    for position, node in enumerate(selected):
+        rows = emb[node_ids == node]
+        if len(rows) == 0:
+            continue
+        block[position * dim:(position + 1) * dim] = rows.mean(axis=0, dtype=np.float64)
+        n_present += 1
+    return block, n_present
+
+
 def build_set_mean_features(
     sample_ids: list[str],
     assignments: NunaAssignments,
@@ -170,12 +191,30 @@ def build_set_mean_features(
     store_kind: str,
     nodes: list[int] | None,
     denominator: str,
+    combine: str = "mean",
 ) -> SetMeanFeatures:
-    """Pool each genome's selected node vectors into one row.
+    """Build each genome's feature row from its selected node vectors.
+
+    ``combine="mean"`` (the default, and every arm of record) averages them into one ``dim``-wide row.
+    ``combine="concat"`` lays them side by side instead, ``len(nodes) * dim`` wide.
+
+    ⚠ **The two answer different questions.** A mean is additive with the genes' weights *tied*: its
+    logit is ``a·v_1 + a·v_2 + …`` for one shared ``a``. A concatenation frees them — ``a_1·v_1 +
+    a_2·v_2 + …`` — and so **contains the mean as the special case** ``a_1 = a_2 = …``. Concatenation
+    is therefore the ceiling of any *additive* use of a gene set, which is what makes it the comparison
+    an interaction claim has to clear. Neither has an interaction term: both are linear in each gene.
+    See ``apps/pa/gene_subset_prediction_methods.md`` §10.1.
+
+    ⚠ It is also ``len(nodes)`` times wider, so at a fixed penalty it can lose to the mean through
+    variance alone. Read the two at a matched penalty, or at one selected on validate (``select_c`` in
+    :func:`run`), before concluding that tying the weights helped.
 
     ``nodes=None`` means every protein of the genome — the mask-normalised genome mean, the comparator
-    arm — and then ``denominator`` is ignored, because the genome mean has only one definition.
+    arm — and then ``denominator`` and ``combine`` are ignored, because the genome mean has only one
+    definition.
     """
+    if combine not in COMBINES:
+        raise ValueError(f"combine must be one of {COMBINES}; got {combine!r}")
     if denominator not in DENOMINATORS:
         raise ValueError(f"denominator must be one of {DENOMINATORS}; got {denominator!r}")
     selected = np.asarray(sorted(set(nodes)), dtype=np.int64) if nodes is not None else None
@@ -200,6 +239,12 @@ def build_set_mean_features(
         if selected is None:
             rows[sid] = emb.mean(axis=0, dtype=np.float64).astype(np.float32)
             present_counts[sid] = int(emb.shape[0])
+            continue
+        if combine == "concat":
+            block, n_present = _concat_one_genome(node_ids, emb, selected)
+            present_counts[sid] = n_present
+            n_empty += int(n_present == 0)
+            rows[sid] = block.astype(np.float32)
             continue
         total, n_present, averaged = _pool_one_genome(node_ids, emb, selected)
         multi_copy += int(averaged)
@@ -293,6 +338,8 @@ def run(
     all_nodes: bool = False,
     denominators: tuple[str, ...] = ("fixed",),
     species: str | None = None,
+    combine: str = "mean",
+    select_c: tuple[float, ...] | None = None,
 ) -> pd.DataFrame:
     """Fit one arm's head on every denominator, score it on every read-out, and write the tables.
 
@@ -344,7 +391,7 @@ def run(
         reported_n_nodes = None if all_nodes else len(chosen or ())
         feats = build_set_mean_features(
             universe, assignments, Path(embed_dir), store_kind=store_kind,
-            nodes=chosen, denominator=denominator,
+            nodes=chosen, denominator=denominator, combine=combine,
         )
         counts = np.array(list(feats.present_counts.values()))
         feature_notes[reported_denominator] = {
@@ -357,10 +404,24 @@ def run(
             "dim": int(feats.frame.shape[1]),
         }
         logger.info("features (%s): %s", reported_denominator, feature_notes[reported_denominator])
+        # The penalty, when the caller asked for one to be chosen. Selected on VALIDATE — never on a
+        # read-out — so the holdout takes no part in it, exactly as the node set does not.
+        chosen_c = None
+        if select_c:
+            scored = []
+            for candidate in select_c:
+                probe = fit_score_step(
+                    feats.frame, kind="numeric", standardise=True, label_map=label_map,
+                    train_ids=train_ids, validate_ids=validate_ids, evaluate_ids=validate_ids, c=candidate,
+                )
+                scored.append((probe.get("metrics", {}).get("auroc", float("nan")), candidate))
+            chosen_c = max(scored, key=lambda pair: (pair[0] if pair[0] == pair[0] else -1.0))[1]
+            logger.info("penalty chosen on validate: C=%s from %s", chosen_c,
+                        [(round(a, 4), c) for a, c in scored])
         for readout, ids in readout_ids.items():
             step = fit_score_step(
                 feats.frame, kind="numeric", standardise=True, label_map=label_map,
-                train_ids=train_ids, validate_ids=validate_ids, evaluate_ids=ids,
+                train_ids=train_ids, validate_ids=validate_ids, evaluate_ids=ids, c=chosen_c,
             )
             if "error" in step:
                 logger.warning("arm %s / %s / %s: %s", arm, denominator, readout, step["error"])
@@ -371,6 +432,10 @@ def run(
             metrics, op = step["metrics"], step["operating_point"] or {}
             records.append({
                 "arm": arm, "drug": drug, "store": store_kind, "denominator": reported_denominator,
+                "combine": combine if not all_nodes else "mean",
+                "c": chosen_c if chosen_c is not None else LOGREG_KW["C"],
+                "c_selected_on": "validate" if chosen_c is not None else "pinned",
+                "n_features": step["n_features"],
                 "readout": readout, "n_selected_nodes": reported_n_nodes,
                 "n_train": step["n_train"], "n_validate": step["n_validate"], "n_eval": step["n_evaluate"],
                 "n_eval_pos": int(sum(step["eval_labels"].values())),
@@ -393,6 +458,8 @@ def run(
         "split_table": str(split_table), "split_table_md5": _md5(Path(split_table)),
         "nuna_parquet": str(nuna_parquet), "species": species,
         "selection": selection, "node_ids": chosen, "denominators": list(denominators),
+        "combine": combine,
+        "select_c_grid": list(select_c) if select_c else None,
         "features": feature_notes,
         "splits": {"train": len(train_ids), "validate": len(validate_ids),
                    **{k: len(v) for k, v in readout_ids.items()}},
@@ -427,6 +494,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--denominator", nargs="+", default=["fixed"], choices=DENOMINATORS,
                    help="fixed: divide by |S|, so absence is encoded (default). present: by what the genome carries.")
     p.add_argument("--species", default=None, help="Read only this species' rows from a multi-species table.")
+    p.add_argument("--combine", default="mean", choices=COMBINES,
+                   help="mean: average the selected nodes into one row (every arm of record). concat: lay them "
+                        "side by side, len(nodes) x dim wide — the ceiling of any additive use of the set.")
+    p.add_argument("--select-c", type=lambda s: tuple(float(x) for x in s.replace(",", " ").split()), default=None,
+                   help="Choose the L2 penalty from this grid by VALIDATE AUROC instead of the pinned C=1. Use it "
+                        "only where the comparison is about the penalty: a selected C is not comparable with the "
+                        "pinned arms. The chosen value is recorded in every output row.")
     return p
 
 
@@ -439,6 +513,7 @@ def main() -> None:
         out_dir=args.out_dir, drug=args.drug, arm=args.arm, store_kind=args.store_kind,
         nodes=args.nodes, ranking_csv=args.ranking_csv, top_n=args.top_n, all_nodes=args.all_nodes,
         denominators=tuple(args.denominator), species=args.species,
+        combine=args.combine, select_c=args.select_c,
     )
     with pd.option_context("display.width", 200, "display.max_columns", 40):
         print(result.to_string(index=False))

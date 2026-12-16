@@ -116,12 +116,17 @@ opposite directions).
 
 ## 5. The gene sets
 
-| arm | node set | size |
-|---|---|--:|
-| `pool_gyra` | 1762 | 1 |
-| `pool_fq3` | 1762, 3116, 2204 (*gyrA*, *gyrB*, *parC*) | 3 |
-| `pool_top100` | the top 100 by train out-of-fold AUROC | 100 |
-| `pool_allgenes` | every gene the genome carries — the comparator, **Stage A only** | ~6,400 |
+| arm | node set | size | stages |
+|---|---|--:|---|
+| `pool_gyra` | 1762 | 1 | A, B |
+| `pool_gyra_gyrb` | 1762, 3116 (*gyrA*, *gyrB*) | 2 | A, B |
+| `pool_gyra_parc` | 1762, 2204 (*gyrA*, *parC*) | 2 | A — the matched control for the row above |
+| `pool_fq3` | 1762, 3116, 2204 (*gyrA*, *gyrB*, *parC*) | 3 | A, B |
+| `pool_top100` | the top 100 by train out-of-fold AUROC | 100 | A, B |
+| `pool_allgenes` | every gene the genome carries — the comparator, **Stage A only** | ~6,400 | A |
+
+The two concatenation arms — `concat_gyra_gyrb` and `concat_fq3` — use the same node sets and are described
+in §10.1; they are Stage A only, because Bacformer's genome head pools and does not concatenate.
 
 **Selection.** The top 100 are ranked by `fit_one_segment_imputed` out-of-fold AUROC computed **on the k6
 train split alone**, with the holdout passed as `eval_ids` so it never participates. Selecting on train and
@@ -132,7 +137,11 @@ quoted as a result.
 would be a different experiment and B could not be read against A. Selecting on Bacformer instead is a
 separate question — §13.2.
 
-⚠ **A fourth set belongs here now.** Stage A's decomposition found *gyrA* + *gyrB* carrying essentially all of `pool_fq3`'s gain while *gyrA* + *parC* adds nothing (`PROJECT_STATE.md` §3.11), so `pool_gyra_gyrb` is the sharpest two-gene set to carry into Stage B — and §10.1 argues how that result should and should not be read. These three arms were chosen before it was run.
+⚠ **`pool_gyra_gyrb` was added after the first three.** Stage A's decomposition found *gyrA* + *gyrB*
+carrying essentially all of `pool_fq3`'s gain while *gyrA* + *parC* adds nothing (`PROJECT_STATE.md` §3.11),
+so it is the sharpest two-gene set in the plan and it is a Stage B arm (David, 2026-12-16). §10.1 argues how
+that result should and should not be read. `pool_gyra_parc` stays a Stage A arm only: it exists to make the
+*parC*-vs-*gyrB* contrast matched, and there is nothing to fine-tune about a control.
 
 ⚠ **Arms (ii) and (iii) are not nested.** On ESM, *gyrB* ranks 4,344 of 7,724 and is nowhere near the top-100
 cut, so `pool_top100` **excludes a gene `pool_fq3` deliberately includes**. Say so whenever they are compared.
@@ -280,7 +289,7 @@ it up. Ranks from the per-node CSVs of §1 (the unthinned screen):
   *gyrA* + *parC* adds nothing — though *parC* is rank 2 and *gyrB* rank 3,783. **So a gene's solo screen
   AUROC does not predict what it contributes to a pooled mean**, and this limitation is not a footnote about
   one missing determinant: it is a limitation of ranking genes one at a time in order to pool them together.
-  §13's end-note 4 (select on Bacformer, score against the catalogues) is the follow-up that can test it.
+  §13.2 (select on Bacformer, score against the catalogues) is the follow-up that can test it.
 - **On frozen Bacformer it misses the cut by 0.0010**, after gaining **+0.158** over ESM: the largest ESM →
   Bacformer move of the three determinants, and the only positive one.
 - ⚠ Whether that gain is *gyrB* itself becoming readable in genomic context, or its PA0001–PA0005
@@ -336,8 +345,9 @@ same number of genomes carrying none of the set, and the same median carried cou
 *parC*-vs-*gyrB* is a matched comparison. Only the step from one gene to two moves the empty count, and it moves
 it by nine genomes in a 4,545-genome universe — too few to produce the observed gap, but worth stating.
 
-**So the open question is sharp, and two cheap experiments separate the candidates.** Neither is in the current
-plan; both are frozen-embedding work, CPU-only, on the cohort already built.
+**So the open question is sharp, and two cheap experiments separate the candidates.** Both are
+frozen-embedding work, CPU-only, on the cohort already built. **Experiment A is in the plan** (David,
+2026-12-16: *"Run concat first. Just on gyrA/gyrB and gyrA/B/parC"*); experiment B is not, and is §13.4.
 
 | experiment | features | what each outcome would mean |
 |---|---|---|
@@ -345,22 +355,48 @@ plan; both are frozen-embedding work, CPU-only, on the cohort already built.
 | **B. An explicit interaction term** | top-*k* PCs of each gene plus their `k²` pairwise products (`k ≈ 20` → ~440 features, well posed on 2,429 train genomes) | A gain **over** experiment A is direct evidence of multiplicative *gyrA* × *gyrB* structure in ESM space — the thing the conformational hypothesis predicts — with no Bacformer involved. No gain over A argues the complementarity is linear. |
 
 ⚠ Experiment A must not be read naively: 1,920 features on 2,429 train genomes under a fixed `C = 1` can lose to
-the tied model through variance alone. The comparison needs the penalty handled deliberately (a `C` sweep on
-train, or matched effective degrees of freedom) — otherwise "concatenation lost" means "concatenation overfitted".
-Choosing that penalty is a statistical decision, not an implementation detail.
+the tied model through variance alone. The comparison needs the penalty handled deliberately — otherwise
+"concatenation lost" means "concatenation overfitted". Choosing that penalty is a statistical decision, not an
+implementation detail.
+
+#### How experiment A is run
+
+`run_pa_gene_subset_heads.sh concat` submits **four** arms, not two, because the penalty has to be handled on
+both sides of the comparison:
+
+| arm | node set | combine | penalty |
+|---|---|---|---|
+| `concat_gyra_gyrb` | 1762, 3116 | `concat` (1,920 features) | selected on **validate** |
+| `concat_fq3` | 1762, 3116, 2204 | `concat` (2,880 features) | selected on **validate** |
+| `pool_gyra_gyrb_selc` | 1762, 3116 | `mean` (960 features) | selected on **validate** |
+| `pool_fq3_selc` | 1762, 3116, 2204 | `mean` (960 features) | selected on **validate** |
+
+- **The grid is `0.001 0.01 0.1 1 10 100`**, and `C` is chosen by **validate** AUROC — never on a read-out,
+  exactly as the node set is chosen on train. `--select-c` in
+  [`node_set_mean_lr.py`](../../engine/segment_amr_lr/node_set_mean_lr.py) does this; every output row records
+  `c` and `c_selected_on`, and the `collect` stage prints both and warns when a table mixes them.
+- **The mean arms are re-run with a selected `C` rather than reused from §5.** `pool_gyra_gyrb` at the pinned
+  `C = 1` is not comparable with a concat arm at a selected one: the difference would be representation *and*
+  penalty at once. The four arms above share one rule, so only `combine` differs between the pairs.
+- ⚠ **These four are therefore not comparable with the pinned-`C` arms of §5 either.** The pinned arms stay the
+  numbers of record for the gene-set question; these answer the mean-vs-concat question only.
+- **Estimator.** The same `StandardScaler` + L2 `LogisticRegression` on both sides — only `C` moves. A
+  **grouped-sparse** estimator (one group per Nuna node) is the right tool at 100 nodes / 96,000 features and is
+  §13.1, not this; at two or three genes an L2 head with a selected penalty is well posed and keeps the arms
+  on one estimator.
 
 **Where an interaction genuinely *can* live: Stage B.** Bacformer's attention makes *gyrA*'s output row a function
 of *gyrB*'s input row — a real interaction, computed **before** anything is pooled. That is the one place in this
 plan where the conformational hypothesis is representable at all. Two things follow:
 
-- **`pool_gyra_gyrb` should be a Stage B arm.** It is now the most interesting two-gene set in the plan, and §5's
-  three arms were chosen before the decomposition was run.
+- **`pool_gyra_gyrb` is a Stage B arm** (David, 2026-12-16). It is the most interesting two-gene set in the
+  plan, and §5's first three arms were chosen before the decomposition was run.
 - **The comparison that isolates interaction is Stage B against the best *additive* frozen model — experiment A —
   not against the mean.** Stage B beating the pooled mean would show only that it beat a weight-tied additive
   model. Stage B beating concatenation is the result that cannot be explained additively.
 
 ⚠ **And a caution on selection.** That *gyrB* sits at rank 123 on frozen Bacformer and rank 4,344 on ESM (§10) is
-suggestive, but it is a single gene on a single drug in a single organism. It motivates end-note 4's catalogue
+suggestive, but it is a single gene on a single drug in a single organism. It motivates §13.2's catalogue
 screen; it does not establish that Bacformer ranking selects determinants better, and nothing here should be
 written up as though it did (David, 2026-12-16: *"we need much more testing than n = 1 to conclude on that"*).
 
@@ -411,14 +447,16 @@ where the frozen mean is not, that is the fine-tune earning its keep, measured d
 
 Each comes **after** this method has been shown to work at all.
 
-**13.1 Concatenate instead of pooling a mean** — ⚠ **promoted by §10.1.** It is no longer just an alternative combiner: it is the **ceiling of any additive use of a gene set**, and so the comparison Stage B must beat before an interaction between genes can be claimed. (David, 2026-12-16: *"a separate and very interesting idea …
-It may perform better than taking the mean."*). A mean attenuates each gene by 1/|S|; a concatenation keeps
-each gene's variation separable. Shapes: `pool_fq3` → 3 × 960 = 2,880 features against ~2,429 train genomes;
-`pool_top100` → 100 × 960 = **96,000**, p/n ≈ 40. So it needs a penalised estimator with **gene-level
-groups**, not the pinned `C=1` head — the natural fit being [`gene_array_lasso`](../../gene_array_lasso/) and
-its verified skglm sparse-group-lasso stack, one group per node, 960 dimensions per group. ⚠ That estimator is
-a decision to take deliberately. It has **no Stage B counterpart**: Bacformer's genome head pools, it does not
-concatenate, so this is a frozen-embedding experiment or it needs its own head design.
+**13.1 Concatenate the top 100** — the part of concatenation that is *not* in the plan. The two- and
+three-gene case was promoted into it by §10.1 and runs as the `concat` stage (David, 2026-12-16: *"a separate
+and very interesting idea … It may perform better than taking the mean"*, then *"Run concat first"*). What
+stays open is the scale: `pool_top100` concatenated is 100 × 960 = **96,000 features**, p/n ≈ 40, where an L2
+head with a selected `C` is no longer the right tool. It needs a penalised estimator with **gene-level
+groups** — the natural fit being [`gene_array_lasso`](../../gene_array_lasso/) and its verified skglm
+sparse-group-lasso stack, one group per node, 960 dimensions per group, which both selects genes and shrinks
+within them. ⚠ That estimator is a decision to take deliberately, not to swap in for whatever fits the memory
+budget. Concatenation has **no Stage B counterpart** at any size: Bacformer's genome head pools, it does not
+concatenate, so this is frozen-embedding work or it needs its own head design.
 
 **13.2 Select on Bacformer rather than ESM, and score the selection against the catalogues** (David,
 2026-12-16: *"Bacformer embeddings see the top hits well and also see some of the interactions better than
@@ -457,5 +495,13 @@ PsA-only recall figure is biased toward chromosomal genes and cannot be de-biase
   mini-set at 0.977 collapsing to 0.574 once its clonal marker was removed. Any TB recall figure needs a
   within-lineage control before it means anything.
 
-**13.4 Cross-species prediction** of PsA with *A. baumannii* / Pseudomonadota / Enterobacterales, and **13.5
+**13.4 An explicit interaction term on frozen ESM** — experiment B of §10.1, the one that tests the
+conformational hypothesis without Bacformer. Features: the top-*k* principal components of each gene's
+vectors plus their *k*² pairwise products (*k* ≈ 20 → ~440 features, well posed on 2,429 train genomes). A
+gain **over the concatenation arm** is direct evidence of multiplicative *gyrA* × *gyrB* structure in ESM
+space; no gain over it argues the complementarity is linear. ⚠ It is a different estimator from every arm of
+record and shares none of their numbers — and a PC basis fitted on train is one more thing the holdout must
+not see.
+
+**13.5 Cross-species prediction** of PsA with *A. baumannii* / Pseudomonadota / Enterobacterales, and **13.6
 adding samples back** — whether the cohort needs to stay thinned at all.

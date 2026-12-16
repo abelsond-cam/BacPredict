@@ -41,6 +41,7 @@ def fit_score_step(
     train_ids: list[str],
     validate_ids: list[str],
     evaluate_ids: list[str],
+    c: float | None = None,
 ) -> dict:
     """Fit one LogisticRegression probe on TRAIN, score on EVALUATE.
 
@@ -53,6 +54,10 @@ def fit_score_step(
         ``"categorical"`` (one-hot encode, encoder fit on train) or ``"numeric"``.
     standardise
         Fit a ``StandardScaler`` on train and apply to all splits (numeric only).
+    c
+        Inverse L2 strength. ``None`` (the default) keeps the pinned ``LOGREG_KW`` value, which is what
+        makes every arm's number comparable; pass one only where the comparison itself is about the
+        penalty, and record it beside the result.
     label_map, train_ids, validate_ids, evaluate_ids
         The canonical clean splits + 0/1 labels.
 
@@ -95,7 +100,10 @@ def fit_score_step(
             x_va = scaler.transform(x_va) if va else x_va
             x_ev = scaler.transform(x_ev)
 
-    clf = LogisticRegression(**LOGREG_KW)
+    # The pinned head unless a caller names the penalty. Only the gene-subset concat arm does, and only
+    # because a wider feature block can lose at a fixed C through variance rather than information — see
+    # apps/pa/gene_subset_prediction_methods.md §10.1. Everything else keeps C = 1 and stays comparable.
+    clf = LogisticRegression(**{**LOGREG_KW, **({"C": c} if c is not None else {})})
     clf.fit(x_tr, y_tr)
     ev_prob = clf.predict_proba(x_ev)[:, 1]
     metrics = compute_full_metrics(y_ev, ev_prob)

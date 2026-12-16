@@ -75,13 +75,14 @@ def _build_cohort(tmp_path: Path, n: int = 40, *, signal: float = 6.0, noise_sca
             "nuna": nuna, "split_table": split_table}
 
 
-def _features(c: dict, nodes, denominator: str, ids=None):
+def _features(c: dict, nodes, denominator: str, ids=None, combine: str = "mean"):
     from bacpredict.engine.embedding.nuna_assignments import load_nuna_assignments
 
     sample_ids = ids if ids is not None else c["ids"]
     assignments = load_nuna_assignments(c["nuna"], genomes=sample_ids)
     return nsm.build_set_mean_features(
-        sample_ids, assignments, c["embed_dir"], store_kind="esm", nodes=nodes, denominator=denominator
+        sample_ids, assignments, c["embed_dir"], store_kind="esm", nodes=nodes,
+        denominator=denominator, combine=combine,
     )
 
 
@@ -254,3 +255,150 @@ def test_the_manifest_records_the_node_set_the_store_and_the_split_fingerprint(t
     table = pd.read_csv(out / f"pool_fq_set_mean_lr_{DRUG}.csv")
     assert set(table["denominator"]) == {"fixed", "present"}
     assert (table["n_selected_nodes"] == 2).all()
+
+
+# ------------------------------------------------------------------------- concatenating, not pooling
+
+
+def test_concat_is_one_block_per_node_in_the_sets_own_order(tmp_path: Path):
+    """Column j means the same gene in every genome — which is the whole reason to concatenate."""
+    c = _build_cohort(tmp_path)
+    sample = c["ids"][0]  # i even: carries SIGNAL, NOISE and ACC
+    raw = torch.load(c["embed_dir"] / f"{sample}_esm_embeddings.pt", map_location="cpu")
+    rows = raw["protein_embeddings"].squeeze(0).numpy()
+
+    assigned = pd.read_parquet(c["nuna"])
+    flat_of = dict(zip(assigned.loc[assigned.genome_id == sample, "node_id"],
+                       assigned.loc[assigned.genome_id == sample, "flat_index"], strict=True))
+
+    nodes = [SIGNAL_NODE, NOISE_NODE]  # resolved to sorted order inside the builder
+    feats = _features(c, nodes, "fixed", combine="concat")
+    dim = rows.shape[1]
+    assert feats.frame.shape[1] == len(nodes) * dim
+
+    block = feats.frame.loc[sample].to_numpy()
+    for position, node in enumerate(sorted(nodes)):
+        np.testing.assert_allclose(block[position * dim:(position + 1) * dim], rows[flat_of[node]], rtol=1e-5)
+
+
+def test_a_node_a_genome_lacks_leaves_its_block_zero(tmp_path: Path):
+    c = _build_cohort(tmp_path)
+    without_acc = c["ids"][1]  # i odd does not carry ACC_NODE
+    nodes = sorted([SIGNAL_NODE, ACC_NODE])
+    feats = _features(c, nodes, "fixed", combine="concat")
+    dim = feats.frame.shape[1] // len(nodes)
+    position = nodes.index(ACC_NODE)
+
+    block = feats.frame.loc[without_acc].to_numpy()[position * dim:(position + 1) * dim]
+    assert not block.any()
+    assert feats.present_counts[without_acc] == 1
+
+
+def test_concat_of_one_node_is_the_same_row_as_the_mean_of_one_node(tmp_path: Path):
+    """|S| = 1 leaves nothing to combine, so the two modes must agree exactly."""
+    c = _build_cohort(tmp_path)
+    mean = _features(c, [SIGNAL_NODE], "fixed").frame
+    concat = _features(c, [SIGNAL_NODE], "fixed", combine="concat").frame
+    np.testing.assert_allclose(concat.to_numpy(), mean.to_numpy(), rtol=1e-6)
+
+
+def test_concat_can_represent_what_the_mean_cannot(tmp_path: Path):
+    """The mean ties the genes' weights; concat frees them.
+
+    Built so the two genes must be weighted with *opposite* sign to separate the classes — a function
+    the tied model cannot express at all, and the concatenated one can. This is §10.1's claim as a test.
+
+    ``signal=0`` makes both genes pure i.i.d. noise, so the label lives **only** in their difference.
+    That matters: with a class shift on one gene the mean would score 1.0 too, and the test would pass
+    for the wrong reason.
+    """
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.preprocessing import StandardScaler
+
+    c = _build_cohort(tmp_path, n=120, signal=0.0)
+    ids = c["ids"]
+
+    mean = _features(c, [SIGNAL_NODE, NOISE_NODE], "fixed", ids=ids).frame.loc[ids].to_numpy()
+    concat = _features(c, [SIGNAL_NODE, NOISE_NODE], "fixed", ids=ids, combine="concat").frame.loc[ids].to_numpy()
+    dim = concat.shape[1] // 2
+
+    # a label that lives in the DIFFERENCE of the two genes' first coordinate. For i.i.d. Gaussians the
+    # sum and the difference are independent, so the mean — which keeps only the sum — cannot see it.
+    difference = concat[:, 0] - concat[:, dim]
+    y = (difference > np.median(difference)).astype(int)
+
+    def auroc(x):
+        from sklearn.metrics import roc_auc_score
+
+        xs = StandardScaler().fit_transform(x)
+        model = LogisticRegression(C=1.0, solver="lbfgs", max_iter=2000).fit(xs, y)
+        return roc_auc_score(y, model.predict_proba(xs)[:, 1])
+
+    assert auroc(concat) > 0.95, "concat should recover a difference it has the columns to express"
+    assert auroc(mean) < 0.70, "the mean keeps only the sum, which is independent of the difference"
+
+
+def test_an_unknown_combine_is_refused(tmp_path: Path):
+    c = _build_cohort(tmp_path)
+    with pytest.raises(ValueError, match="combine must be one of"):
+        _features(c, [SIGNAL_NODE], "fixed", combine="sum")
+
+
+def _with_validate(c: dict, tmp_path: Path) -> Path:
+    """The fixture's table re-cut into train/validate/holdout, since a penalty is chosen on validate."""
+    ids = c["ids"]
+    split_of = {s: ("train", "validate", "holdout")[i % 3] for i, s in enumerate(ids)}
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    table = tmp_path / f"{DRUG}_split.csv"
+    table.write_text(
+        "Sample,ast_label,split\n" + "".join(f"{s},{c['label_map'][s]},{split_of[s]}\n" for s in ids)
+    )
+    return table
+
+
+def test_the_result_table_records_which_combine_ran_and_how_wide_it_was(tmp_path: Path):
+    """A concat row and a mean row are not comparable at a glance, so each must say which it is."""
+    c = _build_cohort(tmp_path)
+    nodes = [SIGNAL_NODE, NOISE_NODE]
+    mean = nsm.run(split_table=c["split_table"], nuna_parquet=c["nuna"], embed_dir=c["embed_dir"],
+                   out_dir=tmp_path / "m", drug=DRUG, arm="pool_two", nodes=nodes)
+    concat = nsm.run(split_table=c["split_table"], nuna_parquet=c["nuna"], embed_dir=c["embed_dir"],
+                     out_dir=tmp_path / "x", drug=DRUG, arm="concat_two", nodes=nodes, combine="concat")
+
+    assert set(mean["combine"]) == {"mean"} and set(concat["combine"]) == {"concat"}
+    assert (mean["n_features"] == DIM).all()
+    assert (concat["n_features"] == len(nodes) * DIM).all()
+    # neither selected a penalty, so both must say so rather than imply one was chosen
+    assert set(mean["c_selected_on"]) == {"pinned"} and set(concat["c_selected_on"]) == {"pinned"}
+
+
+def test_select_c_chooses_on_validate_and_names_the_penalty_it_used(tmp_path: Path):
+    """The penalty is a fitted choice, so it is chosen on validate and written down — never on a read-out."""
+    c = _build_cohort(tmp_path, n=90)
+    table = _with_validate(c, tmp_path / "sel")
+    grid = (0.001, 1.0, 100.0)
+    result = nsm.run(split_table=table, nuna_parquet=c["nuna"], embed_dir=c["embed_dir"],
+                     out_dir=tmp_path / "sel_out", drug=DRUG, arm="pool_signal",
+                     nodes=[SIGNAL_NODE], select_c=grid)
+
+    assert set(result["c_selected_on"]) == {"validate"}
+    assert set(result["c"]) <= set(grid)
+    assert len(set(result["c"])) == 1, "one penalty is chosen per feature set, not per read-out"
+
+    manifest = json.loads((tmp_path / "sel_out" / f"pool_signal_set_mean_lr_{DRUG}_manifest.json").read_text())
+    assert manifest["select_c_grid"] == list(grid)
+
+
+def test_without_select_c_the_pinned_penalty_is_what_runs(tmp_path: Path):
+    """The arms of record use LOGREG_KW untouched; the grid must be opt-in, not a quiet default."""
+    from bacpredict.engine.segment_amr_lr.fit_lr import LOGREG_KW
+
+    c = _build_cohort(tmp_path, n=90)
+    table = _with_validate(c, tmp_path / "pin")
+    result = nsm.run(split_table=table, nuna_parquet=c["nuna"], embed_dir=c["embed_dir"],
+                     out_dir=tmp_path / "pin_out", drug=DRUG, arm="pool_signal", nodes=[SIGNAL_NODE])
+
+    assert set(result["c"]) == {LOGREG_KW["C"]}
+    assert set(result["c_selected_on"]) == {"pinned"}
+    manifest = json.loads((tmp_path / "pin_out" / f"pool_signal_set_mean_lr_{DRUG}_manifest.json").read_text())
+    assert manifest["select_c_grid"] is None

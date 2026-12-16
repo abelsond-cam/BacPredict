@@ -11,6 +11,10 @@
 #                 PROJECT_STATE records. Costs seconds; run it first. Exits 1 on a mismatch.
 #   rank          CPU: the per-node screen over every node, on THIS cohort's train split, into this
 #                 cohort's own linear_heads directory. Delegates to run_pa_node_linear_heads.sh.
+#   concat        CPU: mean vs concatenation over the same two named sets (gyrA+gyrB, gyrA+gyrB+parC),
+#                 both with the L2 penalty selected on validate. Answers whether the gain from adding a
+#                 gene needs the weights tied or only added — concat is the ceiling of any additive use
+#                 of a set, so it is what an interaction claim must clear. NOT comparable with `heads`.
 #   heads         CPU: the four arms — pool_gyra, pool_fq3, pool_top100, pool_allgenes — each fitted on
 #                 train and scored on holdout, test_thinned and holdout_st.
 #   collect       Concatenate the arms' tables into one, beside a provenance list.
@@ -63,7 +67,12 @@ SUBSET_CPUS=${SUBSET_CPUS:-8}
 
 read -r -a NAMED_ARR <<<"$NAMED_NODES"
 GYRA=${NAMED_ARR[0]}
+GYRA_GYRB="${NAMED_ARR[0]} ${NAMED_ARR[1]}"
 FQ3=$(IFS=,; echo "${NAMED_ARR[*]}")
+# The penalty grid for the `concat` stage only. Concatenation is len(nodes) times wider than the mean,
+# so at a FIXED C the two differ in regularisation as well as in representation and the comparison is
+# unattributable. Both sides of that stage therefore select C on validate — never on a read-out.
+PENALTY_GRID=${PA_PENALTY_GRID:-0.001 0.01 0.1 1 10 100}
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
@@ -168,6 +177,28 @@ stage_heads() {
     submit_arm pool_allgenes --all-nodes
 }
 
+stage_concat() {
+    # Does the GAIN from adding a gene need the genes' weights TIED, or only ADDED?
+    #
+    # A mean over |S| genes is a logit `a.v_1 + a.v_2 + ...` with ONE shared `a`; a concatenation is
+    # `a_1.v_1 + a_2.v_2 + ...` and so contains the mean as the special case a_1 = a_2. Concatenation is
+    # therefore the CEILING of any additive use of the set — the thing an interaction claim has to clear.
+    # Neither has an interaction term, so a mean beating concat is not evidence of one. See
+    # apps/pa/gene_subset_prediction_methods.md section 10.1.
+    #
+    # Both sides select C on validate, because concat is 2-3x wider and a fixed penalty would confound
+    # width with representation. That makes these four arms comparable with EACH OTHER and NOT with the
+    # pinned-C arms of `heads` — every output row records `c` and `c_selected_on` so the two cannot be
+    # mixed up in a table.
+    preflight
+    mkdir -p "$SUBSET_OUT"
+    echo "=== mean vs concat, penalty selected on validate -> $SUBSET_OUT"
+    submit_arm concat_gyra_gyrb    --nodes "$GYRA_GYRB" --denominator fixed --combine concat --select-c "$PENALTY_GRID"
+    submit_arm concat_fq3          --nodes "$FQ3"       --denominator fixed --combine concat --select-c "$PENALTY_GRID"
+    submit_arm pool_gyra_gyrb_selc --nodes "$GYRA_GYRB" --denominator fixed --combine mean   --select-c "$PENALTY_GRID"
+    submit_arm pool_fq3_selc       --nodes "$FQ3"       --denominator fixed --combine mean   --select-c "$PENALTY_GRID"
+}
+
 stage_collect() {
     preflight
     PYTHONPATH="$ARRAY_REPO/src" "$PY" - "$SUBSET_OUT" "$DRUG" <<'PY'
@@ -191,14 +222,21 @@ for manifest in sorted(out_dir.glob(f"*_set_mean_lr_{drug}_manifest.json")):
     m = json.loads(manifest.read_text())
     provenance.append({"arm": m["arm"], "n_nodes": (m["selection"] or {}).get("n_selected"),
                        "selection": (m["selection"] or {}).get("selection"),
+                       "combine": m.get("combine", "mean"), "select_c_grid": m.get("select_c_grid"),
                        "store": m["store_kind"], "split_md5": m["split_table_md5"], "git_sha": m["git_sha"]})
 pd.DataFrame(provenance).to_csv(out_dir / f"gene_subset_heads_{drug}_provenance.csv", index=False)
 
 print(f"wrote {dest} ({len(frame)} rows) and the provenance list\n")
 with pd.option_context("display.width", 200, "display.max_columns", 40):
-    cols = [c for c in ("arm", "readout", "denominator", "n_selected_nodes", "n_eval", "auroc",
-                        "auprc", "balanced_accuracy") if c in frame.columns]
+    # combine / c / c_selected_on are printed deliberately: a selected-C concat row and a pinned-C mean
+    # row are not comparable, and a table that does not show which is which invites exactly that read.
+    cols = [c for c in ("arm", "readout", "denominator", "combine", "n_selected_nodes", "n_features",
+                        "c", "c_selected_on", "n_eval", "auroc", "auprc", "balanced_accuracy")
+            if c in frame.columns]
     print(frame[cols].to_string(index=False))
+    if "c_selected_on" in frame.columns and frame["c_selected_on"].nunique() > 1:
+        print("\n*** This table mixes arms whose penalty was SELECTED on validate with arms at the pinned "
+              "C=1. Compare only within one value of c_selected_on. ***")
 PY
 }
 
@@ -206,6 +244,7 @@ case ${1:-} in
     gate) stage_gate ;;
     rank) stage_rank ;;
     heads) stage_heads ;;
+    concat) stage_concat ;;
     collect) stage_collect ;;
-    *) echo "usage: $0 {gate|rank|heads|collect}" >&2; exit 2 ;;
+    *) echo "usage: $0 {gate|rank|heads|concat|collect}" >&2; exit 2 ;;
 esac
