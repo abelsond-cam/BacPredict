@@ -337,12 +337,17 @@ def run(
     for denominator in denominators:
         if all_nodes and denominator != denominators[0]:
             continue  # the genome mean has one definition; a second denominator would repeat it
+        # The comparator arm has no node set and no denominator choice, so reporting "fixed" or
+        # "present" would name a rule that did not run, and a node count of 0 would read as "no genes"
+        # when it means "all of them". Report both as what they are.
+        reported_denominator = "genome_mean" if all_nodes else denominator
+        reported_n_nodes = None if all_nodes else len(chosen or ())
         feats = build_set_mean_features(
             universe, assignments, Path(embed_dir), store_kind=store_kind,
             nodes=chosen, denominator=denominator,
         )
         counts = np.array(list(feats.present_counts.values()))
-        feature_notes[denominator] = {
+        feature_notes[reported_denominator] = {
             "n_genomes_pooled": int(len(feats.frame)),
             "n_unreadable": len(feats.unreadable),
             "n_empty": feats.n_empty,
@@ -351,7 +356,7 @@ def run(
             "present_median": float(np.median(counts)) if len(counts) else 0.0,
             "dim": int(feats.frame.shape[1]),
         }
-        logger.info("features (%s): %s", denominator, feature_notes[denominator])
+        logger.info("features (%s): %s", reported_denominator, feature_notes[reported_denominator])
         for readout, ids in readout_ids.items():
             step = fit_score_step(
                 feats.frame, kind="numeric", standardise=True, label_map=label_map,
@@ -359,13 +364,14 @@ def run(
             )
             if "error" in step:
                 logger.warning("arm %s / %s / %s: %s", arm, denominator, readout, step["error"])
-                records.append({"arm": arm, "drug": drug, "store": store_kind, "denominator": denominator,
+                records.append({"arm": arm, "drug": drug, "store": store_kind,
+                                "denominator": reported_denominator,
                                 "readout": readout, "error": step["error"]})
                 continue
             metrics, op = step["metrics"], step["operating_point"] or {}
             records.append({
-                "arm": arm, "drug": drug, "store": store_kind, "denominator": denominator,
-                "readout": readout, "n_selected_nodes": feats.n_selected,
+                "arm": arm, "drug": drug, "store": store_kind, "denominator": reported_denominator,
+                "readout": readout, "n_selected_nodes": reported_n_nodes,
                 "n_train": step["n_train"], "n_validate": step["n_validate"], "n_eval": step["n_evaluate"],
                 "n_eval_pos": int(sum(step["eval_labels"].values())),
                 "auroc": metrics.get("auroc"), "auprc": metrics.get("auprc"),
@@ -374,7 +380,7 @@ def run(
                 "threshold": op.get("threshold"), "threshold_selected_on": op.get("selected_on"),
                 "n_empty_genomes": feats.n_empty, "n_unreadable_genomes": len(feats.unreadable),
             })
-            key = f"{denominator}__{readout}"
+            key = f"{reported_denominator}__{readout}"
             scores[f"{key}__ids"] = np.array(list(step["eval_probs"]), dtype=object).astype(str)
             scores[f"{key}__prob"] = np.array(list(step["eval_probs"].values()), dtype=float)
             scores[f"{key}__label"] = np.array(list(step["eval_labels"].values()), dtype=int)

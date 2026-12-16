@@ -38,12 +38,13 @@ def _write_genome(embed_dir: Path, sample: str, vecs: np.ndarray) -> None:
     )
 
 
-def _build_cohort(tmp_path: Path, n: int = 40) -> dict:
+def _build_cohort(tmp_path: Path, n: int = 40, *, signal: float = 6.0, noise_scale: float = 1.0) -> dict:
     """A cohort where one node carries the label, one is noise, and one is accessory.
 
     Every genome holds ``NOISE_NODE`` then ``SIGNAL_NODE``; half of them also hold ``ACC_NODE``. Only
     the ``SIGNAL_NODE`` row is shifted by class, so a head reading the right rows separates and a head
-    reading a neighbour cannot.
+    reading a neighbour cannot. ``signal`` and ``noise_scale`` set how separable it is — a weak signal
+    against loud noise is what makes a dilution visible rather than saturated at 1.0.
     """
     rng = np.random.default_rng(0)
     ids = [f"R{i}" for i in range(n // 2)] + [f"S{i}" for i in range(n // 2)]
@@ -55,8 +56,8 @@ def _build_cohort(tmp_path: Path, n: int = 40) -> dict:
     for i, g in enumerate(ids):
         carries_acc = i % 2 == 0
         n_prot = 3 if carries_acc else 2
-        vecs = rng.normal(size=(n_prot, DIM))
-        vecs[1, 0] += 6.0 if label_map[g] else -6.0  # the signal lives on flat index 1 only
+        vecs = rng.normal(size=(n_prot, DIM)) * noise_scale
+        vecs[1, 0] += signal if label_map[g] else -signal  # the signal lives on flat index 1 only
         _write_genome(embed_dir, g, vecs)
         rows += [(g, 0, NOISE_NODE), (g, 1, SIGNAL_NODE)]
         if carries_acc:
@@ -188,9 +189,11 @@ def test_the_signal_node_separates_and_a_noise_node_does_not(tmp_path: Path):
 def test_pooling_the_signal_with_noise_dilutes_it(tmp_path: Path):
     """The dilution hypothesis, as arithmetic: a mean over more genes weights the determinant less.
 
-    Not a claim about any real cohort — it pins the mechanism the arms exist to measure.
+    The cohort is deliberately *hard* — a weak signal against loud noise — because on an easy one every
+    arm saturates at 1.0 and the comparison proves nothing. Not a claim about any real cohort; it pins
+    the mechanism the arms exist to measure.
     """
-    c = _build_cohort(tmp_path)
+    c = _build_cohort(tmp_path, n=120, signal=1.2, noise_scale=3.0)
     alone = nsm.run(split_table=c["split_table"], nuna_parquet=c["nuna"], embed_dir=c["embed_dir"],
                     out_dir=tmp_path / "alone", drug=DRUG, arm="pool_signal", nodes=[SIGNAL_NODE])
     diluted = nsm.run(split_table=c["split_table"], nuna_parquet=c["nuna"], embed_dir=c["embed_dir"],
@@ -198,7 +201,21 @@ def test_pooling_the_signal_with_noise_dilutes_it(tmp_path: Path):
 
     a = alone.loc[alone["readout"] == "holdout", "auroc"].iloc[0]
     d = diluted.loc[diluted["readout"] == "holdout", "auroc"].iloc[0]
-    assert a >= d, f"the determinant alone ({a:.3f}) should not lose to the genome mean ({d:.3f})"
+    assert 0.5 < d < a < 1.0, f"expected a visible drop, not saturation: alone {a:.3f}, genome mean {d:.3f}"
+
+
+def test_the_comparator_arm_reports_a_genome_mean_not_a_denominator_rule(tmp_path: Path):
+    """--all-nodes chose no node set and applied no denominator rule, so it must not claim either.
+
+    A 0 in ``n_selected_nodes`` would read as "no genes" when it means "all of them", and "fixed" would
+    name a rule that never ran.
+    """
+    c = _build_cohort(tmp_path)
+    table = nsm.run(split_table=c["split_table"], nuna_parquet=c["nuna"], embed_dir=c["embed_dir"],
+                    out_dir=tmp_path / "all", drug=DRUG, arm="pool_allgenes", all_nodes=True)
+
+    assert set(table["denominator"]) == {"genome_mean"}
+    assert table["n_selected_nodes"].isna().all()
 
 
 def test_top_n_selection_ranks_on_the_train_column_never_the_holdout_one(tmp_path: Path):

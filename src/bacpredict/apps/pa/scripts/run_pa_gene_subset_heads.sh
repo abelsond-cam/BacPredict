@@ -1,0 +1,211 @@
+#!/usr/bin/env bash
+# Stage A of the gene-subset arm: does pooling only the selected genes beat pooling all ~6,400?
+# Frozen ESM-C means through the pinned logistic head — no Bacformer, no GPU. The argument, the cohort
+# and the read-outs are apps/pa/gene_subset_prediction_methods.md; state is PROJECT_STATE.md.
+#
+# Run from a login node, from a detached worktree at the SHA to run (ARRAY_REPO, shared .venv linked):
+#
+#   ARRAY_REPO=<worktree> bash src/bacpredict/apps/pa/scripts/run_pa_gene_subset_heads.sh <stage>
+#
+#   gate          Read the split table through load_splits and print every split's size against what
+#                 PROJECT_STATE records. Costs seconds; run it first. Exits 1 on a mismatch.
+#   rank          CPU: the per-node screen over every node, on THIS cohort's train split, into this
+#                 cohort's own linear_heads directory. Delegates to run_pa_node_linear_heads.sh.
+#   heads         CPU: the four arms — pool_gyra, pool_fq3, pool_top100, pool_allgenes — each fitted on
+#                 train and scored on holdout, test_thinned and holdout_st.
+#   collect       Concatenate the arms' tables into one, beside a provenance list.
+#
+# ⛔ WHY THIS DRIVER SETS PA_HEADS_OUT, AND WHY THAT MATTERS
+# run_pa_node_linear_heads.sh writes to $PA_HEADS_OUT/<drug>/<store><_imputed_zero>. That path encodes the
+# drug, the store and the absence mode — but NOT the split table. Two cohorts' screens therefore collide at
+# one path, and the second silently overwrites the first with a ranking fitted on different genomes. The
+# unthinned ciprofloxacin ranking at paeruginosa_cabbage_v2/linear_heads is a verified artifact of record
+# (PROJECT_STATE §3.9), so this driver points PA_HEADS_OUT inside the cohort directory and `rank` refuses to
+# write into a directory whose existing build summary names a different split table.
+#
+# The head is the pinned one (segment_amr_lr/fit_lr.LOGREG_KW): standardise, L2 logistic, C=1, lbfgs, no
+# class weights. Only the feature set differs between the arms, which is what makes them comparable.
+#
+# ⚠ Selection and the store. The top-100 set is taken from THIS cohort's `rank` output, by its train
+# out-of-fold column, so the holdout never takes part in choosing it. The store must be the one the Nuna
+# table was built on — esm_with_pseudogenes for PsA — or every node picks up a neighbouring gene's vector.
+#
+# Overrides: PA_SPLITS, PA_ESM_DIR, PA_NUNA, PA_DRUG, PA_SUBSET_OUT, PA_TOP_N, PA_SUBSET_LOGS,
+# HEADS_TIME, HEADS_MEM, SUBSET_TIME, SUBSET_MEM.
+# Cluster: BACPREDICT_{CPU_ACCOUNT,CPU_PARTITION,LOGS} — CSD3's when unset, Codon's from its profile. On
+# Codon `-t` and `--mem` are mandatory (a job without either is refused) and anything over 4 h leaves the
+# `short` partition, which is the difference between starting now and starting in days.
+set -euo pipefail
+
+ROOT=${BACPREDICT_AMR_ROOT:-$HOME/rds/rds-floto-bacterial-4k08a2yyQLw/david/amr_prediction}
+HERE=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+ARRAY_REPO=${ARRAY_REPO:-$HERE}
+PY="$ARRAY_REPO/.venv/bin/python"
+
+DRUG=${PA_DRUG:-ciprofloxacin}
+COHORT_DIR=${PA_COHORT_DIR:-$ROOT/processed/thinned_random_holdout/psaonly/sketchlib_prune_k6}
+SPLITS=${PA_SPLITS:-$COHORT_DIR/splits}
+SPLIT_TABLE=$SPLITS/${DRUG}_split.csv
+ESM=${PA_ESM_DIR:-$ROOT/processed/esm_with_pseudogenes}
+NUNA=${PA_NUNA:-$ROOT/processed/paeruginosa_cabbage_v2/nuna/nuna_assignments_L7n00.parquet}
+HEADS_OUT=${PA_HEADS_OUT:-$COHORT_DIR/linear_heads}
+SUBSET_OUT=${PA_SUBSET_OUT:-$COHORT_DIR/gene_subset_heads}
+RANKING=$HEADS_OUT/$DRUG/esm_imputed_zero/per_node_lr_${DRUG}.csv
+TOP_N=${PA_TOP_N:-100}
+NAMED_NODES=${PA_NAMED_NODES:-1762 3116 2204}   # gyrA, gyrB, parC (Nuna L7n00) — verified against PAO1
+LOGS=${PA_SUBSET_LOGS:-${BACPREDICT_LOGS:-/rds/user/dca36/hpc-work/logs}}
+CPU_PARTITION=${BACPREDICT_CPU_PARTITION-icelake-himem}
+CPU_FLAGS=(--account="${BACPREDICT_CPU_ACCOUNT:-FLOTO-PROJECT-K-SL2-CPU}"
+           ${CPU_PARTITION:+--partition="$CPU_PARTITION"})
+SUBSET_TIME=${SUBSET_TIME:-02:00:00}
+SUBSET_MEM=${SUBSET_MEM:-64G}
+SUBSET_CPUS=${SUBSET_CPUS:-8}
+
+read -r -a NAMED_ARR <<<"$NAMED_NODES"
+GYRA=${NAMED_ARR[0]}
+FQ3=$(IFS=,; echo "${NAMED_ARR[*]}")
+
+die() { echo "ERROR: $*" >&2; exit 1; }
+
+resource_line() {  # resource_line <jobid> <name> <mem> <cores> <wall> — printed at submit, per CLAUDE.md
+    printf 'JOB %s %-22s | CPU    | mem=%-5s | cores=%-3s | wall=%s | %s\n' \
+        "$1" "$2" "$3" "$4" "$5" "${CPU_PARTITION:-<plugin routes>}"
+}
+
+preflight() {
+    [[ -s $SPLIT_TABLE ]] || die "no split table at $SPLIT_TABLE"
+    [[ -d $ESM ]] || die "no embedding store at $ESM"
+    [[ -s $NUNA ]] || die "no Nuna assignment table at $NUNA"
+    [[ -x $PY ]] || die "no interpreter at $PY (link the shared .venv into the worktree)"
+    case $ESM in *_with_pseudogenes) ;; *)
+        die "$ESM is not the pseudogene-inclusive store the PsA Nuna table was built on — every node would
+             read a neighbouring gene's vector. Override PA_ESM_DIR deliberately if that is really intended." ;;
+    esac
+    mkdir -p "$LOGS"
+}
+
+# ---------------------------------------------------------------------------------------- stages
+
+stage_gate() {
+    # The split-reader gate. Reads through load_splits and nothing else, and prints what PROJECT_STATE
+    # records beside it so a cohort that is not the one intended is visible before any job is submitted.
+    preflight
+    PYTHONPATH="$ARRAY_REPO/src" "$PY" - "$SPLIT_TABLE" <<'PY'
+import sys
+from bacpredict.engine.splits.load_splits import load_split_ids, load_splits, load_thinned_split_ids
+
+table = sys.argv[1]
+label_map, train, validate, holdout = load_splits(table)
+got = {"train": len(train), "validate": len(validate), "holdout": len(holdout)}
+for name, fn, split in (("test_thinned", load_thinned_split_ids, "holdout"),
+                        ("holdout_st", load_split_ids, "holdout_st")):
+    try:
+        got[name] = len(fn(table, split))
+    except ValueError as exc:
+        got[name] = f"unavailable ({exc})"
+# PROJECT_STATE §3.11, k6 thinned PsA-only ciprofloxacin. A different drug or cohort simply prints "--".
+expected = {"train": 2429, "validate": 600, "holdout": 1393, "test_thinned": 758, "holdout_st": 123}
+print(f"{'split':<14}{'read':>10}{'expected':>12}")
+bad = 0
+for key, value in got.items():
+    want = expected.get(key, "--")
+    flag = ""
+    if isinstance(value, int) and isinstance(want, int) and value != want:
+        flag, bad = "   <-- MISMATCH", bad + 1
+    print(f"{key:<14}{value:>10}{str(want):>12}{flag}")
+print(f"\nscoreable 0/1 labels: {len(label_map)}")
+if bad:
+    sys.exit(f"\n{bad} split(s) differ from what PROJECT_STATE §3.11 records. Resolve before running.")
+print("\ngate OK")
+PY
+}
+
+stage_rank() {
+    # Every node's own head on this cohort's train split — the ranking the top-100 set is taken from.
+    preflight
+    local existing=$HEADS_OUT/$DRUG/esm_imputed_zero/per_node_lr_build_summary.json
+    if [[ -s $existing ]]; then
+        local seen
+        seen=$(PYTHONPATH="$ARRAY_REPO/src" "$PY" -c "import json,sys;print(json.load(open(sys.argv[1]))['split_table'])" "$existing")
+        [[ $seen == "$SPLIT_TABLE" ]] || die "$HEADS_OUT already holds a screen fitted on
+             $seen
+        and this run would overwrite it with one fitted on
+             $SPLIT_TABLE
+        Two cohorts cannot share a linear_heads directory. Set PA_HEADS_OUT."
+    fi
+    echo "=== per-node screen -> $HEADS_OUT (splits: $SPLIT_TABLE)"
+    ARRAY_REPO=$ARRAY_REPO PA_SPLITS=$SPLITS PA_HEADS_OUT=$HEADS_OUT PA_ESM_DIR=$ESM PA_NUNA=$NUNA \
+        PA_DRUG=$DRUG HEADS_IMPUTE=1 \
+        bash "$ARRAY_REPO/src/bacpredict/apps/pa/scripts/run_pa_node_linear_heads.sh" heads-all esm
+}
+
+submit_arm() {  # submit_arm <arm> <selector flags…>
+    local arm=$1; shift
+    local jid
+    jid=$(sbatch --parsable "${CPU_FLAGS[@]}" \
+        --job-name="pa-subset-$arm" --time="$SUBSET_TIME" --mem="$SUBSET_MEM" \
+        --cpus-per-task="$SUBSET_CPUS" \
+        --output="$LOGS/pa-subset-${arm}_%J.out" --error="$LOGS/pa-subset-${arm}_%J.err" \
+        --wrap="cd '$ARRAY_REPO' && PYTHONPATH='$ARRAY_REPO/src' '$PY' -m \
+            bacpredict.engine.segment_amr_lr.node_set_mean_lr \
+            --split-table '$SPLIT_TABLE' --nuna-parquet '$NUNA' --embed-dir '$ESM' --store-kind esm \
+            --out-dir '$SUBSET_OUT' --drug '$DRUG' --arm '$arm' $*")
+    resource_line "$jid" "pa-subset-$arm" "$SUBSET_MEM" "$SUBSET_CPUS" "$SUBSET_TIME"
+}
+
+stage_heads() {
+    preflight
+    [[ -s $RANKING ]] || die "no per-node ranking at $RANKING — run the 'rank' stage first.
+        The top-$TOP_N set must come from THIS cohort's train split, not another's."
+    mkdir -p "$SUBSET_OUT"
+    echo "=== four arms -> $SUBSET_OUT"
+    # mem/cores: the pooled features are n x 960 float32 (tens of MB); the cost is the Nuna parquet read and
+    # the per-genome .pt reads, so 64G is roughly 2x a generous estimate and the job is short. 2 h keeps it
+    # on Codon's `short` routing. pool_allgenes touches every row of every store file and is the slow one.
+    submit_arm pool_gyra     --nodes "$GYRA" --denominator fixed
+    submit_arm pool_fq3      --nodes "$FQ3" --denominator fixed
+    submit_arm pool_top100   --ranking-csv "$RANKING" --top-n "$TOP_N" --denominator fixed present
+    submit_arm pool_allgenes --all-nodes
+}
+
+stage_collect() {
+    preflight
+    PYTHONPATH="$ARRAY_REPO/src" "$PY" - "$SUBSET_OUT" "$DRUG" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+out_dir, drug = Path(sys.argv[1]), sys.argv[2]
+tables = sorted(out_dir.glob(f"*_set_mean_lr_{drug}.csv"))
+if not tables:
+    sys.exit(f"no arm tables in {out_dir}")
+frame = pd.concat([pd.read_csv(t) for t in tables], ignore_index=True)
+frame = frame.sort_values(["readout", "denominator", "auroc"], ascending=[True, True, False])
+dest = out_dir / f"gene_subset_heads_{drug}.csv"
+frame.to_csv(dest, index=False)
+
+provenance = []
+for manifest in sorted(out_dir.glob(f"*_set_mean_lr_{drug}_manifest.json")):
+    m = json.loads(manifest.read_text())
+    provenance.append({"arm": m["arm"], "n_nodes": (m["selection"] or {}).get("n_selected"),
+                       "selection": (m["selection"] or {}).get("selection"),
+                       "store": m["store_kind"], "split_md5": m["split_table_md5"], "git_sha": m["git_sha"]})
+pd.DataFrame(provenance).to_csv(out_dir / f"gene_subset_heads_{drug}_provenance.csv", index=False)
+
+print(f"wrote {dest} ({len(frame)} rows) and the provenance list\n")
+with pd.option_context("display.width", 200, "display.max_columns", 40):
+    cols = [c for c in ("arm", "readout", "denominator", "n_selected_nodes", "n_eval", "auroc",
+                        "auprc", "balanced_accuracy") if c in frame.columns]
+    print(frame[cols].to_string(index=False))
+PY
+}
+
+case ${1:-} in
+    gate) stage_gate ;;
+    rank) stage_rank ;;
+    heads) stage_heads ;;
+    collect) stage_collect ;;
+    *) echo "usage: $0 {gate|rank|heads|collect}" >&2; exit 2 ;;
+esac
