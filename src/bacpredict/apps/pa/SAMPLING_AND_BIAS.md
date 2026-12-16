@@ -17,8 +17,10 @@ Three shortcuts are measured on the same held-out genomes a model is scored on:
 > hypotheses and an explicit ask for direction. No downstream experiment is planned off these numbers.
 
 **How it is ordered.** The PsA-only work comes first, because that is where the bias that matters sits.
-Part 1 defines the tiers and cohorts both halves rely on. **Part 2 is PsA alone**: what each ST is made of and
-what thinning does to it, then what a nearest-neighbour or ST-label lookup can still do, then what is left.
+Part 1 defines the tiers and cohorts both halves rely on. **Part 2 is PsA alone**: first which genomes may
+fairly be compared with which, since the test set was left unthinned and so is part thinned and part not; then
+what each ST is made of and what thinning does to it; then what a nearest-neighbour or ST-label lookup can
+still do, and what is left.
 Part 3 turns to the other species: balancing, and the species shortcut. **The thinning of the species other than
 PsA has not been assessed yet; it follows Part 2.** The appendix, the verification and the closing hypotheses
 come last.
@@ -28,27 +30,28 @@ after it is named rather than numbered.
 
 | the analysis as asked for | section |
 |---|---|
-| R/S rates within PsA ST, and how thinning changes them | §3 |
-| R/S rates within species, and how balancing then thinning change them | §7 |
-| nearest-neighbour AUROC per tier; ST-label AUROC; AUROC after shuffling labels within ST | §4 |
-| how the nearest-neighbour AUROC changes after that selection | §5 |
-| what residual effects remain within PsA STs | §6 |
-| appendix: sketchlib against Bacformer frozen means — total, core, accessory | §9 |
+| which genomes are compared, and why the test set has to be thinned too | §3 |
+| R/S rates within PsA ST, and how thinning changes them | §4 |
+| R/S rates within species, and how balancing then thinning change them | §8 |
+| nearest-neighbour AUROC per tier; ST-label AUROC; AUROC after shuffling labels within ST | §5 |
+| how the nearest-neighbour AUROC changes after that selection | §6 |
+| what residual effects remain within PsA STs | §7 |
+| appendix: sketchlib against Bacformer frozen means — total, core, accessory | §10 |
 
 Artifacts, all under `$AMR/processed/`:
 
 | what | where |
 |---|---|
 | composition tables | `psa_sampling_bias/composition/{by_species,by_st,st_summary,tier_deltas}.csv` |
-| the figures of §3 | `src/bacpredict/visualisations/pa/sampling_and_bias/` — two PNGs, and `st_size_vs_resistance_points.csv`, the points drawn |
+| the figures of §4 | `src/bacpredict/visualisations/pa/sampling_and_bias/` — two PNGs, and `st_size_vs_resistance_points.csv`, the points drawn |
 | species-only AUROC | `psa_sampling_bias/species_only_auroc.csv` |
 | lookup baselines | `psa_sampling_bias/lookups/all_lookup_summary.csv`, `*_shuffle_draws.csv` |
 | appendix | `psa_sampling_bias/appendix_concordance_random.csv`, `psa_genome_neighbours/concordance_random_<drug>.csv` |
 | the sketch | `psa_genome_neighbours/sketchlib/sketchlib_dists.npz` — 9,017 genomes, 40,648,636 pairs, core max 0.0277, accessory max 0.422 |
 
-Code: `engine/splits/split_composition.py`, `engine/splits/lookup_baselines.py`, `apps/pa/plot_st_size_vs_resistance.py` (the figures of §3), driver
-`apps/pa/scripts/run_psa_sampling_bias.sh`. Jobs `57147706–09` (appendix) and `57154712` (lookups), 8 cores
-/ 32 G / 1 h each, each finishing in under 80 s.
+Code: `engine/splits/split_composition.py`, `engine/splits/lookup_baselines.py`, `apps/pa/plot_st_size_vs_resistance.py` (the figures of §4), driver
+`apps/pa/scripts/run_psa_sampling_bias.sh`. Jobs `57147706–09` (appendix) and `57789784` (lookups, every cell scored on both the full and the thinned
+test set), 8 cores / 32 G / 1 h each; the lookups job ran in 2 m 16 s.
 
 ---
 
@@ -148,89 +151,151 @@ ST and never shuffled as one. The scatter of §3 does not draw them, and each of
 # Part 2 — Within PsA: the STs, and what thinning does to them
 
 Everything in this part concerns *P. aeruginosa* alone. Balancing acts per species and PsA is the species it is
-measured against, so it changes no PsA genome (§2): the one sampling step that changes PsA is thinning. This
-part therefore compares **before thinning** (all samples, which is also the balanced tier) with **after
-thinning** (balanced + thinned), on the PsA-only cohort.
-
-## 3. Within PsA ST: what the training set is made of, and what thinning does to it
-
-Each **blue point is one ST** holding more than 10 PsA training genomes that carry a 0/1 label: its x is how
-many genomes, its y is the percentage of them that are resistant. **Every other ST is pooled into a single
-orange point** — x is the genomes of all those STs together, y is their pooled resistance rate — so no training
-genome falls out of the picture because its ST is small. Genomes the MLST scheme could not type are not an ST
-and are not drawn; each panel says how many it leaves out. The dashed line is the resistance rate of the whole
-PsA training set, untyped genomes included. The three largest STs of each panel are named. The threshold is
-applied within each figure, so the STs drawn in Figure 2 are those still above 10 genomes *after* thinning.
-
-The balanced tier is omitted, because for PsA it is the all-samples tier exactly (§2): Figure 1 is both.
-Source: `psa_sampling_bias/composition/by_st.csv`, PsA-only cohort, train split, md5 `2f226f8400b36cdcee7d9c468fa51440`;
-drawn by `apps/pa/plot_st_size_vs_resistance.py`; the points drawn are in
-`src/bacpredict/visualisations/pa/sampling_and_bias/st_size_vs_resistance_points.csv`.
-
-**Figure 1 — before thinning (all samples, which is also the balanced tier).**
-
-![PsA training set before thinning: ST size against resistance, one panel per drug](../../visualisations/pa/sampling_and_bias/st_size_vs_resistance_1_before_thinning.png)
-
-**Figure 2 — after thinning (balanced + thinned, k 6).**
-
-![PsA training set after thinning: ST size against resistance, one panel per drug](../../visualisations/pa/sampling_and_bias/st_size_vs_resistance_2_after_thinning.png)
-
-What the two figures contain, in numbers:
-
-| drug | training set | STs above 10 (genomes) | %R of those | other STs (genomes) | %R of those | %R of the whole set |
-|---|---|---|---:|---|---:|---:|
-| ciprofloxacin | before thinning | 63 (2,854) | 67.8 | 709 (1,439) | 49.9 | 61.8 |
-| ciprofloxacin | after thinning | 39 (1,385) | 68.1 | 559 (901) | 49.6 | 60.9 |
-| ceftazidime | before thinning | 61 (3,069) | 53.8 | 661 (1,373) | 37.7 | 48.4 |
-| ceftazidime | after thinning | 41 (1,603) | 54.6 | 522 (841) | 41.1 | 49.9 |
-| meropenem | before thinning | 64 (3,210) | 49.5 | 682 (1,398) | 30.2 | 43.5 |
-| meropenem | after thinning | 40 (1,644) | 49.6 | 519 (849) | 34.9 | 44.5 |
-| tobramycin | before thinning | 51 (2,140) | 44.8 | 610 (1,240) | 18.0 | 35.0 |
-| tobramycin | after thinning | 28 (959) | 48.2 | 450 (731) | 25.9 | 38.8 |
-
-*Scoreable PsA training genomes with a typed ST. "Other STs" are all typed STs of 10 genomes or fewer, pooled. The
-whole set includes untyped genomes, so it is the rate the dashed line shows.*
-
-**Four readings, none of them a test.**
-
-**The resistance sits in the large STs.** In every panel of both figures the orange point is below the dashed
-line, and the STs above 10 genomes taken together are above it (table). The pooled small STs are the susceptible
-end of the training set: before thinning they are 49.9 %R against 61.8 for ciprofloxacin, 18.0 against 35.0 for
-tobramycin.
-
-**Thinning moves the points left, and hardly moves them up or down.** The STs still above 10 genomes after
-thinning are all STs that were above 10 before it; the table compares those, ST by ST.
-
-| drug | STs above 10 before thinning | still above 10 after | median size after ÷ before | median absolute change in an ST's %R (points) | largest absolute change (points) |
-|---|---:|---:|---:|---:|---:|
-| ciprofloxacin | 63 | 39 | 0.55 | 3.0 | 18.3 |
-| ceftazidime | 61 | 41 | 0.58 | 3.5 | 16.2 |
-| meropenem | 64 | 40 | 0.59 | 3.6 | 16.0 |
-| tobramycin | 51 | 28 | 0.54 | 2.6 | 22.7 |
-
-*Computed from the points of the two figures. The STs that drop to 10 genomes or fewer are pooled into the orange
-point, so that point's genome count and %R are not comparable between the figures ST for ST.*
-
-A typical ST keeps a little over half its genomes and its resistance rate moves by about three points. Two
-ciprofloxacin examples: ST 621 holds **173 training genomes, every one resistant; after thinning it holds
-87, and every one is still resistant.** ST 235 goes from 367 to 183 genomes and from 94.3 to 91.3 %R.
-Nothing in balancing or in k 6 thinning is constrained within an ST, so neither is aimed at an ST's rate; the
-table shows what each did to it.
-
-**The large STs are the part of each panel that means something, and they are far apart.** An ST of 100 or more
-genomes is big enough that its position is not mostly chance. Before thinning, those STs span: ciprofloxacin 8 STs, 46–100 %R; ceftazidime 9 STs, 28–89 %R; meropenem 10 STs, 17–95 %R; tobramycin 5 STs, 15–98 %R.
-
-**The spread at the left of each panel is partly chance.** An ST of 11 genomes whose true rate were the whole set's
-61 % would be drawn anywhere within about ±30 points of it in 95 % of draws; one of 100 genomes, within about ±10.
-That is arithmetic about small samples, not a result: it says the cloud of points at the left cannot be read ST by
-ST, and the same applies to thinning's changes to them in the second table, which tend to be larger for the
-smaller STs.
+measured against, so it changes no PsA genome (§2): the one sampling step that changes PsA is thinning.
 
 ---
 
-## 4. The three lookup baselines on the PsA holdout
+## 3. Which genomes are compared — the test set is itself part thinned and part not
 
-All three are fitted on the training set and scored on the **same** PsA holdout, with
+**The holdout was deliberately left unthinned**, so that a thinned model is scored on exactly the genomes its
+unthinned comparator was (§1). The consequence has to be faced before any number below can be read: the test
+set holds both the representatives of its clusters **and their near-clones**. For ciprofloxacin, 758 of the
+1,393 held-out genomes are their CPM cluster's representative and 635 are not; of those 635, **540 have a
+cluster-mate sitting in the training set**.
+
+| | ciprofloxacin | ceftazidime | meropenem | tobramycin |
+|---|---:|---:|---:|---:|
+| the full test set | 1,393 | 1,472 | 1,507 | 1,092 |
+| **the thinned test set** | **758** (54 %) | **807** (55 %) | **802** (53 %) | **540** (49 %) |
+| its %R, against the full test set's | 61.7 / 63.3 | 46.3 / 46.3 | 43.0 / 42.8 | 38.9 / 35.0 |
+
+*The thinned test set is about half the holdout, and its resistance rate is within a point of the whole
+holdout's for three drugs of four. Counted from the `thinned_keep` column of
+`thinned_random_holdout/psaonly/sketchlib_prune_k6/splits/<drug>_split.csv`; the cluster memberships behind it
+are `psa_genome_neighbours/thin_k6/thin_<drug>_sketchlib_prune_k6_g0.7_genomes.csv`, read by
+`hpc_work/sampling_bias/cluster_structure.py`.*
+
+Thinning the training set therefore does two different things at once, and a single AUROC on the whole test
+set mixes them: it removes clonal duplication from what the model learns, and it leaves untouched the clonal
+duplication inside what the model is judged on.
+
+So there are four configurations, not three. Writing **thinned test** for the 758 held-out genomes a CPM
+thinning would itself have kept — one genome per cluster — and **full test** for all 1,393:
+
+| | what is searched | what is scored | ciprofloxacin |
+|---|---|---|---:|
+| **a** | unthinned train, 4,522 | full test, 1,393 | 0.702 |
+| **b** | thinned train, 2,429 | full test, 1,393 | 0.638 |
+| **a′** | unthinned train, 4,522 | **thinned test, 758** | **0.625** |
+| **c** | thinned train, 2,429 | **thinned test, 758** | **0.544** |
+
+*Nearest-neighbour AUROC. `psa_sampling_bias/lookups/all_lookup_summary.csv`; the `_thintest` labels carry the
+two right-hand rows.*
+
+**a → b is the comparison that was quoted first, and it is the wrong one for this question.** It changes the
+training set while leaving half the test set's clonal duplicates in place, so part of what it measures is a
+property of the holdout that no sampling touched. **a′ → c holds the test genomes fixed** — the same 758
+genomes, one per cluster — and varies only the training set. That is what "thinning helps" has to mean.
+
+**Everything in §§4–7 is therefore judged on the thinned test set**, with the full-test figures kept beside it
+only so the two can be compared. The thinned test is cluster-disjoint from the thinned training set by
+construction: a held-out genome is kept only if it is its own cluster's representative, which means every
+other genome of that cluster — training genomes included — was dropped.
+
+One more property of the thinned test, which matters for a′: **250 of the 758 still have a cluster-mate in the
+*unthinned* training set** (238, 231 and 183 for the other three drugs), and 433 sit alone in a cluster
+altogether. Those 250 are exactly what a′ → c takes away, and why a′ is the honest "before".
+
+Judged this way, thinning does more than the full-test comparison suggested:
+
+| drug | a → b (full test) | **a′ → c (thinned test)** |
+|---|---:|---:|
+| ciprofloxacin | −0.064 | **−0.081** |
+| ceftazidime | −0.059 | **−0.062** |
+| meropenem | −0.062 | **−0.086** |
+| tobramycin | −0.056 | **−0.071** |
+
+*Change in nearest-neighbour AUROC when the training set is thinned, with the test set held fixed in each column.*
+
+---
+
+## 4. Within PsA ST: what the thinned world is made of
+
+The figures below are drawn on **every labelled PsA genome of the splits in play** — train, validate and test
+together — so that Figure 2 is the thinned world entire: thinned train, thinned validate, thinned test. Drawing
+the test set alone would leave only 9–15 STs above the threshold, too few to see anything in.
+
+Each **blue point is one ST** holding more than 10 such genomes: its x is how many, its y is the percentage of
+them that are resistant. **Every other ST is pooled into a single orange point** — x is the genomes of all those
+STs together, y is their pooled resistance rate — so no genome falls out of the picture because its ST is small.
+Genomes the MLST scheme could not type are not an ST and are not drawn; each panel says how many it leaves out.
+The dashed line is the resistance rate of everything shown, untyped genomes included. The three largest STs of
+each panel are named. The threshold is applied within each figure, so Figure 2 draws the STs still above 10
+genomes after thinning.
+
+The balanced tier is omitted, because for PsA it is the all-samples tier exactly (§2): Figure 1 is both.
+Source: `psa_sampling_bias/composition/by_st.csv`, PsA-only cohort, md5 `2d1a1a090a2e7e95dbda7a3adedb3efb`;
+drawn by `apps/pa/plot_st_size_vs_resistance.py`; the points drawn are in
+`src/bacpredict/visualisations/pa/sampling_and_bias/st_size_vs_resistance_points.csv`.
+
+**Figure 1 — before thinning: train + validate + test.**
+
+![PsA before thinning: ST size against resistance, one panel per drug](../../visualisations/pa/sampling_and_bias/st_size_vs_resistance_1_before_thinning.png)
+
+**Figure 2 — after thinning: thinned train + validate + thinned test.**
+
+![PsA after thinning: ST size against resistance, one panel per drug](../../visualisations/pa/sampling_and_bias/st_size_vs_resistance_2_after_thinning.png)
+
+What the two figures contain, in numbers:
+
+| drug | | STs above 10 (genomes) | other STs (genomes) | %R of those | %R of everything shown |
+|---|---|---|---|---:|---:|
+| ciprofloxacin | before thinning | 88 (4,792) | 871 (1,917) | 48.4 | 62.2 |
+| ciprofloxacin | after thinning | 50 (2,280) | 745 (1,289) | 51.7 | 61.8 |
+| ceftazidime | before thinning | 92 (5,209) | 812 (1,757) | 34.9 | 48.1 |
+| ceftazidime | after thinning | 49 (2,618) | 694 (1,207) | 41.3 | 49.5 |
+| meropenem | before thinning | 95 (5,434) | 839 (1,780) | 29.2 | 43.5 |
+| meropenem | after thinning | 50 (2,702) | 701 (1,191) | 36.6 | 44.6 |
+| tobramycin | before thinning | 77 (3,662) | 755 (1,605) | 17.1 | 35.2 |
+| tobramycin | after thinning | 42 (1,667) | 590 (944) | 25.2 | 39.5 |
+
+*Scoreable PsA genomes with a typed ST, over the splits each figure draws. "Other STs" are all typed STs of 10
+genomes or fewer, pooled. The last column includes untyped genomes, so it is the rate the dashed line shows.*
+
+**Three readings, none of them a test.**
+
+**The resistance sits in the large STs.** In every panel of both figures the orange point is below the dashed
+line. The pooled small STs are the susceptible end of the cohort, and they stay there after thinning: 51.7 %R
+against 61.8 for ciprofloxacin, 25.2 against 39.5 for tobramycin.
+
+**Thinning moves the points left, and hardly moves them up or down.** Comparing the STs that are above 10
+genomes in both figures, ST by ST:
+
+| drug | above 10 before | still above 10 after | median size after ÷ before | median absolute change in an ST's %R (points) | largest |
+|---|---:|---:|---:|---:|---:|
+| ciprofloxacin | 88 | 50 | 0.56 | 3.8 | 15.6 |
+| ceftazidime | 92 | 49 | 0.59 | 3.5 | 16.2 |
+| meropenem | 95 | 50 | 0.55 | 4.3 | 15.5 |
+| tobramycin | 77 | 42 | 0.54 | 4.0 | 13.2 |
+
+*Computed from the points of the two figures. STs that fall to 10 genomes or fewer join the orange point, so that
+point is not comparable between the figures ST for ST.*
+
+A typical ST keeps a little over half its genomes and its resistance rate moves by about four points. Thinning
+is not aimed at an ST's rate — nothing in it is constrained within an ST — and the table is what it did to them
+anyway: **it halves the STs and leaves their composition alone.**
+
+**The left of each panel is partly chance; the large STs are not.** An ST of 11 genomes whose true rate were the
+cohort's 62 % would be drawn anywhere within about ±30 points of it in 95 % of draws; one of 100 genomes, within
+about ±10. Before thinning, the STs of 100 or more genomes span: ciprofloxacin 12 STs, 36–100 %R; ceftazidime 14
+STs, 17–92 %R; meropenem 16 STs, 17–95 %R; tobramycin 9 STs, 8–97 %R. Those are far enough apart to be read; the
+cloud at the left is not, and neither are its changes under thinning.
+
+---
+
+## 5. The three lookup baselines, on the thinned test set
+
+All three are fitted on the training set and scored on the **thinned test set**, with
 `engine.finetune.metrics.compute_full_metrics` — the function that wrote every model number in this repo.
 `psa_sampling_bias/lookups/all_lookup_summary.csv`.
 
@@ -242,34 +307,32 @@ All three are fitted on the training set and scored on the **same** PsA holdout,
 - **ST label** (`st`) — a held-out genome scores the resistance rate of its `st_key` among training
   genomes. No sequence at all. An unseen ST, or an untyped genome, scores the overall training rate.
 - **The shuffled counterparts of both** (`nn_shuffled`, `st_shuffled`) — 200 permutations of `ast_label`
-  within each `st_key`, over training and held-out genomes pooled, seed 0. Untyped genomes keep their own
-  labels. Each ST's pooled R count is asserted unchanged on every draw.
+  within each `st_key`, over the training genomes and the scored test genomes pooled, seed 0. Untyped genomes
+  keep their own labels. Each ST's pooled R count is asserted unchanged on every draw.
 
-Throughout §§3–6, **before thinning** and **after thinning** name the two forms the PsA training set takes.
+Throughout §§4–7, **before thinning** and **after thinning** name the two forms the PsA training set takes.
 Balancing removes no PsA genome (§2), so *before thinning* is both the all-samples and the balanced tier,
 and *after thinning* is balanced + thinned.
 
 ### How the nearest-neighbour lookup is run
 
-**It is a lookup from the held-out genomes into the training set. There are no folds, and no genome is
-compared with another genome of its own split.** Each drug has one fixed split table (`<drug>_split.csv`,
-read through `load_splits`, the repo's one reader of a holdout). The lookup uses two of its three splits:
+**It is a lookup from the test genomes into the training set. There are no folds, and no genome is compared
+with another genome of its own split.** Each drug has one fixed split table (`<drug>_split.csv`, read through
+`load_splits`, the repo's one reader of a holdout). The lookup uses two of its three splits:
 
 | role | which genomes | ciprofloxacin, before thinning | ciprofloxacin, after thinning |
 |---|---|---:|---:|
-| **query** — the genome being predicted | every PsA genome in the **holdout** split | 1,393 | 1,393 |
+| **query** — the genome being predicted | the **thinned test** set: held-out PsA genomes flagged `thinned_keep` | 758 | 758 |
 | **reference** — the genomes searched | every PsA genome in the **train** split | 4,522 | 2,429 |
-| not used | the validate split | — | — |
+| not used | the validate split, and the 635 held-out genomes a thinning would have dropped | — | — |
 
-*The other three drugs have the same structure; their holdout sizes are in the first row of the table below.
-Every one of these genomes has a sketch (§2), so none is dropped — `n_train_dropped` and `n_holdout_dropped`
-are 0 in every row of `psa_sampling_bias/lookups/all_lookup_summary.csv`.*
+*The other three drugs have the same structure; their thinned-test sizes are 807, 802 and 540. Every one of
+these genomes has a sketch (§2), so none is dropped — `n_train_dropped` and `n_holdout_dropped` are 0 in
+every row of `psa_sampling_bias/lookups/all_lookup_summary.csv`.*
 
-The search runs **from holdout to train**. A held-out genome is not compared with another held-out genome,
-and this lookup does not compare training genomes with each other. The thinning of §1 does — its 6-nearest
-graph is built among the training and validate genomes, on **the same distance as below** — but that is how
-the training set was made, not how it is scored. The holdout is the same 1,393 genomes before and after
-thinning; only the set that is searched changes.
+The search runs **from test to train**. A test genome is not compared with another test genome, and this lookup
+does not compare training genomes with each other. The thinning of §1 does — its 6-nearest graph is built over
+every split, on **the same distance as below** — but that is how the sets were made, not how they are scored.
 
 **The distance is sketchlib, with core and accessory distance combined.**
 
@@ -288,189 +351,152 @@ thinning; only the set that is searched changes.
    `d = √( (core ÷ 0.0277)² + (accessory ÷ 0.422)² )`
 
    Without the division the accessory axis would swamp the core, whose largest value is about fifteen times
-   smaller. This is PopPUNK's scaling, and the "sketchlib total" measure of §9. The distances quoted in §5
-   (a mean nearest distance of 0.0846 for ciprofloxacin before thinning) are on this scale.
+   smaller. This is PopPUNK's scaling, and the "sketchlib total" measure of §10. The divisors are fixed by the
+   whole PsA sketch, not by one drug or one tier, so a distance means the same thing in every cell of every
+   table here. Every lookup row of the artifact records `measure = core_accessory`; none uses core or
+   accessory alone.
 
-   The divisors are fixed by the whole PsA sketch, not by one drug or one tier, so a distance means the same
-   thing in every cell of every table here. Every lookup row of the artifact records `measure =
-   core_accessory`; none uses core or accessory alone.
-
-**The score.** For each held-out genome:
-
-1. Compute its distance to every training genome — a 1,393 × 4,522 matrix for ciprofloxacin before thinning,
-   1,393 × 2,429 after.
-2. Take the smallest distance. Every training genome within 1e-9 of it is **tied nearest**, and every one of
-   them votes. A tie needs several training genomes to be exactly as close, and with the combined distance it
-   is rare: 13 of the 1,393 held-out ciprofloxacin genomes have one before thinning, and 8 after
-   (`share_with_tie` in the same artifact).
-3. The score is the **share of its tied-nearest training genomes that are resistant** — 0, 1, or a fraction
-   when a tie set is split.
-4. The AUROC is taken over those scores against the held-out genomes' true calls, by `compute_full_metrics`,
-   the function that wrote every model number in this repo.
-
-Nothing is fitted or tuned: it is the single nearest training genome (with its ties), not a vote among the k
-nearest, with no distance weighting, and nothing is chosen using the holdout. Because the score is almost
-always 0 or 1, the AUROC reads as a balanced accuracy (below).
+**The score.** For each test genome: compute its distance to every training genome; take the smallest; every
+training genome within 1e-9 of it is **tied nearest** and votes; the score is the **share of those that are
+resistant**. The AUROC is taken over those scores against the test genomes' true calls. Ties are rare — 9 of
+the 758 ciprofloxacin thinned-test genomes before thinning, 7 after. Nothing is fitted or tuned: it is the
+single nearest training genome with its ties, no k, no distance weighting, and nothing chosen using the test
+set.
 
 **In the within-ST null**, the tied-nearest sets are computed once and kept. Each draw permutes the calls
-within every ST over training and held-out genomes pooled, and the lookup is scored again: every genome keeps
-its neighbours, and what changes is the call they carry.
-
-**Where else the lookup appears.** §6 scores it on two subsets of the holdout — by whether the nearest
-training genome is of the held-out genome's own ST, and on the `thinned_keep` subset. §9 runs the same lookup
-under eight distances and reports concordance (how often the nearest training genome carries the same call)
-in place of AUROC. The three cohorts give one lookup, because sketches are built per species (§2): the
-training genomes a PsA genome can reach are PsA genomes in all of them.
+within every ST over the training genomes and the scored test genomes pooled, and the lookup is scored again:
+every genome keeps its neighbours, and what changes is the call they carry. Genomes no baseline scores — the
+635 dropped test genomes — are not in the pool, so no label moves through them.
 
 ### Nearest neighbour against the ST label
 
 | | ciprofloxacin | ceftazidime | meropenem | tobramycin |
 |---|---:|---:|---:|---:|
-| held-out genomes | 1,393 | 1,472 | 1,507 | 1,092 |
-| held-out prevalence | 0.633 | 0.463 | 0.428 | 0.350 |
-| **nearest neighbour**, before thinning | **0.7022** | **0.7382** | **0.7409** | **0.8104** |
-| **ST label**, before thinning | **0.7330** | 0.7109 | **0.7709** | **0.8155** |
-| nearest neighbour, after thinning | 0.6382 | 0.6789 | 0.6790 | 0.7544 |
-| ST label, after thinning | 0.6785 | 0.6729 | 0.7442 | 0.7823 |
+| thinned-test genomes | 758 | 807 | 802 | 540 |
+| their prevalence | 0.617 | 0.463 | 0.430 | 0.389 |
+| nearest neighbour, before thinning | 0.6251 | 0.6613 | 0.6451 | 0.7344 |
+| ST label, before thinning | **0.6683** | 0.6541 | **0.7082** | **0.7539** |
+| **nearest neighbour, after thinning** | **0.5437** | **0.5992** | **0.5588** | **0.6636** |
+| **ST label, after thinning** | **0.6068** | **0.6197** | **0.6735** | **0.7164** |
 
-*AUROC on the PsA holdout, which is the same set of genomes in every row.*
+*AUROC on the thinned test set, which is the same set of genomes in every row. For the full test set, see §3.*
 
-**The ST number alone predicts PsA resistance as well as the whole genome sketch does, and for three of the
-four drugs better.** For meropenem a bare ST label scores 0.771 against the sketch's 0.741. Only
-ceftazidime has the sketch ahead (0.738 against 0.711).
+**Once everything is thinned, a bare ST number beats the whole genome sketch in all four drugs.** 0.607
+against 0.544 for ciprofloxacin, 0.620 against 0.599 for ceftazidime, **0.674 against 0.559** for meropenem,
+0.716 against 0.664 for tobramycin. On the full test set the ST label won in three of four; here it wins in
+four of four, and by more.
 
 **The nearest-neighbour score is effectively binary, so its AUROC is a balanced accuracy.** Tie sets average
-1.01–1.04 members and are almost always label-unanimous — for ciprofloxacin only 13 of 1,393 held-out
-genomes have a tie at all, and every one of those 13 is unanimous — so the score takes only the values 0
-and 1. The consequence is exact: `auroc` equals `balanced_accuracy` to four decimals in 14 of the 16 cells
-of the table above, and differs by 0.0002 in the two ceftazidime cells, where one tie set is split. Read
-these numbers as *how often copying the nearest training genome's call is right, averaged over the two
-classes*, not as the area under a graded ranking. (Ciprofloxacin, before thinning: sensitivity 0.753,
-specificity 0.652.)
+1.00–1.06 members and are almost always label-unanimous, so the score takes only the values 0 and 1. The
+consequence is exact: `auroc` equals `balanced_accuracy` to four decimals in 14 of the 16 cells, and differs
+by 0.0002 in two ceftazidime cells, where one tie set is split. Read these numbers as *how often copying the
+nearest training genome's call is right, averaged over the two classes*, not as the area under a graded
+ranking. (Ciprofloxacin, after thinning: sensitivity 0.605, specificity 0.483.)
 
-The nearest-neighbour figure is identical to four decimal places between the PsA-only and three-orders
-cohorts, as §2 predicted. Supporting detail: the mean nearest distance is 0.0846 (ciprofloxacin, before
-thinning) rising to 0.1067 after; ties are rare (0.9 % of held-out genomes, falling to 0.6 %); 772 STs
-are present in the ciprofloxacin training set, 130 of the 1,393 held-out genomes are of an ST it has
-never seen, and 57 are untyped — 187 of 1,393 (13 %) therefore score at the base rate and tie at 0.5 under
-the ST-label baseline. After thinning that rises to 239 (17 %), which is part of why the ST label
-falls.
+Supporting detail, ciprofloxacin: the mean distance from a thinned-test genome to its nearest training genome
+is 0.1009 before thinning, rising to 0.1275 after. 772 STs are present in the unthinned training set and 598
+in the thinned one; of the 758 thinned-test genomes, 91 are of an ST the unthinned training set never saw and
+35 are untyped, so 126 (17 %) score at the base rate under the ST-label baseline — rising to 161 (21 %) against
+the thinned training set, which is part of why the ST label falls. The nearest-neighbour figures are identical
+to four decimal places between the PsA-only and three-orders cohorts, as §2 predicted.
 
 ### The within-ST null
 
 | training set | | ciprofloxacin | ceftazidime | meropenem | tobramycin |
 |---|---|---|---|---|---|
-| before thinning | nearest neighbour, observed | 0.7022 | 0.7382 | 0.7409 | 0.8104 |
-| | nearest neighbour, null: mean [2.5, 97.5] | 0.625 [0.604, 0.645] | 0.607 [0.587, 0.628] | 0.641 [0.618, 0.664] | 0.711 [0.687, 0.733] |
-| | **margin** | **+0.078** | **+0.132** | **+0.100** | **+0.099** |
-| | ST label, observed | 0.7330 | 0.7109 | 0.7709 | 0.8155 |
-| | ST label, null: mean [2.5, 97.5] | 0.736 [0.718, 0.752] | 0.708 [0.693, 0.727] | 0.767 [0.750, 0.783] | 0.830 [0.812, 0.849] |
-| after thinning | nearest neighbour, observed | 0.6382 | 0.6789 | 0.6790 | 0.7544 |
-| | nearest neighbour, null: mean [2.5, 97.5] | 0.587 [0.563, 0.611] | 0.568 [0.546, 0.590] | 0.604 [0.580, 0.623] | 0.677 [0.651, 0.705] |
-| | **margin** | **+0.051** | **+0.110** | **+0.075** | **+0.077** |
+| before thinning | nearest neighbour, observed | 0.6251 | 0.6613 | 0.6451 | 0.7344 |
+| | nearest neighbour, null: mean [2.5, 97.5] | 0.597 [0.567, 0.625] | 0.586 [0.563, 0.611] | 0.614 [0.583, 0.641] | 0.675 [0.647, 0.704] |
+| | margin | +0.028 | **+0.075** | +0.031 | **+0.059** |
+| after thinning | nearest neighbour, observed | 0.5437 | 0.5992 | 0.5588 | 0.6636 |
+| | nearest neighbour, null: mean [2.5, 97.5] | 0.539 [0.513, 0.564] | 0.533 [0.494, 0.564] | 0.563 [0.532, 0.595] | 0.625 [0.596, 0.659] |
+| | margin | **+0.005** | **+0.066** | **−0.004** | +0.038 |
+| | ST label, observed | 0.6068 | 0.6197 | 0.6735 | 0.7164 |
+| | ST label, null: mean [2.5, 97.5] | 0.628 [0.601, 0.654] | 0.612 [0.583, 0.638] | 0.667 [0.640, 0.693] | 0.730 [0.704, 0.757] |
 
-*The null is 200 permutations of the label within each ST, over training and held-out genomes pooled.
+*200 permutations of the label within each ST, over the training genomes and the thinned test set pooled.
 The margin is observed minus the null's mean.*
 
-Two readings, and they are different findings.
+**In the fully thinned world the sketch lookup is at its own within-ST null for two of the four drugs.**
+Ciprofloxacin's observed 0.5437 sits inside the null's interval [0.513, 0.564]; meropenem's 0.5588 sits inside
+[0.532, 0.595], **below** the null's mean. For those two drugs, once both the training set and the test set
+hold one genome per cluster, **a genome's own sequence adds nothing to knowing its ST.** Ceftazidime
+(+0.066) and tobramycin (+0.038) keep a margin, ceftazidime's the clearest.
 
-**The observed nearest-neighbour AUROC sits outside its own null's 97.5th percentile in all eight cases.**
-The sketch does carry information the ST label does not. That margin is what a genome's own sequence
-buys.
+This is a change of finding, not of emphasis. On the full test set the observed figure sat outside its null in
+all eight cases, and the natural reading was that the sketch always carries something the ST label does not.
+Judged on test genomes that are themselves cluster-disjoint, that survives in two drugs of four.
 
-**But most of what the lookup scores is which ST a genome belongs to.** Splitting the lift over chance, before thinning:
-
-| drug | lift over 0.5 | of which ST (the null's lift) | of which within-ST |
-|---|---:|---:|---:|
-| ciprofloxacin | 0.202 | 0.125 (62 %) | 0.078 (38 %) |
-| ceftazidime | 0.238 | 0.107 (45 %) | 0.132 (55 %) |
-| meropenem | 0.241 | 0.141 (58 %) | 0.100 (42 %) |
-| tobramycin | 0.310 | 0.211 (68 %) | 0.099 (32 %) |
-
-*The nearest-neighbour lookup, before thinning, decomposed against its within-ST null.*
-
-Ceftazidime is the one drug where the sequence carries most of the signal. Tobramycin is the worst:
-two-thirds of what the nearest-neighbour lookup achieves is reproduced by shuffling labels within STs.
-
-**The ST-label baseline comes back at its null, in every case** — observed 0.733 against a null mean of
-0.736 for ciprofloxacin, 0.711 against 0.708 for ceftazidime, 0.771 against 0.767 for meropenem, 0.816
-against 0.830 for tobramycin, each inside the null's interval. That is the right behaviour and it is worth
-stating plainly: the ST-only predictor measures ST composition and nothing else, so destroying the
-within-ST label structure leaves it where it was. It is a check on the null, not a result.
+**The ST-label baseline comes back at its null in every case** — 0.607 against a null mean of 0.628, 0.620
+against 0.612, 0.674 against 0.667, 0.716 against 0.730, each inside the interval. That is the right
+behaviour: the ST-only predictor measures ST composition and nothing else, so destroying the within-ST label
+structure leaves it where it was. It is a check on the null, not a result.
 
 > **A correction worth recording.** This was first written as a hard gate — assert that the within-ST
-> shuffle leaves the ST-label AUROC unchanged — and it fired on tobramycin (0.8155 observed, 0.8298
-> shuffled). The claim was wrong, not the shuffle. A within-ST permutation fixes each ST's R count
-> over training and held-out genomes **together**; the ST-label baseline reads an ST's rate off the
-> training set alone and scores held-out genomes with it, and a permutation moves labels across exactly that
-> boundary. The gate now asserts what the null actually claims — each ST's pooled R count unchanged, no
-> untyped label moved — exactly, on every one of the 200 draws. The ST-label AUROC under the null is
-> reported with its own interval.
+> shuffle leaves the ST-label AUROC unchanged — and it fired on tobramycin. The claim was wrong, not the
+> shuffle. A within-ST permutation fixes each ST's R count over training and test genomes **together**; the
+> ST-label baseline reads an ST's rate off the training set alone and scores test genomes with it, and a
+> permutation moves labels across exactly that boundary. The gate now asserts what the null actually claims —
+> each ST's pooled R count unchanged, no untyped label moved — exactly, on every one of the 200 draws. The
+> ST-label AUROC under the null is reported with its own interval.
 
 ---
 
-## 5. What the thinning changed
+## 6. What the thinning changed
 
-| drug | nearest neighbour, before → after thinning | Δ | ST label, before → after | Δ |
+| drug | nearest neighbour, before → after | Δ | ST label, before → after | Δ |
 |---|---|---:|---|---:|
-| ciprofloxacin | 0.7022 → 0.6382 | **−0.064** | 0.7330 → 0.6785 | −0.055 |
-| ceftazidime | 0.7382 → 0.6789 | **−0.059** | 0.7109 → 0.6729 | −0.038 |
-| meropenem | 0.7409 → 0.6790 | **−0.062** | 0.7709 → 0.7442 | −0.027 |
-| tobramycin | 0.8104 → 0.7544 | **−0.056** | 0.8155 → 0.7823 | −0.033 |
+| ciprofloxacin | 0.6251 → 0.5437 | **−0.081** | 0.6683 → 0.6068 | −0.062 |
+| ceftazidime | 0.6613 → 0.5992 | **−0.062** | 0.6541 → 0.6197 | −0.034 |
+| meropenem | 0.6451 → 0.5588 | **−0.086** | 0.7082 → 0.6735 | −0.035 |
+| tobramycin | 0.7344 → 0.6636 | **−0.071** | 0.7539 → 0.7164 | −0.038 |
 
-*AUROC on the PsA holdout, which is the same set of genomes in every row.*
+*AUROC on the thinned test set, which is the same set of genomes in every row.*
 
-**Thinning removes the near-clone shortcut.** The nearest-neighbour AUROC falls by 0.056–0.064 in every drug.
-Balancing cannot move any number in this table, because it changes no PsA genome (§2); its effect is on the
-species shortcut, in §8, where thinning's is at most 0.006.
+**Thinning removes the near-clone shortcut, and removes it from the sketch far more than from the ST label.**
+The nearest-neighbour AUROC falls by 0.062–0.086; the ST-label AUROC falls by only 0.034–0.062, and in three
+of four drugs by about half as much. Balancing cannot move any number in this table, because it changes no PsA
+genome (§2); its effect is on the species shortcut, in §9.
 
-The mechanism is visible directly: thinning raises the mean distance from a held-out genome to its nearest
-training genome from 0.0846 to 0.1067 (ciprofloxacin), 0.0797 to 0.1018 (ceftazidime), 0.0764 to 0.0982
-(meropenem), 0.0953 to 0.1197 (tobramycin) — +26, +28, +29 and +26 % respectively. It is pushing the
-holdout's nearest neighbour away, and the lookup's AUROC follows.
+The mechanism is visible directly: thinning raises the mean distance from a test genome to its nearest training
+genome from 0.1009 to 0.1275 (ciprofloxacin), 0.0963 to 0.1213 (ceftazidime), 0.0912 to 0.1173 (meropenem),
+0.1141 to 0.1436 (tobramycin) — +26, +26, +29 and +26 % respectively. It pushes the nearest neighbour away, and
+the lookup's AUROC follows.
 
-**The ST-label baseline falls too, by 0.027–0.055 — but the STs of §3 sit at much the same resistance rates after
-thinning as before.** A typical ST's rate moves by about three points (§3). Hypothesis in §11.
+**What it does not do is change what the STs are made of.** §4 measured that directly: a typical ST keeps half
+its genomes and its resistance rate moves by about four points. So the ST-label baseline has almost the same
+table to read from after thinning as before, and it keeps almost all of its score — which is why it ends up
+ahead of the sketch.
 
 ---
 
-## 6. What remains inside PsA STs
+## 7. What remains inside PsA STs
 
-Split the nearest-neighbour result by whether a held-out genome's nearest training genome is of **its own
-ST**. Untyped held-out genomes are in neither row.
+Split the nearest-neighbour result by whether a test genome's nearest training genome is of **its own ST**.
+Untyped test genomes are in neither row.
 
 | training set | the nearest training genome is… | ciprofloxacin | ceftazidime | meropenem | tobramycin |
 |---|---|---|---|---|---|
-| before thinning | of the same ST | **0.724** (n 1,149) | **0.759** (n 1,259) | **0.764** (n 1,297) | **0.836** (n 895) |
-| | of a different ST | 0.593 (n 187) | 0.537 (n 163) | **0.516** (n 165) | 0.541 (n 160) |
-| after thinning | of the same ST | 0.670 (n 1,103) | 0.715 (n 1,193) | 0.703 (n 1,237) | 0.793 (n 836) |
-| | of a different ST | **0.487** (n 233) | **0.432** (n 229) | **0.476** (n 225) | **0.472** (n 219) |
+| before thinning | of the same ST | 0.645 (n 598) | 0.677 (n 665) | 0.665 (n 670) | 0.769 (n 432) |
+| | of a different ST | 0.526 (n 125) | 0.534 (n 109) | 0.487 (n 107) | 0.515 (n 84) |
+| after thinning | of the same ST | 0.575 (n 565) | 0.638 (n 625) | 0.572 (n 635) | 0.715 (n 393) |
+| | of a different ST | **0.416** (n 158) | **0.415** (n 149) | **0.449** (n 142) | **0.422** (n 123) |
 
-*AUROC within each subset of the PsA holdout; n is how many held-out genomes fall in it.*
+*AUROC within each subset of the thinned test set; n is how many of its genomes fall in it.*
 
-**Across STs the sketch lookup predicts nothing.** 0.516–0.593 before thinning, and 0.432–0.487 — at
-or below chance — after it. Every bit of the lookup's apparent skill comes from the 85–89 % of held-out genomes (79–85 % after thinning)
-that find a training genome inside their own ST.
+**Across STs the sketch lookup predicts nothing, and after thinning it predicts worse than nothing.**
+0.487–0.534 before thinning, and **0.415–0.449** after. Every bit of the lookup's apparent skill comes from
+the test genomes that find a training genome inside their own ST — 83–86 % of them before thinning, and still
+76–82 % after.
 
-That share is what thinning fails to move: 86.0 % of held-out ciprofloxacin genomes have a same-ST
-nearest training genome before thinning, and still 82.6 % after. Thinning pushes the nearest neighbour
-further away in distance without pushing it out of the ST.
+**That share is what thinning fails to move.** 82.7 % of thinned-test ciprofloxacin genomes have a same-ST
+nearest training genome before thinning, and still 78.1 % after. Thinning pushes the nearest neighbour further
+away in distance without pushing it out of the ST — which is the mechanism behind §6, and the reason the ST
+label survives thinning so much better than the sketch does.
 
-**The one selection that does move it is on the holdout side.** The same lookup, scored on the holdout's
-`thinned_keep` subset — the held-out genomes a CPM thinning would itself have kept, that is, those that do
-not share a cluster with anything:
-
-| held-out genomes scored | ciprofloxacin | ceftazidime | meropenem | tobramycin |
-|---|---:|---:|---:|---:|
-| the whole holdout | 0.6382 (n 1,393) | 0.6789 (n 1,472) | 0.6790 (n 1,507) | 0.7544 (n 1,092) |
-| the cluster-disjoint subset | **0.544** (n 758) | **0.599** (n 807) | **0.559** (n 802) | **0.664** (n 540) |
-
-*Both rows use the thinned PsA training set; only the set of held-out genomes differs.*
-
-The full ladder, for ciprofloxacin: a nearest-neighbour lookup scores **0.702** on the unthinned training
-set; **0.638** once the training set is thinned at k 6; **0.544** if the held-out genome is itself
-cluster-disjoint; and **0.487** if it has to reach across an ST. The shortcut is removed one constraint
-at a time, and only the last two take it to chance.
+The full ladder, for ciprofloxacin, each step a constraint added: a nearest-neighbour lookup scores **0.702**
+with an unthinned training set on the whole test set; **0.625** when the test genomes are themselves
+cluster-disjoint; **0.544** when the training set is thinned too; and **0.416** when it has to reach across an
+ST. The ST label, on the same fully thinned sets, still scores **0.607**.
 
 ---
 
@@ -485,7 +511,7 @@ reported as they were built, with their counts and %R, but whether k 6 thinning 
 the other species — by ST or by cluster, the question Part 2 asks of PsA — is the next piece of work, after Part
 2 has been read.
 
-## 7. Within species: R/S rates at each tier
+## 8. Within species: R/S rates at each tier
 
 **Ciprofloxacin** — training rows that are scoreable, and %R, for the **all three orders** cohort at each
 of its three tiers. `psa_sampling_bias/composition/by_species.csv`.
@@ -526,7 +552,7 @@ rows to balancing (32,243 → 31,486), because every species but *Acinetobacter*
 
 ---
 
-## 8. What each tier changed, measured as the species shortcut
+## 9. What each tier changed, measured as the species shortcut
 
 Score every training genome by its **own species' resistance rate in that same training set**, and take the
 AUROC (Mann-Whitney, ties at 0.5). That is the best any predictor could do seeing only the species. A
@@ -580,12 +606,18 @@ bias *within* the species other than PsA is not assessed here, and follows Part 
 
 ---
 
-## 9. Appendix — sketchlib against Bacformer frozen means: total, core, accessory
+## 10. Appendix — sketchlib against Bacformer frozen means: total, core, accessory
 
 Eight measures from `engine.splits.nearest_neighbour_call_concordance`, unchanged, on the PsA rows of the
-**all-samples** random-holdout tables — the same genomes as everything above. For each held-out genome,
-does its nearest training genome share its call? The search is the one set out in §4: holdout into train, the
-sketchlib total being that section's distance. `psa_sampling_bias/appendix_concordance_random.csv`.
+**all-samples** random-holdout tables. For each held-out genome, does its nearest training genome share its
+call? The search is the one set out in §5 — test into train, the sketchlib total being that section's
+distance. `psa_sampling_bias/appendix_concordance_random.csv`.
+
+⚠ **This appendix is scored on the whole unthinned holdout, not the thinned test set of §3**, and with the
+unthinned training set: it is configuration **a**. It is asking which genome measure puts the most concordant
+neighbour nearest, which is a question about the measures, so the comparison between the eight rows is what
+matters and holding the cohort at its largest serves it. The absolute levels are therefore the inflated ones,
+not comparable with §§5–7.
 
 | | distance measure | ciprofloxacin | ceftazidime | meropenem | tobramycin |
 |---|---|---:|---:|---:|---:|
@@ -633,11 +665,11 @@ or a mean — the invariant the comparison needs.
 `PROJECT_STATE.md` §3.11): sketchlib total **0.683** against this random holdout's **0.749**, sketchlib core
 0.556 against 0.644, Bacformer all genes 0.588 against 0.721. The two holdouts differ in exactly one thing
 — whether a near-relative may sit in the training set — and that difference is worth 0.07–0.13 of
-concordance. It is the §6 result seen from the other side.
+concordance. It is the §7 result seen from the other side.
 
 ---
 
-## 10. Verification
+## 11. Verification
 
 Before any number above was written down, a verifier recomputed the ciprofloxacin headline figures on
 Codon from the raw `.npz` and the raw split table, with fresh code written from the definitions, **without
@@ -670,15 +702,27 @@ split tables, independently of both modules
 
 | what the held-out genome is allowed to search | before thinning | after thinning |
 |---|---:|---:|
-| **the training genomes only** — what §4 reports | **0.702249** | **0.638167** |
+| **the training genomes only** — the search every lookup here uses | **0.702249** | **0.638167** |
 | the training and held-out genomes pooled, itself excluded | 0.719714 | 0.685561 |
 | held-out genomes whose nearest would be another held-out genome, under that pooled search | 358 of 1,393 (25.7 %) | 540 of 1,393 (38.8 %) |
 
-The reported figures are the first row, to six decimals; the second row is not what is reported anywhere here.
-The distinction is not cosmetic. Were the holdout able to search itself, thinning would appear to cost
-**−0.034** rather than −0.064 — because after thinning more than a third of held-out genomes would find their
-nearest genome inside the holdout, where thinning removed nothing, rather than in the training set they are
-meant to be scored against.
+The first row is the full-test pair of §3, to six decimals; the second row is not reported anywhere here. The
+distinction is not cosmetic. Were the holdout able to search itself, thinning would appear to cost **−0.034**
+rather than −0.064 — because after thinning more than a third of held-out genomes would find their nearest
+genome inside the holdout, where thinning removed nothing, rather than in the training set they are meant to
+be scored against.
+
+**The whole four-cell grid of §3 was recomputed the same way, and matched.** Before the thinned test set was
+adopted as the basis of §§4–7, every cell of the training-set × test-set grid — the nearest-neighbour and the
+ST-label AUROC, four drugs, four cells each, 32 figures — was computed from the raw sketch and the raw split
+tables by code written from the definitions
+(`hpc_work/sampling_bias/thinned_world_grid.py`), and compared with what
+`lookup_baselines` wrote. **All 32 agree to four decimal places.** The two implementations share no code: one
+indexes the condensed distance vector directly and reads the tables with `csv`, the other goes through
+`squareform`, `load_splits` and `compute_full_metrics`.
+
+What that does *not* cover is the rest of the summary — the same/cross-ST split, the null's intervals, and the
+tie statistics are from `lookup_baselines` alone, as are all four drugs' appendix rows.
 
 Two caveats the verifier raised, both worth keeping:
 
@@ -690,77 +734,95 @@ Two caveats the verifier raised, both worth keeping:
   genome. The sketch cannot tell them apart from it at all.
 
 Also checked: within each drug all eight appendix measures share the same number of held-out genomes,
-training-set size and prevalence (§9); and the species-only AUROCs of §8 reproduce `PROJECT_STATE.md`
+training-set size and prevalence (§10); and the species-only AUROCs of §9 reproduce `PROJECT_STATE.md`
 §3.11's recorded values to the third decimal in all ten training sets where §3.11 has one.
 
-**The figures of §3 have only partly been independently recomputed.**
+**The figures of §4 have not been independently recomputed, and the earlier partial check no longer covers
+them.** They are now drawn over train, validate and the thinned test set pooled, where before they were drawn
+over the training split alone — so the points are different numbers over different genomes.
 
-- *What has.* An earlier verifier recomputed the ciprofloxacin STs of more than 50 training genomes from the
-  two raw ciprofloxacin split tables — `cross_species_psaonly_v2/splits/` and
-  `thinned_random_holdout/psaonly/sketchlib_prune_k6/splits/` — with the values withheld and the derived
-  composition artifacts off-limits, by two implementations (pandas and a separate awk pass) that agreed exactly.
-  It matched all fifteen STs' genome counts and %R before and after thinning (15 STs holding 1,762 genomes before
-  thinning), including ST 235's 367 genomes and 346 resistant. Those fifteen STs are points in the ciprofloxacin
-  panel of each figure, and are the same rows of `by_st.csv`.
-- *What has not.* The ciprofloxacin STs of 11 to 50 genomes, the pooled orange points, and all three other
-  drugs. An independent recompute of all eight panels from the raw tables was started and **did not complete**;
-  it is outstanding. The two derived columns of the second table of §3 (the size ratio and the change in %R) are
-  arithmetic on the points and have not been recomputed either.
-- *What stands behind them in the meantime.* `by_st.csv` agreed with that raw-table recompute for those fifteen
-  STs, and its typed-ST counts were cross-checked by two separately written code paths (772 / 722 / 746 / 661
-  before thinning, 598 / 563 / 559 / 478 after). The collation behind the figures — the strict "more than 10" threshold, the
-  pooling of the rest, the exclusion of untyped genomes, and that no genome is lost or counted twice — is
-  unit-tested (`tests/apps/pa/test_plot_st_size_vs_resistance.py`).
+- *What was checked, on the earlier figures.* A verifier recomputed the ciprofloxacin STs of more than 50
+  **training** genomes from the two raw ciprofloxacin split tables, values withheld and the derived composition
+  artifacts off-limits, by two implementations (pandas and a separate awk pass) that agreed exactly: fifteen
+  STs holding 1,762 genomes, including ST 235's 367 and 346 resistant. That establishes that `by_st.csv`'s
+  **train** rows are right. The pooled figures add its `validate` and `holdout_thinned` rows, which that check
+  never saw.
+- *What has not been checked.* Every point of both figures as they now stand; the pooled orange points; the two
+  derived columns of the second table of §4. An independent recompute of all eight panels was started earlier
+  and **did not complete**; it is outstanding, and the restructure has widened what it needs to cover.
+- *What stands behind them in the meantime.* `by_st.csv`'s train rows agreed with the raw-table recompute
+  above, and its typed-ST counts were cross-checked by two separately written code paths (772 / 722 / 746 / 661
+  before thinning, 598 / 563 / 559 / 478 after). The collation behind the figures — the strict "more than 10"
+  threshold, the pooling of the rest, the exclusion of untyped genomes, that the named splits are summed and
+  that no genome is lost or counted twice — is unit-tested
+  (`tests/apps/pa/test_plot_st_size_vs_resistance.py`). The `holdout_thinned` rows are a filter of `holdout` by
+  the table's own `thinned_keep` column, read through `load_thinned_split_ids`.
+
+One further point of definition, since it is what the new split is built on: `holdout_thinned` is a **view** of
+`holdout`, not a fourth split. The two must never be added together, and `split_composition` adds the derived
+rows only after its one-split-per-genome check has passed on the real splits.
 
 Two further facts from the earlier check still hold: `holdout` and `holdout_st` are row-identical between the
-unthinned and thinned tables, so thinning touched only `train` and `validate`; and neither ciprofloxacin
-table holds a duplicate `Sample`, a non-PsA row or a fractional label, so the scoreable filter removes nothing
-on either (the same caveat as above).
+unthinned and thinned tables, so thinning removed rows only from `train` and `validate`; and neither
+ciprofloxacin table holds a duplicate `Sample`, a non-PsA row or a fractional label, so the scoreable filter
+removes nothing on either (the same caveat as above).
 
 ---
 
-## 11. What this says, what it does not, and what I would like direction on
+## 12. What this says, what it does not, and what I would like direction on
 
 ### What the numbers support
 
-**Within PsA, what is left is the ST.** Neither sampling step removes it:
+**Judged on a test set that is itself thinned, the thinning works — on the near-clone shortcut.** Holding the
+test genomes fixed at one per cluster, thinning the training set costs the sketch lookup 0.062–0.086 of AUROC
+(§6), against 0.056–0.064 when the comparison is made on the whole unthinned test set (§3). The mechanism is
+distance and it is measurable: +26 to +29 % on the mean distance from a test genome to its nearest training
+genome.
 
-- In Figures 1 and 2 the STs of PsA spread over most of the 0–100 %R axis before thinning, and still do after it. Thinning keeps a typical ST a little over half its genomes and moves its resistance rate by about
-  three points (§3). ST 621 is 100 %R for ciprofloxacin before and after.
-- A bare `st_key` predicts the PsA holdout at 0.711–0.816 — as well as, or better than, the whole sketch (§4).
-- 85–89 % of held-out genomes find their nearest training genome inside their own ST before thinning, and
-  79–85 % still do after it (§6).
+**What it does not touch is the ST.** In the fully thinned world:
 
-**Thinning's mechanism is distance, and it is measurable.** +26 to +29 % on the mean distance to the nearest
-training genome, depending on the drug, and the lookup's AUROC falls with it (§5).
+- Thinning halves the STs and leaves their composition alone — a typical ST keeps a little over half its
+  genomes and moves its resistance rate by about four points (§4).
+- A bare `st_key` scores **0.607–0.716**, and **beats the whole genome sketch in all four drugs** (§5).
+  Meropenem is the widest: 0.674 against 0.559.
+- 76–82 % of test genomes still find their nearest training genome inside their own ST (§7). Thinning pushes
+  the nearest neighbour further away without pushing it out of the ST.
+
+**For two drugs of four, the sketch adds nothing to the ST label once everything is thinned.** Ciprofloxacin's
+observed 0.5437 and meropenem's 0.5588 both sit *inside* their own within-ST null intervals (§5). Ceftazidime
+(+0.066) and tobramycin (+0.038) keep a margin. On the whole unthinned test set the sketch sat outside its
+null in all eight cases, so this is a change of finding, and it is the one I would most want checked.
 
 **Across species, the two sampling steps do two different jobs and neither substitutes for the other.**
-Balancing takes the species shortcut from as high as 0.869 down to 0.586 and leaves PsA untouched; thinning takes
-the near-clone shortcut down by 0.056–0.064 and leaves the species shortcut alone (§8). A training system that
-did only one of them would still be carrying the other.
+Balancing takes the species shortcut from as high as 0.869 down to 0.586 and leaves PsA untouched; thinning
+takes the near-clone shortcut down and leaves the species shortcut alone (§9). A training system that did only
+one of them would still be carrying the other.
 
 ### Hypotheses, offered as hypotheses
 
 1. **The ST signal may be largely real rather than a sampling artifact.** ST 235, ST 111 and ST 175
    are globally disseminated high-risk clones that genuinely carry fixed resistance determinants, so an
-   ST label is partly a determinant label. If so, an ST-label AUROC of 0.77 is not purely a
+   ST label is partly a determinant label. If so, an ST-label AUROC of 0.607–0.716 is not purely a
    shortcut to be removed — it is a ceiling that any honest model has to beat *within* STs, which is
-   what the same-ST row of §6 (0.670–0.836) is measuring. **Testing this is a question about
-   determinants, not about sampling**, and I have not touched it.
+   what the same-ST row of §7 (0.572–0.715 after thinning) is measuring. **Testing this is a question about
+   determinants, not about sampling**, and I have not touched it. It is also the hypothesis that decides how
+   to read the headline above: if the ST label is partly a determinant label, then "the sketch adds nothing
+   beyond ST" is a statement about what a *k*-mer distance can see, not a verdict on the cohort.
 
-2. **The ST label falling by 0.027–0.055 under thinning is probably estimation noise, not bias
-   removal.** §3 shows that an ST's resistance rate barely moves under thinning — a median of about three
-   points — so what the label knows about an ST is much as it was; meanwhile the number of held-out
-   genomes whose ST the training set has never seen rises from 130 to 182 (ciprofloxacin), each
-   falling back to the base rate. The predictor is getting noisier, not fairer. If that reading is right,
-   the ST-label fall in §5 should not be quoted as bias removal.
+2. **The ST label falling by 0.034–0.062 under thinning is probably estimation noise, not bias
+   removal.** §4 shows that an ST's resistance rate barely moves under thinning — a median of about four
+   points — so what the label knows about an ST is much as it was; meanwhile the number of thinned-test
+   genomes whose ST the training set has never seen rises from 91 to 126 (ciprofloxacin), each falling back
+   to the base rate. The predictor is getting noisier, not fairer. If that reading is right, the ST-label
+   fall in §6 should not be quoted as bias removal — and the gap between the sketch's fall and the ST
+   label's is wider than §6's table makes it look.
 
 3. **Cross-ST AUROC below 0.5 after thinning may be anti-correlation, not noise.** Four drugs, all
-   below chance (0.432–0.487), each on 219–233 genomes. If a held-out genome has to reach outside its own
-   ST, the training genome it reaches may systematically be the *wrong* kind — a sister ST with
-   the opposite phenotype. That would be a real statement about PsA population structure, and it is the one
-   result here I would most want a second pair of eyes on. **I have not tested whether any of the four
-   departures from 0.5 is significant** — that would be an extra test, and I would rather you decided
+   below chance and further below it on the thinned test set (**0.415–0.449**), each on 123–158 genomes. If a
+   test genome has to reach outside its own ST, the training genome it reaches may systematically be the
+   *wrong* kind — a sister ST with the opposite phenotype. That would be a real statement about PsA population structure, and it is the one
+   result here I would most want a second pair of eyes on, alongside the null finding above. **I have not
+   tested whether any of the four departures from 0.5 is significant** — that would be an extra test, and I would rather you decided
    whether it is worth running than have me decide for you.
 
 4. **Meropenem's 0.869 suggests the balancing rule should be checked per drug, not set once.** The band is
@@ -770,7 +832,7 @@ did only one of them would still be carrying the other.
 
 ### What I would like you to decide
 
-- **Which of §§3–9 carries the argument**, so the condensed report and the slide artefacts are built from
+- **Which of §§4–10 carries the argument**, so the condensed report and the slide artefacts are built from
   the right three or four numbers rather than all of them.
 - **Whether hypothesis 3 is worth pursuing** — and if so, whether as a question about population structure
   or about determinants.
@@ -788,13 +850,13 @@ did only one of them would still be carrying the other.
 - **The PsA + *Acinetobacter* balanced tables are in scratch**, never written to the processed tree and
   never independently verified.
 - **A within-PsA lookup cannot see the species dimension at all** (§2). The species shortcut is measured
-  by the species-only AUROC of §8 and by nothing else here.
+  by the species-only AUROC of §9 and by nothing else here.
 - **The thinning that built the thinned tier clustered every split together**, so the held-out genomes and
   their calls influenced which training genomes were dropped (§1). Accepted with the design, and separate from
-  the lookups, which search training genomes only (§10).
+  the lookups, which search training genomes only (§11).
 - **The thinning of the species other than PsA has not been assessed** — Part 3 reports their balanced + thinned
   columns as built, and says nothing about residual bias within them.
-- **The ST scatter of §3 is only partly independently recomputed** (§10), and its threshold of 10 genomes is a
+- **The ST scatter of §4 is only partly independently recomputed** (§11), and its threshold of 10 genomes is a
   choice: it decides which STs are drawn alone and which are pooled into the orange point.
 - **γ is 0.70**, read from the thinned lists' own filenames, not 0.80. γ was separately shown inert between
   0.80, 0.85 and 0.90 (§3.11), so this is a correction to the record rather than to the result.

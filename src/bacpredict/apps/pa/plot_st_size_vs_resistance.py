@@ -179,6 +179,7 @@ def draw_figure(
     *,
     cell: str,
     title: str,
+    subtitle: str,
     min_samples: int,
     label_top: int,
     out_png: Path,
@@ -244,13 +245,14 @@ def draw_figure(
         ax.set_xlabel("genomes in the ST (labelled)", fontsize=9.5, color=INK)
     for ax in axes[:, 0]:
         ax.set_ylabel("resistant, %", fontsize=9.5, color=INK)
-    fig.suptitle(title, x=0.012, y=0.985, ha="left", fontsize=13, color=INK, fontweight="bold")
+    fig.suptitle(title, x=0.012, y=0.988, ha="left", fontsize=13, color=INK, fontweight="bold")
+    fig.text(0.012, 0.959, subtitle, ha="left", fontsize=9.5, color=INK_SOFT)
     handles = [
         plt.Line2D([], [], marker="o", linestyle="", markersize=7, color=BLUE, label=f"an ST with more than {min_samples} genomes"),
         plt.Line2D([], [], marker="o", linestyle="", markersize=9, color=ORANGE, label="every other ST, pooled into one point"),
     ]  # fmt: skip
     fig.legend(handles=handles, loc="lower center", ncol=2, frameon=False, fontsize=9.5, labelcolor=INK)
-    fig.tight_layout(rect=(0, 0.04, 1, 0.97))
+    fig.tight_layout(rect=(0, 0.04, 1, 0.945))
     fig.canvas.draw()
     renderer = fig.canvas.get_renderer()
     for ax, sts, fixed in panels:
@@ -273,6 +275,15 @@ def whole_cohort(by_st: pd.DataFrame, cells: list[tuple[str, list[str]]]) -> pd.
     return tot
 
 
+#: How a split is named in a figure's subtitle.
+SPLIT_WORDS = {"train": "train", "validate": "validate", "holdout": "test", "holdout_thinned": "thinned test"}
+
+
+def splits_in_words(splits: list[str]) -> str:
+    """``["train", "validate", "holdout_thinned"]`` → ``"train + validate + thinned test"``."""
+    return " + ".join(SPLIT_WORDS.get(s, s) for s in splits)
+
+
 def main(argv: list[str] | None = None) -> None:
     """Write one figure per ``--cell`` and ``st_size_vs_resistance_points.csv`` beside them."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
@@ -293,11 +304,12 @@ def main(argv: list[str] | None = None) -> None:
     totals = whole_cohort(by_st, cells)
     args.out_dir.mkdir(parents=True, exist_ok=True)
     points.round({"pct_R": 4}).to_csv(args.out_dir / "st_size_vs_resistance_points.csv", index=False)
-    for i, (cell, title, _splits) in enumerate(args.cell, start=1):
+    for i, ((cell, splits), (_c, title, _s)) in enumerate(zip(cells, args.cell, strict=True), start=1):
         out = args.out_dir / f"st_size_vs_resistance_{i}_{title.replace(' ', '_')}.png"
         draw_figure(
             points, totals, cell=cell, title=f"PsA {title}: ST size against resistance",
-            min_samples=args.min_samples, label_top=args.label_top, out_png=out,
+            subtitle=f"every labelled genome of {splits_in_words(splits)}", min_samples=args.min_samples,
+            label_top=args.label_top, out_png=out,
         )  # fmt: skip
         print(f"wrote {out}")
 
