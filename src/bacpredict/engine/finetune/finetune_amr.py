@@ -1105,6 +1105,12 @@ def run(
 
     callbacks = [EarlyStoppingCallback(early_stopping_patience=early_stopping_patience,
                                        early_stopping_threshold=early_stopping_threshold)]
+    if use_mic_loss and pool_node_ids is not None:
+        raise ValueError(
+            "--pool-nodes with a MIC objective is not wired: MicBacformerTrainer computes its own loss and "
+            "would drop the pool mask, training the genome mean under a subset arm's name. Stage B is a "
+            "binary arm; add a pass-through in mic_trainer before pooling a MIC run."
+        )
     if use_mic_loss:
         # eval_auroc stays metric_for_best_model for every arm, so what the comparison varies is the
         # objective and not the stopping rule; MicEvalMetrics emits the same keys plus sigma and the NLL.
@@ -1118,7 +1124,15 @@ def run(
         if resume_from_checkpoint:
             trainer.load_sigma(resume_from_checkpoint)
     else:
-        trainer = BacformerLargeTrainer(
+        # Bacformer's trainer forwards four named keys and drops the rest, so a pooled-subset run needs
+        # a compute_loss that carries the mask through. Without the subset this is BacformerLargeTrainer
+        # itself, unchanged.
+        trainer_class = BacformerLargeTrainer
+        if pool_node_ids is not None:
+            from bacpredict.engine.finetune.pooled_subset_model import pool_mask_trainer_class
+
+            trainer_class = pool_mask_trainer_class(BacformerLargeTrainer)
+        trainer = trainer_class(
             model=bacformer_model,
             data_collator=collate_fn,
             train_dataset=train_dataset,

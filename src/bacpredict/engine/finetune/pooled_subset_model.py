@@ -43,8 +43,10 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "PoolMaskedGenomeClassificationMixin",
+    "PoolMaskTrainerMixin",
     "attach_pool_mask_head",
     "build_pool_mask",
+    "pool_mask_trainer_class",
     "pooled_genome_logits",
     "resolve_pool_nodes",
 ]
@@ -224,7 +226,69 @@ class PoolMaskedGenomeClassificationMixin:
         raise ValueError(f"unsupported problem_type {problem_type!r} for a pooled-subset model")
 
 
+class PoolMaskTrainerMixin:
+    """Mixed in front of ``BacformerLargeTrainer`` so the pool mask reaches the model.
+
+    ⚠ **Why this exists at all.** Bacformer's own trainer does not call ``model(**inputs)``; its
+    ``compute_loss`` pops four keys by name — ``protein_embeddings``, ``labels``, ``attention_mask``,
+    ``contig_ids`` — and drops everything else the collator produced. So a ``pool_mask`` sitting in the
+    batch never reaches the forward pass, and the arm trains on the genome mean. Caught by the Stage B
+    smoke on its first submission: the model's own refusal fired, which is exactly the failure the
+    refusal was written for.
+
+    HF routes evaluation through ``compute_loss`` too whenever the batch carries labels, so overriding
+    this one method covers training, the per-epoch evaluation and every holdout scored afterwards.
+    """
+
+    def compute_loss(self, model, inputs, num_items_in_batch=None, return_outputs=False):  # noqa: D102
+        from bacformer.modeling.trainer import _extract_loss_and_logits
+
+        pool_mask = inputs.pop("pool_mask", None)
+        if pool_mask is None:
+            raise ValueError(
+                "a pooled-subset run reached compute_loss with no pool_mask in the batch. The dataset "
+                "(PoolMaskDataset) and the collator both have to carry it; see finetune_amr.make_dataset."
+            )
+        outputs = model(
+            protein_embeddings=inputs.pop("protein_embeddings"),
+            labels=inputs.pop("labels"),
+            attention_mask=inputs.pop("attention_mask", None),
+            contig_ids=inputs.pop("contig_ids", inputs.pop("token_type_ids", None)),
+            pool_mask=pool_mask,
+        )
+        loss, logits = _extract_loss_and_logits(outputs)
+        if return_outputs:
+            return loss, {"logits": logits}
+        return loss
+
+
 _ATTACHED: dict[type, type] = {}
+_ATTACHED_TRAINERS: dict[type, type] = {}
+
+
+def pool_mask_trainer_class(base: type) -> type:
+    """``base`` with :class:`PoolMaskTrainerMixin` in front of it, cached.
+
+    Raises
+    ------
+    TypeError
+        If ``base`` computes its own loss from something other than the model's logits — a censored-MIC
+        trainer, say. The mixin replaces ``compute_loss`` wholesale, so mixing it into such a trainer
+        would silently discard that objective. Stage B is a binary arm; a MIC gene-subset arm needs its
+        own pass-through, written against that trainer's loss.
+    """
+    if issubclass(base, PoolMaskTrainerMixin):
+        return base
+    if base.__name__ != "BacformerLargeTrainer":
+        raise TypeError(
+            f"pooling a node set is wired for BacformerLargeTrainer, not {base.__name__}: that trainer "
+            "computes its own loss, and this mixin would replace it. Add a pass-through there instead."
+        )
+    subclass = _ATTACHED_TRAINERS.get(base)
+    if subclass is None:
+        subclass = type(f"PoolMasked{base.__name__}", (PoolMaskTrainerMixin, base), {})
+        _ATTACHED_TRAINERS[base] = subclass
+    return subclass
 
 
 def attach_pool_mask_head(model: torch.nn.Module) -> torch.nn.Module:

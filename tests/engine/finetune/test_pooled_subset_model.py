@@ -310,3 +310,79 @@ def test_a_ranking_spec_naming_a_file_that_is_not_there_is_refused():
 def test_a_spec_that_is_neither_ids_nor_a_ranking_is_refused():
     with pytest.raises(ValueError, match="neither a list of node ids"):
         resolve_pool_nodes("gyrA gyrB", "ciprofloxacin")
+
+
+# --------------------------------------------------------------------------------------------------
+# The trainer has to carry the mask: Bacformer's own forwards four named keys and drops the rest
+# --------------------------------------------------------------------------------------------------
+
+
+def _compute_loss(trainer_class, batch):
+    """Call ``compute_loss`` with a stub model that records what it was given."""
+    seen = {}
+
+    def stub(**kwargs):
+        seen.update(kwargs)
+        return (torch.tensor(0.5), None, torch.zeros(len(kwargs.get("labels", [1])), 1))
+
+    loss = trainer_class.compute_loss(object(), stub, batch)
+    return loss, seen
+
+
+def test_the_trainer_forwards_the_pool_mask_to_the_model():
+    from bacformer.modeling.trainer import BacformerLargeTrainer
+
+    from bacpredict.engine.finetune.pooled_subset_model import pool_mask_trainer_class
+
+    pooled = pool_mask_trainer_class(BacformerLargeTrainer)
+    mask = torch.tensor([[1.0, 0.0, 0.0]])
+    loss, seen = _compute_loss(pooled, {
+        "protein_embeddings": torch.zeros(1, 3, 4),
+        "labels": torch.tensor([1.0]),
+        "attention_mask": torch.ones(1, 3),
+        "contig_ids": torch.zeros(1, 3, dtype=torch.long),
+        "pool_mask": mask,
+    })
+
+    assert "pool_mask" in seen, "the pool mask never reached the model: the arm would train on the genome mean"
+    assert torch.equal(seen["pool_mask"], mask)
+    assert loss == pytest.approx(0.5)
+
+
+def test_the_stock_trainer_drops_the_pool_mask_which_is_why_the_mixin_exists():
+    """A regression guard on the upstream behaviour this works around."""
+    from bacformer.modeling.trainer import BacformerLargeTrainer
+
+    _, seen = _compute_loss(BacformerLargeTrainer, {
+        "protein_embeddings": torch.zeros(1, 3, 4),
+        "labels": torch.tensor([1.0]),
+        "attention_mask": torch.ones(1, 3),
+        "contig_ids": torch.zeros(1, 3, dtype=torch.long),
+        "pool_mask": torch.tensor([[1.0, 0.0, 0.0]]),
+    })
+    assert "pool_mask" not in seen
+
+
+def test_a_pooled_batch_with_no_mask_is_refused_by_the_trainer_too():
+    from bacformer.modeling.trainer import BacformerLargeTrainer
+
+    from bacpredict.engine.finetune.pooled_subset_model import pool_mask_trainer_class
+
+    pooled = pool_mask_trainer_class(BacformerLargeTrainer)
+    with pytest.raises(ValueError, match="no pool_mask in the batch"):
+        _compute_loss(pooled, {
+            "protein_embeddings": torch.zeros(1, 3, 4),
+            "labels": torch.tensor([1.0]),
+            "attention_mask": torch.ones(1, 3),
+            "contig_ids": torch.zeros(1, 3, dtype=torch.long),
+        })
+
+
+def test_a_trainer_that_computes_its_own_loss_is_refused():
+    from bacpredict.engine.finetune.pooled_subset_model import pool_mask_trainer_class
+
+    class MicBacformerTrainer:  # the shape that matters is the name, not the body
+        pass
+
+    with pytest.raises(TypeError, match="computes its own loss"):
+        pool_mask_trainer_class(MicBacformerTrainer)
