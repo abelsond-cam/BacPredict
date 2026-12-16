@@ -137,7 +137,10 @@ node-baseline)
     [[ -s $SPLIT_DIR/${d}_split.csv ]] || { echo "no split table at $SPLIT_DIR/${d}_split.csv" >&2; exit 1; }
     (( $(live "pa-node-baseline-$d") == 0 )) || { echo "pa-node-baseline-$d is already queued or running" >&2
                                                   exit 1; }
-    out=${PA_NODE_BASELINE:-$OUT/baseline/node_susceptible_$d.pt}
+    # Set PA_NODE_BASELINE rather than appending a second NODE_BASELINE= to the export list: common() already
+    # emits one from it, and SLURM's behaviour on a duplicate --export key is not something to rely on.
+    PA_NODE_BASELINE=${PA_NODE_BASELINE:-$OUT/baseline/node_susceptible_$d.pt}
+    out=$PA_NODE_BASELINE
     [[ ! -e $out ]] || { echo "$out exists: move it aside to rebuild (every IG output records its sha256)"; exit 1; }
     mkdir -p "$(dirname "$out")"
     # mem: one genome at a time (~8,000 x 960 fp32 ~ 30 MB) plus a float64 sum over ~60k nodes (~460 MB) and, with a
@@ -145,7 +148,7 @@ node-baseline)
     submit CPU "${CPU_FLAGS[@]}" --cpus-per-task=4 --mem=24G \
         --time=01:30:00 --job-name="pa-node-baseline-$d" --chdir="$(dirname "$out")" \
         --output="$LOGS/%x-%j.out" --error="$LOGS/%x-%j.out" \
-        --export="$(common "$ar"),MODE=node-baseline,DRUG=$d,NODE_BASELINE=$out,SPLIT_TABLE=$SPLIT_DIR/${d}_split.csv" \
+        --export="$(common "$ar"),MODE=node-baseline,DRUG=$d,SPLIT_TABLE=$SPLIT_DIR/${d}_split.csv" \
         "$ar/$TASK"
     ;;
 smoke)
