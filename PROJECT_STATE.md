@@ -1,5 +1,7 @@
 # BacPredict — project state
 
+> **2026-12-16 @ this commit (`run-on-codon`) — §3.11's two-gene decomposition only**: every quantity read in session from the decomposition's own CSV, which is written by one run over both representations on one split table, so the per-gene and joint fits share their train set by construction. The identity the decomposition rests on — that the joint logit is the sum of the two per-gene partial scores — is a unit test against a refitted concatenation, and the two discriminators quoted are pinned on synthetic cohorts built to be complementarity and textbook suppression respectively. **Two diagnostics were found wrong and withdrawn rather than reported**: the sign of ρ (it inherits the arbitrary orientation of a near-chance solo fit) and `auroc_a_joint` vs `auroc_a_solo` (a partial score rescaled has the same ROC, so it moved 0.003 on a cohort built to be textbook suppression). **Not independently re-verified by a second agent.** Nothing else re-verified.
+>
 > **2026-12-16 @ this commit (`run-on-codon`) — §3.11's ARDaP one-hot arms only**: the eight AUROCs read in session from each arm's own CSV, the call columns and per-call carrier counts from each `*_manifest.json`, and the per-gene coverage recomputed in session from `catalogue_call_matrix` over the k6 universe read through `load_splits`. ARDaP coverage was checked against `ardap_calls.parquet`: **all 4,545 universe genomes were called**, so an untagged genome is a no-hit and its zero row is a negative, not a missing value — the arm refuses to run otherwise. Every bootstrap was computed in session with `paired_arm_bootstrap`, which asserts the two arms scored the same genomes with the same labels before resampling. BLAS threads pinned to 1 for every job here and for the concat arms they are set against. **Not independently re-verified by a second agent.** Nothing else re-verified.
 >
 > **2026-12-16 @ this commit (`run-on-codon`) — §3.11's concatenation arms only**: the four AUROCs read in session from each arm's own `*_set_mean_lr_ciprofloxacin.csv`, and the selected `C` from the `c` / `c_selected_on` columns the same files carry. The paired bootstrap was computed in session from the arms' `*_set_mean_scores_ciprofloxacin.npz` — 2,000 resamples of the genome index, the same genomes for both arms of each pair, asserted equal by sample id and by label before resampling. BLAS threads were pinned to 1 for all four jobs, so the comparison does not inherit the ±0.001 thread spread recorded below; the pinned-`C` arms it is set against were **not** re-run under that pinning, so the 0.8775 → 0.8832 comparison carries that spread. **Not independently re-verified by a second agent.** Nothing else re-verified.
@@ -7661,11 +7663,47 @@ additively, already accounts for it, and the arm that wins (`concat_gyra_gyrb`) 
 one.
 
 **What *is* unusual, in both representations, is how much *gyrB* contributes relative to its solo AUROC.** It adds
-**+0.0394** to ESM *gyrA* from a solo 0.5713, and **+0.0131** to one-hot *gyrA* from a solo 0.5298. A feature near
-chance alone that is worth several points in combination is **suppressor behaviour** — ``b·v_B`` need not separate
-R from S; it need only correlate with the part of ``a·v_A`` that is not phenotype, so the sum cancels it. That is
-ordinary in an additive linear model (`apps/pa/gene_subset_prediction_methods.md` §10.1) and is **not** evidence of
-a *gyrA* × *gyrB* interaction.
+**+0.0394** to ESM *gyrA* from a solo 0.5713, and **+0.0131** to one-hot *gyrA* from a solo 0.5298.
+⚠ **An earlier version of this section called that "suppressor behaviour". That was asserted from the pattern,
+not measured, and the measurement does not support it** — see the decomposition below. It is **complementarity**:
+*gyrB* is used the way *gyrB* works alone, and it is worth more than its solo AUROC suggests because the two
+genes' scores are correlated *within* a class, not because one cancels a nuisance in the other.
+
+**Decomposing the two-gene arm — how a near-chance gene is worth 4 pp** (`apps/pa/decompose_two_gene_arm.py`;
+job 57875339 @ `b6f26d0`, 1 m 52 s; read from
+`…/gene_subset_heads/two_gene_decomposition_ciprofloxacin.csv`). All on the **holdout**, one penalty per
+representation (ESM `C=0.01`, one-hot `C=0.1`), the stacker fitted on **validate**:
+
+| quantity | ESM | one-hot |
+|---|--:|--:|
+| *gyrA* alone | 0.8452 | 0.8480 |
+| *gyrB* alone | 0.5695 | 0.5298 |
+| **if the two scores were conditionally independent** (binormal quadrature) | 0.8487 | 0.8486 |
+| within-class correlation **ρ** of the two scores | **−0.190** | −0.059 |
+| binormal prediction **at that ρ** | 0.8605 | 0.8501 |
+| **best linear combination of the two solo scores** (exact, 2-feature stack) | **0.8857** | 0.8611 |
+| the joint refit over both genes' full blocks | 0.8846 | 0.8611 |
+| *gyrB*'s partial score inside the joint model, scored alone | 0.5605 | 0.5298 |
+
+**Four things follow, and they are arithmetic, not interpretation.**
+
+1. **It is entirely a two-scalar phenomenon.** Stacking *gyrA*'s score and *gyrB*'s score reaches **0.8857**,
+   which is the joint refit over 1,920 raw dimensions (0.8846) to within a thousandth. Re-choosing the direction
+   *inside* either gene's 960-dim block buys nothing. The same holds for the one-hot arm (0.8611 both ways).
+2. **There is no interaction, and there is now no room for one.** The best achievable combination of two fixed
+   per-gene scores already attains the arm's full performance, and that combination is linear by construction.
+3. **It is complementarity, not suppression.** By the two discriminators pinned on synthetic cohorts: ρ is
+   **−0.19**, not the ~±0.98 of textbook suppression; and *gyrB*'s partial score inside the joint model still
+   predicts the phenotype on its own (0.5605, essentially its solo 0.5695), where suppression drives that to
+   chance. The gain comes from the two genes' *errors* partly opposing within class, so combining cancels some of
+   what is not phenotype.
+4. ⚠ **The Gaussian yardstick is not usable here, and the gap says so.** Quadrature predicts 0.8487 and the
+   ρ-aware binormal 0.8605, against an actual best-linear-combination of 0.8857. Since stacking **is** the best
+   linear combination, the shortfall can only be the binormal model's own assumptions — normality and equal
+   within-class covariance — failing on these scores, which is unsurprising when *gyrA*'s is near-bimodal
+   (Thr83Ile carrier or not). **Quote the stacked number, not the binormal ones.** ⚠ ρ itself is measured between
+   two scores fitted on the same train split, so part of it could be shared fitting noise; it has not been
+   re-measured out-of-fold.
 
 **Three findings, and they are measurements.**
 
