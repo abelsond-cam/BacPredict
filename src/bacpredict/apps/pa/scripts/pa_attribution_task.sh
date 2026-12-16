@@ -24,6 +24,10 @@
 #                      one path, so it needs NODE_BASELINE built with a bank, takes no n_steps, and has no
 #                      completeness identity to check. SHAP_DRAW: random (captum's, with replacement) or
 #                      stratified (each banked donor once).
+#   N_STEPS            MODE=ig, path methods: quadrature points between baseline and genome (default 200).
+#                      More is better against a NON-degenerate baseline and worse against a degenerate one,
+#                      so raise it only when completeness fails for want of resolution, not to paper over a
+#                      baseline the architecture cannot integrate towards.
 #
 # The cohorts are read from the checkout itself (apps/pa/attribution_cohorts/<drug>.csv), so what ran is what is
 # committed at EXPECT_SHA. The checkout's .venv is the shared one; bacpredict is imported from $REPO/src, and the log
@@ -88,7 +92,7 @@ ig)
         args+=(--shap-samples "${SHAP_SAMPLES:-20}" --shap-draw "${SHAP_DRAW:-random}"
                --shap-seed "${SHAP_SEED:-0}")
     else
-        args+=(--n-steps 200 --internal-batch-size 4)
+        args+=(--n-steps "${N_STEPS:-200}" --internal-batch-size 4)
     fi
     if [[ -n ${NODE_BASELINE:-} ]]; then
         # The per-slot baseline replaces the cohort-mean one, except under BELOW_GATE=cohort_mean, where slots

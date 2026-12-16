@@ -35,7 +35,8 @@
 # Per-slot baseline: PA_NUNA (assignment parquet), PA_SPLIT_DIR (<drug>_split.csv lives here), PA_NODE_BASELINE (set on
 # `smoke`/`submit` to use it; node-baseline writes it to OUT/baseline/node_susceptible_<drug>.pt by default),
 # PA_MIN_DONORS (20), PA_BELOW_GATE (zero|hold|cohort_mean), PA_BANK_SIZE (0), PA_DISPLACEMENT (1 to also write
-# one-step IG), PA_METHOD (integrated_gradients | gradient_shap), PA_SHAP_{SAMPLES,DRAW,SEED} (20, random, 0).
+# one-step IG), PA_METHOD (integrated_gradients | gradient_shap), PA_SHAP_{SAMPLES,DRAW,SEED} (20, random, 0),
+# PA_N_STEPS (200; a value other than 200 gets its own directory and job name).
 # ⚠ These change what every score means, so give them their own PA_ATTR_OUT.
 # Cluster: BACPREDICT_{GPU,CPU}_{ACCOUNT,PARTITION}, BACPREDICT_GPU_GRES, BACPREDICT_LOGS — CSD3's when unset; Codon's
 # profile (~/.bashrc.d/codon_env.sh) sets them. A partition variable set but EMPTY drops --partition: Codon's submit
@@ -57,7 +58,7 @@ SHARDS=${PA_ATTR_SHARDS:-10}
 NUNA=${PA_NUNA:-$ROOT/processed/paeruginosa_cabbage_v2/nuna/nuna_assignments_L7n00.parquet}
 SPLIT_DIR=${PA_SPLIT_DIR:-$ROOT/processed/cross_species_psaonly_v2/splits}
 MIN_DONORS=${PA_MIN_DONORS:-20} BELOW_GATE=${PA_BELOW_GATE:-zero} BANK_SIZE=${PA_BANK_SIZE:-0}
-METHOD=${PA_METHOD:-integrated_gradients}
+METHOD=${PA_METHOD:-integrated_gradients} N_STEPS=${PA_N_STEPS:-200}
 DRUGS=(amikacin tobramycin ciprofloxacin meropenem imipenem piperacillin-tazobactam ceftazidime cefepime)
 TASK=src/bacpredict/apps/pa/scripts/pa_attribution_task.sh
 REPO=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
@@ -95,7 +96,7 @@ common() {  # the exports every task gets: the checkout, its SHA, the store, the
             # unless the stage sets them, so nothing exported in the login shell leaks into a run
     printf 'ALL,REPO=%s,EXPECT_SHA=%s,ESM=%s,PARQ=%s,BASELINE=%s,LIMIT=,N_SHARDS=,NUNA=%s,MIN_DONORS=%s,%s' \
         "$1" "$(git -C "$1" rev-parse HEAD)" "$ESM" "$PARQ" "$BASELINE" "$NUNA" "$MIN_DONORS" \
-        "BELOW_GATE=$BELOW_GATE,BANK_SIZE=$BANK_SIZE,NODE_BASELINE=${PA_NODE_BASELINE:-},DISPLACEMENT=${PA_DISPLACEMENT:-0},METHOD=$METHOD,SHAP_SAMPLES=${PA_SHAP_SAMPLES:-20},SHAP_DRAW=${PA_SHAP_DRAW:-random},SHAP_SEED=${PA_SHAP_SEED:-0}"
+        "BELOW_GATE=$BELOW_GATE,BANK_SIZE=$BANK_SIZE,NODE_BASELINE=${PA_NODE_BASELINE:-},DISPLACEMENT=${PA_DISPLACEMENT:-0},METHOD=$METHOD,N_STEPS=$N_STEPS,SHAP_SAMPLES=${PA_SHAP_SAMPLES:-20},SHAP_DRAW=${PA_SHAP_DRAW:-random},SHAP_SEED=${PA_SHAP_SEED:-0}"
 }
 need_baseline() {  # a per-slot run needs the cohort-mean baseline only as the below-gate fallback
     if [[ -n ${PA_NODE_BASELINE:-} ]]; then
@@ -111,6 +112,7 @@ job_tag() {  # a short, SLURM-safe suffix so two settings are two jobs, not one 
     local tag=""
     if [[ $METHOD == gradient_shap ]]; then tag="-shap"; fi
     if [[ -n ${PA_NODE_BASELINE:-} ]]; then tag="$tag-$BELOW_GATE"; fi
+    if [[ $METHOD != gradient_shap && $N_STEPS != 200 ]]; then tag="$tag-s$N_STEPS"; fi
     echo "$tag"
 }
 run_tag() {  # one directory per set of scores. Two below-gate rules write the same filename with the same
@@ -119,6 +121,7 @@ run_tag() {  # one directory per set of scores. Two below-gate rules write the s
     local tag=ig_fp32
     if [[ $METHOD == gradient_shap ]]; then tag="shap${PA_SHAP_SAMPLES:-20}_${PA_SHAP_DRAW:-random}_fp32"; fi
     if [[ -n ${PA_NODE_BASELINE:-} ]]; then tag="${tag}_node_${BELOW_GATE}"; fi
+    if [[ $METHOD != gradient_shap && $N_STEPS != 200 ]]; then tag="${tag}_s${N_STEPS}"; fi
     echo "$tag"
 }
 claim() {  # claim <out dir> <sha>: one output directory holds one code version. The resume rule in gene_attribution
@@ -210,7 +213,7 @@ check | check-smoke)
         [[ -d $out ]] || { echo "$d: no output directory $out"; rc=1; continue; }
         "$REPO/.venv/bin/python" -I - "$REPO/src/bacpredict/apps/pa/attribution_cohorts/$d.csv" "$out" "$expect_all" \
             "$BASELINE" "$MODELS/$d" "$ESM" "$PARQ" "${PA_NODE_BASELINE:-}" "$MIN_DONORS" "$BELOW_GATE" \
-            "$METHOD" <<'EOF' || rc=1
+            "$METHOD" "$N_STEPS" <<'EOF' || rc=1
 # A genome is done only if its parquet was attributed from the inputs this run would use: the same store, baseline
 # (sha256), checkpoint, IG steps, precision and method, the keys gene_attribution writes into every parquet's metadata.
 # Failures come from the shard manifests, newest file last, for genomes that are not done.
@@ -222,7 +225,8 @@ cohort, out, expect_all = pd.read_csv(sys.argv[1], dtype={"Sample": str}), Path(
 node_baseline = sys.argv[8]
 want = {b"bacpredict_checkpoint": str(Path(sys.argv[5]).resolve()), b"bacpredict_esm_dir": str(Path(sys.argv[6]).resolve()),
         b"bacpredict_parquet_dir": str(Path(sys.argv[7]).resolve()), b"bacpredict_dtype": "fp32",
-        b"bacpredict_method": sys.argv[11], b"bacpredict_n_steps": "na" if sys.argv[11] == "gradient_shap" else "200"}
+        b"bacpredict_method": sys.argv[11],
+        b"bacpredict_n_steps": "na" if sys.argv[11] == "gradient_shap" else sys.argv[12]}
 # A per-slot run records a node-baseline sha256 and its gate, and (unless cohort_mean is the fallback) no
 # cohort-mean baseline at all. Comparing the wrong set would report every genome stale, or worse, accept a
 # genome attributed against a different reference as satisfying this run.
