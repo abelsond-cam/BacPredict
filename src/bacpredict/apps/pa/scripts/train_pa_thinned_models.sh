@@ -63,7 +63,8 @@
 #               the run. On Codon a wall over 4 h routes to the 30-day `gpu` partition, which starts later than
 #               `short_gpu` but runs long; LINKS=1 with a wall holding the whole run also works and queues once.
 #
-# BAND picks which balanced tables COHORT=pseudomonadales_enterobacterales trains on (default odds_band2):
+# BAND picks which balanced tables the two CROSS-SPECIES cohorts train on (default odds_band2; psaonly has one
+# species and is never balanced):
 #   odds_band2  THE TABLES OF RECORD. Every species left alone while its resistance ODDS are within [o/2, o*2] of
 #               PsA's, and one outside thinned only to the nearer edge; then filtered to genomes that have a
 #               protein parquet (PROJECT_STATE §3.11; David, 2026-12-15).
@@ -123,6 +124,13 @@ pseudomonadales)
     SOURCE=$P/pseudomonadales_random_holdout/splits
     INTERVALS=$P/pseudomonadales_random_holdout/intervals
     OTHER_SPECIES=(acinetobacter)
+    # BANDED, like arm iii (David, 2026-12-16). As built this arm was never balanced at all, and Acinetobacter sits
+    # far from PsA's rate (meropenem 77.6 %R against 43.5): its species-only AUROC was 0.621-0.683, past the 0.66
+    # David set when he rejected the band of 3. NO `filter` stage here -- every genome of this cohort was sketched
+    # and clustered, and `check-splits` is what proves none of the kept ones lacks an embedding.
+    BAND=${BAND:-odds_band2}
+    SPLIT_SUFFIX=_${BAND}
+    BALANCE=1
     STOPPING=${STOPPING:-epoch12}
     BASE_binary=
     BASE_mic=$P/pseudomonadales_random_holdout/models/censored_interval ;;
@@ -137,6 +145,7 @@ pseudomonadales_enterobacterales)
     BAND=${BAND:-odds_band2}
     SPLIT_SUFFIX=_${BAND}_embeddable
     NULL_SPLITS=$T/unthinned_${BAND}_embeddable/splits
+    BALANCE=1
     STOPPING=${STOPPING:-epoch12}
     BASE_binary=$T/unthinned_${BAND}_embeddable/models/binary
     BASE_mic=$T/unthinned_${BAND}_embeddable/models/censored_interval ;;
@@ -401,12 +410,12 @@ splits)
             --reference paeruginosa --seed 1 --drugs "${SPLIT_DRUGS[@]}" --out-dir "$NULL_SPLITS" ${OVERWRITE:+--overwrite}
     fi
     for k in "${K_LIST[@]}"; do
-        thinned=$(splits_of "$k"); [[ -z ${NULL_SPLITS:-} ]] || thinned=$T/sketchlib_prune_k$k/splits_before_balancing
+        thinned=$(splits_of "$k"); [[ -z ${BALANCE:-} ]] || thinned=$T/sketchlib_prune_k$k/splits_before_balancing
         echo "=== k $k -> $thinned"
         # shellcheck disable=SC2046  # list_args prints one argument per line, none with spaces
         "$PY" -m bacpredict.engine.splits.apply_thinning_to_split_tables --split-dir "$SOURCE" \
             $(list_args "$k") --drugs "${SPLIT_DRUGS[@]}" --out-dir "$thinned" ${OVERWRITE:+--overwrite}
-        if [[ -n ${NULL_SPLITS:-} ]]; then
+        if [[ -n ${BALANCE:-} ]]; then
             echo "=== k $k, balanced to thinned PsA's rate -> $(splits_of "$k")"
             "$PY" -m bacpredict.engine.splits.balance_species_to_reference_rate --split-dir "$thinned" \
                 --reference paeruginosa --seed 1 --drugs "${SPLIT_DRUGS[@]}" --out-dir "$(splits_of "$k")" ${OVERWRITE:+--overwrite}
