@@ -36,7 +36,9 @@
 # `smoke`/`submit` to use it; node-baseline writes it to OUT/baseline/node_susceptible_<drug>.pt by default),
 # PA_MIN_DONORS (20), PA_BELOW_GATE (zero|hold|cohort_mean), PA_BANK_SIZE (0), PA_DISPLACEMENT (1 to also write
 # one-step IG), PA_METHOD (integrated_gradients | gradient_shap), PA_SHAP_{SAMPLES,DRAW,SEED} (20, random, 0),
-# PA_N_STEPS (200; a value other than 200 gets its own directory and job name).
+# PA_N_STEPS (200; a value other than 200 gets its own directory and job name), PA_JOB_SUFFIX (appended to the
+# job name only: two runs that differ solely by model — a different PA_MODELS and PA_ATTR_OUT — would otherwise
+# share a name, and live() refuses the second as a duplicate of the first).
 # ⚠ These change what every score means, so give them their own PA_ATTR_OUT.
 # Cluster: BACPREDICT_{GPU,CPU}_{ACCOUNT,PARTITION}, BACPREDICT_GPU_GRES, BACPREDICT_LOGS — CSD3's when unset; Codon's
 # profile (~/.bashrc.d/codon_env.sh) sets them. A partition variable set but EMPTY drops --partition: Codon's submit
@@ -113,6 +115,9 @@ job_tag() {  # a short, SLURM-safe suffix so two settings are two jobs, not one 
     if [[ $METHOD == gradient_shap ]]; then tag="-shap"; fi
     if [[ -n ${PA_NODE_BASELINE:-} ]]; then tag="$tag-$BELOW_GATE"; fi
     if [[ $METHOD != gradient_shap && $N_STEPS != 200 ]]; then tag="$tag-s$N_STEPS"; fi
+    # The model is not in the tag: it is PA_MODELS, and two models write two PA_ATTR_OUT trees whose run_tag
+    # directories have the same name. Name them apart here or live() takes the second for the first.
+    if [[ -n ${PA_JOB_SUFFIX:-} ]]; then tag="$tag-${PA_JOB_SUFFIX//[^A-Za-z0-9_-]/}"; fi
     echo "$tag"
 }
 run_tag() {  # one directory per set of scores. Two below-gate rules write the same filename with the same
