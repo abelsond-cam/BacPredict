@@ -152,6 +152,13 @@ pseudomonadales_enterobacterales)
 *) echo "unknown COHORT $COHORT (psaonly, pseudomonadales, pseudomonadales_enterobacterales)"; exit 2 ;;
 esac
 SPLIT_SUFFIX=${SPLIT_SUFFIX:-}
+# BAND names the directory AND the balancer's rule; they must not drift apart. `balanced` is the strict
+# 2026-11-25 rule (every species at the reference's exact rate), which is --odds-band 1, the module's default.
+case ${BAND:-balanced} in
+odds_band2) BAND_ARGS=(--odds-band 2) ;;
+balanced)   BAND_ARGS=() ;;
+*) echo "unknown BAND ${BAND} (odds_band2, balanced)"; exit 2 ;;
+esac
 # comparator: each model type's own step-based rule, read from its results.json -- what arm i was trained under.
 # epoch12: evaluate once an epoch, patience 12 epochs, 40-epoch schedule (David, 2026-12-15). One rule for both
 # model types and every cohort size, which is what makes arms comparable.
@@ -407,7 +414,8 @@ splits)
     if [[ -n ${NULL_SPLITS:-} ]]; then
         echo "=== the null: unthinned, balanced to PsA's rate -> $NULL_SPLITS"
         "$PY" -m bacpredict.engine.splits.balance_species_to_reference_rate --split-dir "$SOURCE" \
-            --reference paeruginosa --seed 1 --drugs "${SPLIT_DRUGS[@]}" --out-dir "$NULL_SPLITS" ${OVERWRITE:+--overwrite}
+            --reference paeruginosa --seed 1 --drugs "${SPLIT_DRUGS[@]}" "${BAND_ARGS[@]}" \
+            --out-dir "$NULL_SPLITS" ${OVERWRITE:+--overwrite}
     fi
     for k in "${K_LIST[@]}"; do
         thinned=$(splits_of "$k"); [[ -z ${BALANCE:-} ]] || thinned=$T/sketchlib_prune_k$k/splits_before_balancing
@@ -418,7 +426,8 @@ splits)
         if [[ -n ${BALANCE:-} ]]; then
             echo "=== k $k, balanced to thinned PsA's rate -> $(splits_of "$k")"
             "$PY" -m bacpredict.engine.splits.balance_species_to_reference_rate --split-dir "$thinned" \
-                --reference paeruginosa --seed 1 --drugs "${SPLIT_DRUGS[@]}" --out-dir "$(splits_of "$k")" ${OVERWRITE:+--overwrite}
+                --reference paeruginosa --seed 1 --drugs "${SPLIT_DRUGS[@]}" "${BAND_ARGS[@]}" \
+                --out-dir "$(splits_of "$k")" ${OVERWRITE:+--overwrite}
         fi
     done
     ;;
