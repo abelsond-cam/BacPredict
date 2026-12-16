@@ -29,7 +29,8 @@
 #
 # Output (OUT, default $AMR/processed/paeruginosa_cabbage_v2/attribution):
 #   baseline/cohort_mean_protein_union8.{pt,json}   <drug>_ig_fp32/<Sample>_attribution.parquet + shard manifests
-#   smoke/ciprofloxacin_ig_fp32/
+#   smoke/ciprofloxacin_ig_fp32   — with a node baseline the directory carries the gate (…_node_zero), and
+#   for gradient_shap the draw (…_shap20_random_fp32_node_zero), so two settings never share a filename./
 # Overrides: PA_ESM_DIR, PA_PARQUET_DIR, PA_MODELS, PA_ATTR_OUT, PA_ATTR_LOGS, PA_ATTR_SHARDS, PA_ATTR_TIME, PA_SMOKE_N.
 # Per-slot baseline: PA_NUNA (assignment parquet), PA_SPLIT_DIR (<drug>_split.csv lives here), PA_NODE_BASELINE (set on
 # `smoke`/`submit` to use it; node-baseline writes it to OUT/baseline/node_susceptible_<drug>.pt by default),
@@ -106,6 +107,14 @@ need_baseline() {  # a per-slot run needs the cohort-mean baseline only as the b
     [[ -s $BASELINE && -s ${BASELINE%.*}.json ]] || { echo "no baseline at $BASELINE: run the baseline stage" >&2
                                                      exit 1; }
 }
+run_tag() {  # one directory per set of scores. Two below-gate rules write the same filename with the same
+             # columns and differ only in a metadata cell, so sharing a directory would let one silently
+             # overwrite the other and leave no way to compare them.
+    local tag=ig_fp32
+    if [[ $METHOD == gradient_shap ]]; then tag="shap${PA_SHAP_SAMPLES:-20}_${PA_SHAP_DRAW:-random}_fp32"; fi
+    if [[ -n ${PA_NODE_BASELINE:-} ]]; then tag="${tag}_node_${BELOW_GATE}"; fi
+    echo "$tag"
+}
 claim() {  # claim <out dir> <sha>: one output directory holds one code version. The resume rule in gene_attribution
            # compares store, baseline, checkpoint and IG steps, not code, so a new SHA must start a new directory.
     local f=$1/CODE_SHA
@@ -156,7 +165,7 @@ node-baseline)
 smoke)
     ar=$(pinned); need_baseline
     (( $(live pa-attr-smoke) == 0 )) || { echo "a pa-attr-smoke job is already queued or running" >&2; exit 1; }
-    out=$OUT/smoke/ciprofloxacin_ig_fp32; claim "$out" "$(git -C "$ar" rev-parse HEAD)"
+    out=$OUT/smoke/ciprofloxacin_$(run_tag); claim "$out" "$(git -C "$ar" rev-parse HEAD)"
     # time: TB measured 162 s/genome at ~4,000 proteins; PsA genomes run to ~6,400, so ~4-7 min each, four of them,
     # plus the model load: ~35 min, ×1.5. mem: as run_gene_attribution.sh (the model sits on the GPU).
     # --nodes=1 --ntasks=1 are required: CSD3's site filter refuses a sub-node GPU job that leaves the node count open.
@@ -175,7 +184,7 @@ submit)
         (( $(live "pa-attr-$d") == 0 )) || { echo "pa-attr-$d is already queued or running" >&2; exit 1; }
     done
     for d in $sel; do
-        out=$OUT/${d}_ig_fp32; claim "$out" "$(git -C "$ar" rev-parse HEAD)"
+        out=$OUT/${d}_$(run_tag); claim "$out" "$(git -C "$ar" rev-parse HEAD)"
         submit "GPU x1" "${GPU_FLAGS[@]}" --nodes=1 --ntasks=1 --cpus-per-task=8 \
             --mem=32G --time="$PA_ATTR_TIME" --array=0-$((SHARDS - 1)) --job-name="pa-attr-$d" --chdir="$out" \
             --output="$LOGS/%x-%A_%a.out" --error="$LOGS/%x-%A_%a.out" \
@@ -188,8 +197,8 @@ check | check-smoke)
     if [[ $stage == check-smoke ]]; then sel=ciprofloxacin; else sel=$(drugs "$@"); fi
     rc=0
     for d in $sel; do
-        out=$OUT/${d}_ig_fp32 expect_all=1
-        [[ $stage == check ]] || { out=$OUT/smoke/ciprofloxacin_ig_fp32; expect_all=0; }
+        out=$OUT/${d}_$(run_tag) expect_all=1
+        [[ $stage == check ]] || { out=$OUT/smoke/ciprofloxacin_$(run_tag); expect_all=0; }
         [[ -d $out ]] || { echo "$d: no output directory $out"; rc=1; continue; }
         "$REPO/.venv/bin/python" -I - "$REPO/src/bacpredict/apps/pa/attribution_cohorts/$d.csv" "$out" "$expect_all" \
             "$BASELINE" "$MODELS/$d" "$ESM" "$PARQ" "${PA_NODE_BASELINE:-}" "$MIN_DONORS" "$BELOW_GATE" \
