@@ -77,6 +77,7 @@ import torch
 
 from bacpredict.engine.concat.bacformer_genome_vectors import forward_inputs
 from bacpredict.engine.config import store_paths
+from bacpredict.engine.embedding.nuna_assignments import load_nuna_assignments
 from bacpredict.engine.finetune.evaluate import resolve_checkpoint_dir
 from bacpredict.engine.gene_lr.locate_gene import flatten_proteins
 
@@ -435,6 +436,181 @@ def attribute_genome_gradients(
     return attributions[0].detach().double().sum(dim=1).cpu().numpy(), base_logit, baseline_logit
 
 
+class NodeBaseline:
+    """A per-slot IG baseline: each protein measured against its own gene's susceptible consensus.
+
+    Where :mod:`~bacpredict.engine.explain.build_cohort_mean_protein` gives one vector for every slot,
+    this gives a *different* vector per slot — the wild-type reference for whichever Nuna node that
+    slot's protein belongs to, from
+    :mod:`~bacpredict.engine.explain.build_node_susceptible_baseline`. IG's baseline is a tensor the
+    same shape as the input, so this costs no extra passes: one run of ``n_steps``, as before.
+
+    What that changes is the meaning of completeness. ``sum(attr) == f(genome) - f(baseline)``, and
+    the right-hand side becomes *this genome's alleles against a susceptible reference* — the same
+    counterfactual :mod:`~bacpredict.engine.explain.substitute_wt_protein` applies one gene at a time.
+
+    Slots below the donor gate
+    --------------------------
+    A node with fewer than ``min_donors`` single-copy susceptible donors has no usable consensus, and
+    its slot is set to the **zero vector** instead (David, 2026-12-16), so those genes are ablated by
+    the same pass rather than excluded from it.
+
+    ⚠ The zero endpoint is the one this architecture is known to handle badly: LayerNorm runs first
+    on the raw embeddings, so a slot held at ``alpha * x`` is *unchanged* along the whole path above
+    ``alpha ~ 5e-5`` and its entire contribution concentrates below the smallest quadrature node. With
+    every slot at zero that was measured as catastrophic (``-10.51`` against a ``+4.55`` gap at
+    ``n_steps=200``, job 41324596). Here it is a small minority of slots — at a 20-donor gate the
+    median genome sends 0.34 % of its slots to zero — so the damage is proportionally smaller, but the
+    mechanism is the same and it lands in the one sum completeness checks. **The completeness guard is
+    the detector**: if these slots corrupt the integral the run fails loudly rather than quietly.
+    ``--below-gate hold`` instead pins such a slot to its own value, where it contributes exactly zero
+    and drops out of the total; ``--below-gate cohort_mean`` gives it the generic-protein reference,
+    which is the same endpoint as zero (``LayerNorm(0) == beta`` exactly) along a path the quadrature
+    can resolve.
+
+    Parameters
+    ----------
+    reference_path : pathlib.Path
+        The ``.pt`` from :mod:`~bacpredict.engine.explain.build_node_susceptible_baseline`.
+    assignments_path : pathlib.Path
+        The Nuna assignment parquet. Must be the one the reference was built from.
+    genomes : list of str
+        The genomes this task will attribute; only their rows are read.
+    min_donors : int
+        A node needs at least this many single-copy susceptible donors to supply a consensus.
+    below_gate : str
+        ``"zero"``, ``"hold"`` or ``"cohort_mean"`` — what a slot below the gate is measured against.
+    cohort_mean : torch.Tensor, optional
+        The ``[width]`` generic-protein vector, required by ``below_gate="cohort_mean"``.
+    """
+
+    def __init__(
+        self,
+        reference_path: Path,
+        assignments_path: Path,
+        genomes: list[str],
+        *,
+        min_donors: int,
+        below_gate: str = "zero",
+        cohort_mean: torch.Tensor | None = None,
+    ) -> None:
+        payload = torch.load(reference_path, map_location="cpu", weights_only=False)
+        self.consensus = payload["consensus"]
+        self.width = int(payload["width"])
+        self.min_donors = int(min_donors)
+        self.below_gate = below_gate
+        self.cohort_mean = cohort_mean
+        if below_gate == "cohort_mean" and cohort_mean is None:
+            raise ValueError("--below-gate cohort_mean needs --baseline, the generic-protein vector")
+        counts = payload.get("n_single_copy_donors", payload["n_donors"])
+        node_ids = payload["node_ids"].numpy()
+        self._row = {int(node): row for row, node in enumerate(node_ids)}
+        self._donors = counts.numpy()
+        usable = self._donors >= self.min_donors
+        if bool(torch.isnan(self.consensus[torch.from_numpy(np.flatnonzero(usable))]).any()):
+            raise ValueError(f"{reference_path}: a node above the {min_donors}-donor gate has a NaN reference")
+        self.n_usable_nodes = int(usable.sum())
+        self.assignments = load_nuna_assignments(assignments_path, genomes=sorted(set(genomes)))
+        logger.info(
+            "node baseline %s: %d nodes, %d usable at >= %d donors; below-gate slots get %s",
+            reference_path.name, len(node_ids), self.n_usable_nodes, self.min_donors, below_gate,
+        )
+
+    def for_genome(self, sample: str, embeddings: torch.Tensor) -> tuple[torch.Tensor, dict]:
+        """Build this genome's ``[1, n_proteins, width]`` baseline and say how each slot was filled.
+
+        Parameters
+        ----------
+        sample : str
+            The genome id.
+        embeddings : torch.Tensor
+            Its ``[1, n_proteins, width]`` input, for shape, device, dtype — and for the values a
+            held slot keeps.
+
+        Returns
+        -------
+        baseline : torch.Tensor
+            Same shape, device and dtype as ``embeddings``.
+        counts : dict
+            ``n_slots_reference`` / ``n_slots_below_gate`` / ``n_slots_unknown_node``.
+
+        Raises
+        ------
+        ValueError
+            If the genome has no Nuna rows, or its protein count disagrees with them. That shared flat
+            index is the whole contract: off by one and every slot is measured against its neighbour's
+            gene, and nothing downstream would notice.
+        """
+        nodes = self.assignments.node_ids(sample)
+        if nodes is None:
+            raise ValueError(f"{sample}: no rows in the Nuna assignment table, so no per-gene baseline exists")
+        n_proteins = int(embeddings.shape[1])
+        if nodes.shape[0] != n_proteins:
+            raise ValueError(
+                f"{sample}: store has {n_proteins} proteins but Nuna has {nodes.shape[0]} rows — "
+                "the flat index does not line up, so the baseline would be measured against the wrong genes"
+            )
+        rows = np.array([self._row.get(int(node), -1) for node in nodes], dtype=np.int64)
+        known = rows >= 0
+        usable = np.zeros(n_proteins, dtype=bool)
+        usable[known] = self._donors[rows[known]] >= self.min_donors
+
+        if self.below_gate == "hold":
+            baseline = embeddings.clone()
+        elif self.below_gate == "cohort_mean":
+            baseline = self.cohort_mean.to(embeddings).reshape(1, 1, -1).expand_as(embeddings).contiguous()
+        else:
+            baseline = torch.zeros_like(embeddings)
+        if usable.any():
+            index = torch.from_numpy(np.flatnonzero(usable))
+            baseline[0, index] = self.consensus[torch.from_numpy(rows[usable])].to(embeddings)
+        return baseline, {
+            "n_slots_reference": int(usable.sum()),
+            "n_slots_below_gate": int(n_proteins - usable.sum()),
+            "n_slots_unknown_node": int((~known).sum()),
+        }
+
+
+def displacement_times_gradient(
+    wrapped: LogitForward,
+    inputs: dict,
+    baselines: torch.Tensor,
+) -> np.ndarray:
+    """``(x - b) . grad f(x)`` per protein — one-step IG, for the cost of one extra pass.
+
+    Captum's ``InputXGradient`` carries an implicit **zero** baseline, which this architecture
+    destroys: LayerNorm first makes ``f(alpha * x) == f(x)``, so by Euler's theorem ``sum(x . grad f)``
+    is identically zero (measured ``-6.0e-08`` over a genome). The degeneracy is the baseline, not the
+    formula. Against a real baseline the same product is the first-order approximation to the IG being
+    computed alongside it — a free comparator: if it tracks the 200-step integral, a later screen can
+    use it at 1/200 the cost; if it does not, curvature along the path is doing the work.
+
+    Gauss-Legendre never evaluates ``alpha = 1``, so this needs its own forward-backward — one pass
+    beside ``n_steps``, about 0.5 % more work.
+
+    Parameters
+    ----------
+    wrapped : LogitForward
+        The model, returning ``[batch]`` logits.
+    inputs : dict
+        Forward kwargs from :func:`load_genome`.
+    baselines : torch.Tensor
+        The same baseline the integral uses, ``[1, n_proteins, width]``.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``[n_proteins]`` float64. Summed over the embedding width, never divided — the same
+        convention as the gradient path above.
+    """
+    extra = (inputs["attention_mask"], inputs["contig_ids"])
+    grad_input = inputs["protein_embeddings"].clone().detach().requires_grad_(True)
+    logit = wrapped(grad_input, *extra).sum()
+    (gradient,) = torch.autograd.grad(logit, grad_input)
+    product = (grad_input.detach() - baselines.to(grad_input)) * gradient
+    return product[0].double().sum(dim=1).cpu().numpy()
+
+
 def delta_probability(base_logit, attribution_logit):
     """Convert a stored logit shift into the probability-scale attribution, exactly.
 
@@ -558,6 +734,23 @@ def main(argv: list[str] | None = None) -> None:
                         help="Gradient methods — a [width] baseline protein vector from "
                              "build_cohort_mean_protein, broadcast to every token. Required unless "
                              "--allow-zero-baseline.")
+    parser.add_argument("--node-baseline", type=Path, default=None,
+                        help="Per-slot baseline: the .pt from build_node_susceptible_baseline, so every protein "
+                             "is measured against its own Nuna node's susceptible consensus rather than one "
+                             "generic protein. Needs --nuna-assignments. Costs no extra passes.")
+    parser.add_argument("--nuna-assignments", type=Path, default=None,
+                        help="The Nuna assignment parquet the node baseline was built from.")
+    parser.add_argument("--min-donors", type=int, default=20,
+                        help="A node supplies a consensus only with at least this many single-copy susceptible "
+                             "donors. Below it, --below-gate decides what the slot is measured against.")
+    parser.add_argument("--below-gate", choices=("zero", "hold", "cohort_mean"), default="zero",
+                        help="A slot whose node is below --min-donors: zero (ablation by the same pass; the "
+                             "endpoint this architecture handles worst), hold (its own value, so it contributes "
+                             "exactly zero), or cohort_mean (the generic protein, same endpoint as zero but a "
+                             "path the quadrature can resolve).")
+    parser.add_argument("--displacement-gradient", action="store_true",
+                        help="Also write (x - b).grad f(x) per protein: one-step IG, one extra pass, a free "
+                             "comparator for whether curvature along the path is doing the work.")
     parser.add_argument("--allow-zero-baseline", action="store_true",
                         help="Reproduce the DEGENERATE zero-baseline gradient deliberately. The input "
                              "LayerNorm makes the model scale-invariant, so it measures nothing. Never "
@@ -606,20 +799,38 @@ def main(argv: list[str] | None = None) -> None:
 
     baseline_vector = None
     baseline_sha256 = "none"
+    node_baseline = None
+    node_baseline_sha256 = "none"
+    if args.node_baseline is not None:
+        if args.method not in GRADIENT_METHODS:
+            parser.error("--node-baseline only applies to a gradient method")
+        if args.nuna_assignments is None:
+            parser.error("--node-baseline needs --nuna-assignments, the table it was built from")
     if args.method in GRADIENT_METHODS:
+        if args.node_baseline is not None and args.baseline is not None and args.below_gate != "cohort_mean":
+            parser.error("--baseline and --node-baseline are two different baselines; pass --node-baseline "
+                         "alone, or both only with --below-gate cohort_mean")
         if args.baseline is not None:
             baseline_vector = torch.load(args.baseline, map_location="cpu", weights_only=False)
             baseline_sha256 = hashlib.sha256(Path(args.baseline).read_bytes()).hexdigest()
             logger.info("baseline %s: shape %s, L2 %.4f, sha256 %s", args.baseline.name,
                         tuple(baseline_vector.shape), float(baseline_vector.norm()), baseline_sha256[:12])
             check_baseline_store(args.baseline, Path(esm_dir), strict=args.organism == "pa")
-        elif not args.allow_zero_baseline:
+        elif args.node_baseline is None and not args.allow_zero_baseline:
             parser.error(
-                f"--method {args.method} needs --baseline: a zero baseline is degenerate on this "
+                f"--method {args.method} needs --baseline or --node-baseline: a zero baseline is degenerate on this "
                 "architecture (LayerNorm runs first on the raw embeddings, so f(alpha*x) == f(x)). "
                 "Build one with build_cohort_mean_protein, or pass --allow-zero-baseline to "
                 "reproduce the degenerate result on purpose."
             )
+    if args.node_baseline is not None:
+        node_baseline_sha256 = hashlib.sha256(Path(args.node_baseline).read_bytes()).hexdigest()
+        check_baseline_store(args.node_baseline, Path(esm_dir), strict=args.organism == "pa")
+        node_baseline = NodeBaseline(
+            Path(args.node_baseline), Path(args.nuna_assignments), cohort["Sample"].tolist(),
+            min_donors=args.min_donors, below_gate=args.below_gate, cohort_mean=baseline_vector,
+        )
+        logger.info("node baseline sha256 %s", node_baseline_sha256[:12])
     args.out_dir.mkdir(parents=True, exist_ok=True)
 
     model = load_classifier(args.checkpoint, device, dtype)
@@ -630,6 +841,9 @@ def main(argv: list[str] | None = None) -> None:
     provenance = {b"bacpredict_esm_dir": str(Path(esm_dir).resolve()).encode(),
                   b"bacpredict_parquet_dir": str(parquet_dir.resolve()).encode(),
                   b"bacpredict_baseline_sha256": baseline_sha256.encode(),
+                  b"bacpredict_node_baseline_sha256": node_baseline_sha256.encode(),
+                  b"bacpredict_min_donors": (str(args.min_donors) if node_baseline else "na").encode(),
+                  b"bacpredict_below_gate": (args.below_gate if node_baseline else "na").encode(),
                   b"bacpredict_checkpoint": str(Path(args.checkpoint).resolve()).encode(),
                   b"bacpredict_n_steps": (str(args.n_steps) if args.method in GRADIENT_METHODS else "na").encode()}
     manifest: list[dict] = []
@@ -686,6 +900,7 @@ def main(argv: list[str] | None = None) -> None:
         baseline_logit = None
         completeness_rel_err = None
         completeness_abs_err = None
+        slot_counts: dict[str, int] = {}
         try:
             inputs = load_genome(esm_path, device, dtype)
             n_proteins = int(inputs["protein_embeddings"].shape[1])
@@ -703,14 +918,25 @@ def main(argv: list[str] | None = None) -> None:
                 )
                 baseline_logit = float("nan")
             else:
+                genome_baseline = baseline_vector
+                if node_baseline is not None:
+                    genome_baseline, slot_counts = node_baseline.for_genome(
+                        sample, inputs["protein_embeddings"])
                 attributions, base_logit, baseline_logit = attribute_genome_gradients(
                     wrapped, inputs,
                     method=args.method,
-                    baseline=baseline_vector,
+                    baseline=genome_baseline,
                     n_steps=args.n_steps,
                     internal_batch_size=args.internal_batch_size,
                     allow_zero_baseline=args.allow_zero_baseline,
                 )
+                if args.displacement_gradient:
+                    if genome_baseline is None:
+                        raise ValueError("--displacement-gradient needs a baseline to displace from")
+                    reference = (genome_baseline if genome_baseline.dim() == 3 else
+                                 genome_baseline.to(inputs["protein_embeddings"]).reshape(1, 1, -1)
+                                 .expand_as(inputs["protein_embeddings"]))
+                    displacement = displacement_times_gradient(wrapped, inputs, reference)
                 # Completeness is the gradient path's only self-check, and it is cheap. A run whose
                 # attributions do not sum to the gap it claims to explain is not interpretable, and
                 # that failure is silent — it was how the zero-baseline degeneracy was caught at all.
@@ -735,13 +961,16 @@ def main(argv: list[str] | None = None) -> None:
             first = False
             elapsed = time.perf_counter() - started
 
-            table = pa.Table.from_pydict({
+            columns = {
                 "Sample": [sample] * n_proteins,
                 "flat_index": np.arange(n_proteins, dtype=np.int32),
                 "attribution_logit": attributions,
                 "base_logit": np.full(n_proteins, base_logit, dtype=np.float64),
                 "baseline_logit": np.full(n_proteins, baseline_logit, dtype=np.float64),
-            })
+            }
+            if args.displacement_gradient and args.method in GRADIENT_METHODS:
+                columns["displacement_gradient"] = displacement
+            table = pa.Table.from_pydict(columns)
             # dtype travels with the data, so a later reader never has to guess which precision
             # produced a score, and the resume check above can tell them apart.
             table = table.replace_schema_metadata({b"bacpredict_dtype": args.dtype.encode(),
@@ -765,6 +994,9 @@ def main(argv: list[str] | None = None) -> None:
             "Sample": sample, "status": "ok", "n_proteins": n_proteins, "base_logit": base_logit,
             "ast_label": int(getattr(row, "ast_label", -1)), "seconds": round(elapsed, 1),
             "dtype": args.dtype, "method": args.method,
+            "baseline_logit": baseline_logit,
+            "completeness_abs_err": completeness_abs_err,
+            **slot_counts,
         })
         logger.info("%s: %d proteins, base logit %+.4f, %.1fs (%.1f ms/protein)",
                     sample, n_proteins, base_logit, elapsed, 1000 * elapsed / max(n_proteins, 1))

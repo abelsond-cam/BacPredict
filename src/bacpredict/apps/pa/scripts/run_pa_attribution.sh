@@ -8,6 +8,11 @@
 #   baseline  CPU job (D2): ONE cohort-mean protein over the union of the 8 committed cohorts
 #             (apps/pa/attribution_cohorts/*.csv), each genome once, from esm_with_pseudogenes/. Run it only after
 #             that store has passed its check: a missing genome fails the build.
+#   node-baseline <drug>   CPU job: ONE susceptible consensus PER NUNA NODE, from that drug's split table — the
+#             wild-type reference substitution uses, computed for every node so a whole genome gets a per-slot
+#             baseline. Needs PA_NUNA and PA_SPLIT_DIR. Then run `submit` with PA_NODE_BASELINE set, and IG measures
+#             each protein against its own gene's susceptible consensus instead of one generic protein, at no extra
+#             cost: IG's baseline is a tensor the same shape as the input, so it is still n_steps passes per genome.
 #   smoke     GPU job (D3): the first PA_SMOKE_N (4) genomes of the ciprofloxacin cohort, into OUT/smoke/. Measures
 #             s/genome on the full-size store and gives four baseline logits to compare.
 #   submit    one GPU array per drug (the 8, or those named), PA_ATTR_SHARDS (10) shards each. PA_ATTR_TIME must be set
@@ -26,6 +31,10 @@
 #   baseline/cohort_mean_protein_union8.{pt,json}   <drug>_ig_fp32/<Sample>_attribution.parquet + shard manifests
 #   smoke/ciprofloxacin_ig_fp32/
 # Overrides: PA_ESM_DIR, PA_PARQUET_DIR, PA_MODELS, PA_ATTR_OUT, PA_ATTR_LOGS, PA_ATTR_SHARDS, PA_ATTR_TIME, PA_SMOKE_N.
+# Per-slot baseline: PA_NUNA (assignment parquet), PA_SPLIT_DIR (<drug>_split.csv lives here), PA_NODE_BASELINE (set on
+# `smoke`/`submit` to use it; node-baseline writes it to OUT/baseline/node_susceptible_<drug>.pt by default),
+# PA_MIN_DONORS (20), PA_BELOW_GATE (zero|hold|cohort_mean), PA_BANK_SIZE (0), PA_DISPLACEMENT (1 to also write
+# one-step IG). ⚠ These change what every score means, so give them their own PA_ATTR_OUT.
 # Cluster: BACPREDICT_{GPU,CPU}_{ACCOUNT,PARTITION}, BACPREDICT_GPU_GRES, BACPREDICT_LOGS — CSD3's when unset; Codon's
 # profile (~/.bashrc.d/codon_env.sh) sets them. A partition variable set but EMPTY drops --partition: Codon's submit
 # plugin refuses any partition named *gpu* and routes a --gres job itself (short_gpu if <= 4 h, else gpu).
@@ -43,6 +52,9 @@ GPU_FLAGS=(--account="${BACPREDICT_GPU_ACCOUNT:-FLOTO-SL2-GPU}" ${GPU_PARTITION:
            --gres="${BACPREDICT_GPU_GRES:-gpu:1}")
 CPU_FLAGS=(--account="${BACPREDICT_CPU_ACCOUNT:-FLOTO-PROJECT-K-SL2-CPU}" ${CPU_PARTITION:+--partition="$CPU_PARTITION"})
 SHARDS=${PA_ATTR_SHARDS:-10}
+NUNA=${PA_NUNA:-$ROOT/processed/paeruginosa_cabbage_v2/nuna/nuna_assignments_L7n00.parquet}
+SPLIT_DIR=${PA_SPLIT_DIR:-$ROOT/processed/cross_species_psaonly_v2/splits}
+MIN_DONORS=${PA_MIN_DONORS:-20} BELOW_GATE=${PA_BELOW_GATE:-zero} BANK_SIZE=${PA_BANK_SIZE:-0}
 DRUGS=(amikacin tobramycin ciprofloxacin meropenem imipenem piperacillin-tazobactam ceftazidime cefepime)
 TASK=src/bacpredict/apps/pa/scripts/pa_attribution_task.sh
 REPO=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
@@ -78,9 +90,17 @@ drugs() {  # the drugs named on the command line (each must be one of the 8), el
 }
 common() {  # the exports every task gets: the checkout, its SHA, the store, the baseline; LIMIT and N_SHARDS blank
             # unless the stage sets them, so nothing exported in the login shell leaks into a run
-    echo "ALL,REPO=$1,EXPECT_SHA=$(git -C "$1" rev-parse HEAD),ESM=$ESM,PARQ=$PARQ,BASELINE=$BASELINE,LIMIT=,N_SHARDS="
+    printf 'ALL,REPO=%s,EXPECT_SHA=%s,ESM=%s,PARQ=%s,BASELINE=%s,LIMIT=,N_SHARDS=,NUNA=%s,MIN_DONORS=%s,%s' \
+        "$1" "$(git -C "$1" rev-parse HEAD)" "$ESM" "$PARQ" "$BASELINE" "$NUNA" "$MIN_DONORS" \
+        "BELOW_GATE=$BELOW_GATE,BANK_SIZE=$BANK_SIZE,NODE_BASELINE=${PA_NODE_BASELINE:-},DISPLACEMENT=${PA_DISPLACEMENT:-0}"
 }
-need_baseline() {
+need_baseline() {  # a per-slot run needs the cohort-mean baseline only as the below-gate fallback
+    if [[ -n ${PA_NODE_BASELINE:-} ]]; then
+        [[ -s ${PA_NODE_BASELINE} && -s ${PA_NODE_BASELINE%.*}.json ]] || {
+            echo "no node baseline (or its manifest) at $PA_NODE_BASELINE: run the node-baseline stage" >&2; exit 1; }
+        # An `&& return` here would depend on not being the function's last command under `set -e`.
+        if [[ $BELOW_GATE != cohort_mean ]]; then return 0; fi
+    fi
     [[ -s $BASELINE && -s ${BASELINE%.*}.json ]] || { echo "no baseline at $BASELINE: run the baseline stage" >&2
                                                      exit 1; }
 }
@@ -108,6 +128,25 @@ baseline)
         --time=00:30:00 --job-name=pa-attr-baseline --chdir="$OUT/baseline" \
         --output="$LOGS/%x-%j.out" --error="$LOGS/%x-%j.out" \
         --export="$(common "$ar"),MODE=baseline" "$ar/$TASK"
+    ;;
+node-baseline)
+    ar=$(pinned)
+    d=${1:?name the drug whose labels define "susceptible", e.g. ciprofloxacin}
+    [[ " ${DRUGS[*]} " == *" $d "* ]] || { echo "unknown drug $d (expected one of: ${DRUGS[*]})" >&2; exit 2; }
+    [[ -s $NUNA ]] || { echo "no Nuna assignment table at $NUNA (set PA_NUNA)" >&2; exit 1; }
+    [[ -s $SPLIT_DIR/${d}_split.csv ]] || { echo "no split table at $SPLIT_DIR/${d}_split.csv" >&2; exit 1; }
+    (( $(live "pa-node-baseline-$d") == 0 )) || { echo "pa-node-baseline-$d is already queued or running" >&2
+                                                  exit 1; }
+    out=${PA_NODE_BASELINE:-$OUT/baseline/node_susceptible_$d.pt}
+    [[ ! -e $out ]] || { echo "$out exists: move it aside to rebuild (every IG output records its sha256)"; exit 1; }
+    mkdir -p "$(dirname "$out")"
+    # mem: one genome at a time (~8,000 x 960 fp32 ~ 30 MB) plus a float64 sum over ~60k nodes (~460 MB) and, with a
+    # bank, ~1.1 GB more. time: ~2,700 .pt reads plus two passes over the 56M-row Nuna table; ~1.5x a 60-minute guess.
+    submit CPU "${CPU_FLAGS[@]}" --cpus-per-task=4 --mem=24G \
+        --time=01:30:00 --job-name="pa-node-baseline-$d" --chdir="$(dirname "$out")" \
+        --output="$LOGS/%x-%j.out" --error="$LOGS/%x-%j.out" \
+        --export="$(common "$ar"),MODE=node-baseline,DRUG=$d,NODE_BASELINE=$out,SPLIT_TABLE=$SPLIT_DIR/${d}_split.csv" \
+        "$ar/$TASK"
     ;;
 smoke)
     ar=$(pinned); need_baseline
@@ -148,7 +187,7 @@ check | check-smoke)
         [[ $stage == check ]] || { out=$OUT/smoke/ciprofloxacin_ig_fp32; expect_all=0; }
         [[ -d $out ]] || { echo "$d: no output directory $out"; rc=1; continue; }
         "$REPO/.venv/bin/python" -I - "$REPO/src/bacpredict/apps/pa/attribution_cohorts/$d.csv" "$out" "$expect_all" \
-            "$BASELINE" "$MODELS/$d" "$ESM" "$PARQ" <<'EOF' || rc=1
+            "$BASELINE" "$MODELS/$d" "$ESM" "$PARQ" "${PA_NODE_BASELINE:-}" "$MIN_DONORS" "$BELOW_GATE" <<'EOF' || rc=1
 # A genome is done only if its parquet was attributed from the inputs this run would use: the same store, baseline
 # (sha256), checkpoint, IG steps, precision and method, the keys gene_attribution writes into every parquet's metadata.
 # Failures come from the shard manifests, newest file last, for genomes that are not done.
@@ -157,10 +196,21 @@ from pathlib import Path
 import pandas as pd
 import pyarrow.parquet as pq
 cohort, out, expect_all = pd.read_csv(sys.argv[1], dtype={"Sample": str}), Path(sys.argv[2]), sys.argv[3] == "1"
-want = {b"bacpredict_baseline_sha256": hashlib.sha256(Path(sys.argv[4]).read_bytes()).hexdigest(),
-        b"bacpredict_checkpoint": str(Path(sys.argv[5]).resolve()), b"bacpredict_esm_dir": str(Path(sys.argv[6]).resolve()),
+node_baseline = sys.argv[8]
+want = {b"bacpredict_checkpoint": str(Path(sys.argv[5]).resolve()), b"bacpredict_esm_dir": str(Path(sys.argv[6]).resolve()),
         b"bacpredict_parquet_dir": str(Path(sys.argv[7]).resolve()), b"bacpredict_n_steps": "200",
         b"bacpredict_dtype": "fp32", b"bacpredict_method": "integrated_gradients"}
+# A per-slot run records a node-baseline sha256 and its gate, and (unless cohort_mean is the fallback) no
+# cohort-mean baseline at all. Comparing the wrong set would report every genome stale, or worse, accept a
+# genome attributed against a different reference as satisfying this run.
+if node_baseline:
+    want[b"bacpredict_node_baseline_sha256"] = hashlib.sha256(Path(node_baseline).read_bytes()).hexdigest()
+    want[b"bacpredict_min_donors"] = sys.argv[9]
+    want[b"bacpredict_below_gate"] = sys.argv[10]
+    want[b"bacpredict_baseline_sha256"] = (
+        hashlib.sha256(Path(sys.argv[4]).read_bytes()).hexdigest() if sys.argv[10] == "cohort_mean" else "none")
+else:
+    want[b"bacpredict_baseline_sha256"] = hashlib.sha256(Path(sys.argv[4]).read_bytes()).hexdigest()
 done, stale = [], []
 for s in cohort.Sample:
     p = out / f"{s}_attribution.parquet"
@@ -199,5 +249,5 @@ EOF
     exit $rc
     ;;
 *)
-    sed -n '2,28p' "$0"; exit 2 ;;
+    sed -n '2,38p' "$0"; exit 2 ;;
 esac

@@ -8,6 +8,7 @@ protein's whole embedding is ablated as one group, and that the stored score is 
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -445,3 +446,165 @@ def test_cohort_mean_protein_averages_every_protein(tmp_path) -> None:
     # [3.5, 4.5]. The protein-weighted answer is [4.0, 5.0]; assert we did not take the other one.
     np.testing.assert_allclose(mean.numpy(), np.array([4.0, 5.0]), rtol=1e-6)
     assert not np.allclose(mean.numpy(), np.array([3.5, 4.5]))
+
+
+# --------------------------------------------------------------------------------------------
+# The per-slot baseline: every protein measured against its own gene's susceptible consensus.
+# --------------------------------------------------------------------------------------------
+
+
+def _node_reference(tmp_path, nodes_per_genome, consensus, donors, width=4):
+    """Write a Nuna parquet and a node-reference .pt; return (reference path, assignments path)."""
+    rows = [
+        {"genome_id": genome, "flat_index": flat, "node_id": node}
+        for genome, nodes in nodes_per_genome.items()
+        for flat, node in enumerate(nodes)
+    ]
+    assignments = tmp_path / "nuna.parquet"
+    pd.DataFrame(rows).to_parquet(assignments)
+    node_ids = sorted(consensus)
+    reference = tmp_path / "node_reference.pt"
+    torch.save({
+        "node_ids": torch.tensor(node_ids, dtype=torch.int64),
+        "consensus": torch.stack([consensus[n] for n in node_ids]),
+        "n_donors": torch.tensor([donors[n] for n in node_ids], dtype=torch.int64),
+        "n_single_copy_donors": torch.tensor([donors[n] for n in node_ids], dtype=torch.int64),
+        "width": width,
+    }, reference)
+    (reference.with_suffix(".json")).write_text(json.dumps({"esm_dir": str(tmp_path)}))
+    return reference, assignments
+
+
+@pytest.fixture
+def node_baseline_parts(tmp_path):
+    """Three slots: nodes 10 and 11 have 50 donors, node 12 has 3 and so falls below a 20-donor gate."""
+    width = 4
+    consensus = {
+        10: torch.full((width,), 0.5),
+        11: torch.full((width,), -1.5),
+        12: torch.full((width,), 9.0),
+    }
+    reference, assignments = _node_reference(
+        tmp_path, {"G1": [10, 11, 12]}, consensus, {10: 50, 11: 50, 12: 3}, width=width)
+    return reference, assignments, consensus
+
+
+def test_per_slot_baseline_gives_each_protein_its_own_gene_reference(node_baseline_parts) -> None:
+    """Slot i gets node i's consensus — not one vector shared across the genome."""
+    from bacpredict.engine.explain.gene_attribution import NodeBaseline
+
+    reference, assignments, consensus = node_baseline_parts
+    builder = NodeBaseline(reference, assignments, ["G1"], min_donors=20)
+    embeddings = torch.randn(1, 3, 4)
+    baseline, counts = builder.for_genome("G1", embeddings)
+
+    torch.testing.assert_close(baseline[0, 0], consensus[10])
+    torch.testing.assert_close(baseline[0, 1], consensus[11])
+    assert counts == {"n_slots_reference": 2, "n_slots_below_gate": 1, "n_slots_unknown_node": 0}
+
+
+def test_a_slot_below_the_donor_gate_goes_to_zero(node_baseline_parts) -> None:
+    """David's rule (2026-12-16): below the gate the slot is ablated by the same pass."""
+    from bacpredict.engine.explain.gene_attribution import NodeBaseline
+
+    reference, assignments, _ = node_baseline_parts
+    builder = NodeBaseline(reference, assignments, ["G1"], min_donors=20)
+    baseline, _ = builder.for_genome("G1", torch.randn(1, 3, 4))
+    torch.testing.assert_close(baseline[0, 2], torch.zeros(4))
+
+
+def test_below_gate_hold_pins_the_slot_to_its_own_value(node_baseline_parts) -> None:
+    """The alternative encoding: x - b is exactly zero there, so the slot drops out of the total."""
+    from bacpredict.engine.explain.gene_attribution import NodeBaseline
+
+    reference, assignments, _ = node_baseline_parts
+    builder = NodeBaseline(reference, assignments, ["G1"], min_donors=20, below_gate="hold")
+    embeddings = torch.randn(1, 3, 4)
+    baseline, _ = builder.for_genome("G1", embeddings)
+    torch.testing.assert_close(baseline[0, 2], embeddings[0, 2])
+
+
+def test_a_held_slot_contributes_exactly_zero_attribution(node_baseline_parts) -> None:
+    """Why ``hold`` is a usable encoding for "do not ask about this gene": IG gives it 0.0, not ~0.0."""
+    pytest.importorskip("captum")
+    from bacpredict.engine.explain.gene_attribution import NodeBaseline, attribute_genome_gradients
+
+    reference, assignments, _ = node_baseline_parts
+    inputs = _varied_toy_inputs(n=3)
+    builder = NodeBaseline(reference, assignments, ["G1"], min_donors=20, below_gate="hold")
+    baseline, _ = builder.for_genome("G1", inputs["protein_embeddings"])
+    attributions, _, _ = attribute_genome_gradients(
+        LogitForward(_LayerNormFirstToy()), inputs, method="integrated_gradients",
+        baseline=baseline, n_steps=32)
+    assert attributions[2] == 0.0
+
+
+def test_a_per_slot_baseline_keeps_completeness_on_a_layernorm_first_model() -> None:
+    """The claim the whole design rests on: a different baseline per slot still sums to the gap."""
+    pytest.importorskip("captum")
+    from bacpredict.engine.explain.gene_attribution import attribute_genome_gradients
+
+    inputs = _varied_toy_inputs(n=6)
+    wrapped = LogitForward(_LayerNormFirstToy())
+    torch.manual_seed(3)
+    baseline = torch.randn_like(inputs["protein_embeddings"])  # a different vector in every slot
+
+    attributions, base_logit, baseline_logit = attribute_genome_gradients(
+        wrapped, inputs, method="integrated_gradients", baseline=baseline, n_steps=128)
+
+    gap = base_logit - baseline_logit
+    assert abs(gap) > 1e-3
+    assert attributions.sum() == pytest.approx(gap, rel=1e-3)
+
+
+def test_a_protein_count_that_disagrees_with_nuna_is_fatal(node_baseline_parts) -> None:
+    """The flat index is the contract: off by one and every slot is measured against its neighbour."""
+    from bacpredict.engine.explain.gene_attribution import NodeBaseline
+
+    reference, assignments, _ = node_baseline_parts
+    builder = NodeBaseline(reference, assignments, ["G1"], min_donors=20)
+    with pytest.raises(ValueError, match="flat index does not line up"):
+        builder.for_genome("G1", torch.randn(1, 5, 4))
+
+
+def test_a_genome_absent_from_the_nuna_table_is_fatal(node_baseline_parts) -> None:
+    """Silently falling back to a shared baseline would change what that genome's scores mean."""
+    from bacpredict.engine.explain.gene_attribution import NodeBaseline
+
+    reference, assignments, _ = node_baseline_parts
+    builder = NodeBaseline(reference, assignments, ["G1"], min_donors=20)
+    with pytest.raises(ValueError, match="no rows in the Nuna assignment table"):
+        builder.for_genome("ABSENT", torch.randn(1, 3, 4))
+
+
+def test_displacement_gradient_is_degenerate_against_zero_and_alive_against_a_baseline() -> None:
+    """Euler's theorem in one assertion: the zero baseline is what kills input x gradient, not the formula."""
+    from bacpredict.engine.explain.gene_attribution import displacement_times_gradient
+
+    inputs = _varied_toy_inputs(n=6)
+    wrapped = LogitForward(_LayerNormFirstToy())
+    zeros = torch.zeros_like(inputs["protein_embeddings"])
+    torch.manual_seed(5)
+    real = torch.randn_like(inputs["protein_embeddings"])
+
+    assert abs(displacement_times_gradient(wrapped, inputs, zeros).sum()) < 1e-5
+    assert abs(displacement_times_gradient(wrapped, inputs, real).sum()) > 1e-3
+
+
+def test_displacement_gradient_is_the_one_step_approximation_of_the_integral() -> None:
+    """On a model whose gradient is constant along the path, one step and 200 must agree exactly."""
+    pytest.importorskip("captum")
+    from bacpredict.engine.explain.gene_attribution import (
+        attribute_genome_gradients,
+        displacement_times_gradient,
+    )
+
+    inputs = _toy_inputs()
+    wrapped = LogitForward(_ToyModel())  # linear: the integrand does not vary with alpha
+    torch.manual_seed(11)
+    baseline = torch.randn_like(inputs["protein_embeddings"])
+
+    integral, _, _ = attribute_genome_gradients(
+        wrapped, inputs, method="integrated_gradients", baseline=baseline, n_steps=32)
+    one_step = displacement_times_gradient(wrapped, inputs, baseline)
+    np.testing.assert_allclose(one_step, integral, rtol=1e-5, atol=1e-7)

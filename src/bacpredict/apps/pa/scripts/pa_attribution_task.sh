@@ -2,11 +2,23 @@
 # One SLURM job of the P. aeruginosa attribution (PROJECT_STATE §3.9, Track D), submitted by run_pa_attribution.sh,
 # which exports:
 #   REPO, EXPECT_SHA   the checkout this was submitted from and its SHA (refuses to run if it moved)
-#   MODE               baseline: the cohort-mean protein over the union of the committed cohorts (CPU)
-#                      ig:       integrated gradients for one drug's cohort, one shard of it if an array task (GPU)
+#   MODE               baseline:      the cohort-mean protein over the union of the committed cohorts (CPU)
+#                      node-baseline: one susceptible consensus per Nuna node, for ONE drug's labels (CPU)
+#                      ig:            integrated gradients for one drug's cohort, one shard of it if an array (GPU)
 #   ESM, PARQ          the two halves of ONE store (esm_with_pseudogenes/, protein_sequences_with_pseudogenes/)
 #   BASELINE           the baseline tensor (written by MODE=baseline, read by MODE=ig; its .json names its store)
 #   ig only: DRUG, CHECKPOINT (the rung-2 run dir), OUT_DIR, and optionally N_SHARDS (with an array) and LIMIT
+#
+#   NODE_BASELINE      a per-slot baseline from build_node_susceptible_baseline: every protein is measured against
+#                      its own Nuna node's susceptible consensus instead of one generic protein. Needs NUNA. Set for
+#                      MODE=node-baseline (what to write) and optionally for MODE=ig (what to read). It costs no
+#                      extra passes: IG's baseline is a tensor the same shape as the input.
+#   NUNA               the Nuna assignment parquet
+#   MIN_DONORS         single-copy susceptible donors a node needs to supply a consensus (default 20)
+#   BELOW_GATE         what a slot below that gets: zero | hold | cohort_mean (default zero)
+#   SPLIT_TABLE        MODE=node-baseline only: the drug's <drug>_split.csv, the one reader of labels
+#   BANK_SIZE          MODE=node-baseline only: individual donor vectors per node, for GradientSHAP (default 0)
+#   DISPLACEMENT       MODE=ig: 1 also writes (x - b).grad f(x), one-step IG, for one extra pass
 #
 # The cohorts are read from the checkout itself (apps/pa/attribution_cohorts/<drug>.csv), so what ran is what is
 # committed at EXPECT_SHA. The checkout's .venv is the shared one; bacpredict is imported from $REPO/src, and the log
@@ -37,6 +49,10 @@ echo "checkout:   $REPO @ $EXPECT_SHA"
 echo "bacpredict: $imported"
 echo "store:      $ESM | $PARQ"
 echo "baseline:   $BASELINE"
+# An `[[ ... ]] && echo` would exit the script under `set -e` when the test is false.
+if [[ -n ${NODE_BASELINE:-} ]]; then
+    echo "node base:  $NODE_BASELINE (min donors ${MIN_DONORS:-20}, below gate ${BELOW_GATE:-zero})"
+fi
 echo "========================================================================"
 
 case $MODE in
@@ -47,12 +63,43 @@ baseline)
     "${PY[@]}" -m bacpredict.engine.explain.build_cohort_mean_protein --organism pa --cohort-csv "${cohorts[@]}" \
         --esm-dir "$ESM" --out "$BASELINE"
     ;;
+node-baseline)
+    : "${NODE_BASELINE:?}" "${NUNA:?}" "${SPLIT_TABLE:?}"
+    [[ -s $NUNA ]] || { echo "no Nuna assignment table at $NUNA" >&2; exit 4; }
+    [[ -s $SPLIT_TABLE ]] || { echo "no split table at $SPLIT_TABLE" >&2; exit 4; }
+    mkdir -p "$(dirname "$NODE_BASELINE")"
+    args=(--organism pa --nuna-assignments "$NUNA" --split-table "$SPLIT_TABLE"
+          --esm-dir "$ESM" --out "$NODE_BASELINE")
+    if [[ -n ${BANK_SIZE:-} && ${BANK_SIZE:-0} -gt 0 ]]; then
+        args+=(--bank-size "$BANK_SIZE" --bank-min-donors "${MIN_DONORS:-20}")
+    fi
+    "${PY[@]}" -m bacpredict.engine.explain.build_node_susceptible_baseline "${args[@]}"
+    ;;
 ig)
     : "${DRUG:?}" "${CHECKPOINT:?}" "${OUT_DIR:?}"
-    [[ -s $BASELINE && -s ${BASELINE%.*}.json ]] || { echo "no baseline (or its manifest) at $BASELINE" >&2; exit 4; }
     args=(--organism pa --cohort-csv "$COHORTS/$DRUG.csv" --checkpoint "$CHECKPOINT" --out-dir "$OUT_DIR"
-          --esm-dir "$ESM" --parquet-dir "$PARQ" --baseline "$BASELINE"
+          --esm-dir "$ESM" --parquet-dir "$PARQ"
           --method integrated_gradients --dtype fp32 --n-steps 200 --internal-batch-size 4)
+    if [[ -n ${NODE_BASELINE:-} ]]; then
+        # The per-slot baseline replaces the cohort-mean one, except under BELOW_GATE=cohort_mean, where slots
+        # below the donor gate fall back to it and both are passed.
+        [[ -s $NODE_BASELINE && -s ${NODE_BASELINE%.*}.json ]] || {
+            echo "no node baseline (or its manifest) at $NODE_BASELINE" >&2; exit 4; }
+        [[ -n ${NUNA:-} && -s ${NUNA:-} ]] || { echo "NODE_BASELINE needs NUNA, the table it was built from" >&2
+                                                exit 4; }
+        args+=(--node-baseline "$NODE_BASELINE" --nuna-assignments "$NUNA"
+               --min-donors "${MIN_DONORS:-20}" --below-gate "${BELOW_GATE:-zero}")
+        if [[ ${BELOW_GATE:-zero} == cohort_mean ]]; then
+            [[ -s $BASELINE && -s ${BASELINE%.*}.json ]] || {
+                echo "BELOW_GATE=cohort_mean needs the cohort-mean baseline at $BASELINE" >&2; exit 4; }
+            args+=(--baseline "$BASELINE")
+        fi
+    else
+        [[ -s $BASELINE && -s ${BASELINE%.*}.json ]] || { echo "no baseline (or its manifest) at $BASELINE" >&2
+                                                          exit 4; }
+        args+=(--baseline "$BASELINE")
+    fi
+    if [[ ${DISPLACEMENT:-0} == 1 ]]; then args+=(--displacement-gradient); fi
     if [[ -n ${SLURM_ARRAY_TASK_ID:-} && -n ${N_SHARDS:-} ]]; then
         args+=(--shard-index "$SLURM_ARRAY_TASK_ID" --n-shards "$N_SHARDS")
     fi
@@ -62,5 +109,5 @@ ig)
     "${PY[@]}" -m bacpredict.engine.explain.gene_attribution "${args[@]}"
     ;;
 *)
-    echo "MODE=$MODE: expected baseline or ig" >&2; exit 2 ;;
+    echo "MODE=$MODE: expected baseline, node-baseline or ig" >&2; exit 2 ;;
 esac
