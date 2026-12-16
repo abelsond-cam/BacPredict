@@ -142,6 +142,31 @@ def load_thinned_split_ids(split_table_path: str | Path, split_value: str, *, sp
     return clean.loc[(clean["split"] == split_value) & (keep == 1), "Sample"].tolist()
 
 
+def load_split_annotation(
+    split_table_path: str | Path,
+    column: str,
+    *,
+    species: str | None = None,
+) -> dict[str, str]:
+    """``Sample -> <column>`` over the table's clean rows (exactly the rows :func:`load_splits` reads).
+
+    The generalisation of :func:`load_split_species` to any other per-genome annotation a table carries
+    alongside the call — ``st_key`` above all, which is how a lineage-level read-out
+    (:mod:`bacpredict.engine.splits.split_composition`,
+    :mod:`bacpredict.engine.splits.lookup_baselines`) gets each genome's ST without opening the table
+    itself. Values come back as ``str``; a missing value is the empty string, never ``NaN``, so a caller
+    may compare them without first deciding what ``NaN`` means.
+
+    Refuses a column the table does not have: a misspelt one would otherwise read as an absent annotation
+    rather than an error. ``species`` keeps only that species' rows, as in :func:`load_splits`.
+    """
+    clean = _read_clean_rows(split_table_path, species)
+    if column not in clean.columns:
+        raise ValueError(f"{split_table_path} has no {column!r} column; it has {list(clean.columns)[:20]}")
+    values = clean[column].astype("object").where(clean[column].notna(), "").astype(str)
+    return dict(zip(clean["Sample"], values, strict=True))
+
+
 def load_split_species(split_table_path: str | Path, *, species: str | None = None) -> dict[str, str]:
     """``Sample -> species`` over the table's clean rows (exactly the rows :func:`load_splits` reads), or ``{}``.
 

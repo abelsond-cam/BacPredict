@@ -24,3 +24,28 @@ def test_a_table_without_species_gives_an_empty_map(tmp_path):
     path = tmp_path / "rifampin_split.csv"
     pd.DataFrame({"Sample": ["a"], "ast_label": [1], "split": ["train"]}).to_csv(path, index=False)
     assert load_split_species(path) == {}
+
+
+def test_load_split_annotation_reads_any_column_over_the_clean_rows(tmp_path):
+    """The generalisation of load_split_species: st_key, keyed the same way, over the same rows."""
+    import pandas as pd
+    import pytest
+
+    from bacpredict.engine.splits.load_splits import load_split_annotation
+
+    p = tmp_path / "ciprofloxacin_split.csv"
+    pd.DataFrame(
+        {
+            "Sample": ["a", "b", "c", "d"],
+            "species": ["paeruginosa", "paeruginosa", "acinetobacter", "paeruginosa"],
+            "st_key": ["p:1", None, "ab:9", "p:2"],
+            "ast_label": [1, 0, 1, 0.5],          # d is not scoreable
+            "split": ["train", "holdout", "train", "train"],
+        }
+    ).to_csv(p, index=False)
+
+    whole = load_split_annotation(p, "st_key")
+    assert whole == {"a": "p:1", "b": "", "c": "ab:9"}      # d dropped, b's NaN is "" not nan
+    assert load_split_annotation(p, "st_key", species="paeruginosa") == {"a": "p:1", "b": ""}
+    with pytest.raises(ValueError, match="no 'nope' column"):
+        load_split_annotation(p, "nope")
