@@ -258,6 +258,9 @@ stage_concat() {
     # would move them.
     local THREAD_PIN="OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1"
     echo "=== mean vs concat, penalty selected on validate (BLAS threads pinned to 1) -> $SUBSET_OUT"
+    # One gene has nothing to combine, so mean and concat coincide — but it still needs a selected
+    # penalty to be read beside the rest of this stage, and beside the one-hot arms.
+    submit_arm pool_gyra_selc      --nodes "$GYRA"      --denominator fixed --combine mean   --select-c "$PENALTY_GRID"
     submit_arm concat_gyra_gyrb    --nodes "$GYRA_GYRB" --denominator fixed --combine concat --select-c "$PENALTY_GRID"
     submit_arm concat_fq3          --nodes "$FQ3"       --denominator fixed --combine concat --select-c "$PENALTY_GRID"
     submit_arm pool_gyra_gyrb_selc --nodes "$GYRA_GYRB" --denominator fixed --combine mean   --select-c "$PENALTY_GRID"
