@@ -7609,6 +7609,23 @@ verified); the Stage A differences above are 3–9 pp, 30–90× the noise; but 
 rank-100 cut is not reproducible across thread counts**, because ranks 3–100 span only 0.068. No fix applied —
 pinning threads or tightening `tol` is a decision for David.
 
+**In flight (2026-12-16 20:16) — Stage C of the gene-subset arm, four pooling-masked fine-tunes.** Submitted
+from `/nfs/research/jlees/abelson/hpc_work/worktrees/bacpredict-8df38a8` with
+`train_pa_gene_subset_models.sh submit`: one four-link chain per arm, k6 ciprofloxacin binary, 12-epoch
+patience, `esm_with_pseudogenes`, `--gres=gpu:a100:1`, cpu=8, mem=64G, 4 h a link, `short_gpu`.
+
+| arm | nodes | chain head | model dir |
+|---|---|---|---|
+| `pool_gyra` | 1762 | 57789321 | `…/models_epoch12/binary_pool_gyra/ciprofloxacin` |
+| `pool_gyra_gyrb` | 1762, 3116 | 57789444 | `…/binary_pool_gyra_gyrb/…` |
+| `pool_fq3` | 1762, 3116, 2204 | 57789614 | `…/binary_pool_fq3/…` |
+| `pool_top100` | ranking CSV : 100 | 57789656 | `…/binary_pool_top100/…` |
+
+Each arm is read against **its own Stage A arm**, not against the 0.8156 whole-genome k6 fine-tune, which
+differs in store and stopping rule as well as in gene set. `pool_gyra_gyrb`'s own smoke passed first
+(`57772937`/`57772938`): train loss 0.7603 → 0.0000 over the full 200-epoch schedule, train-as-holdout AUROC
+1.000, and link 2 resumed from `checkpoint-78` with the early-stopping counter restored.
+
 **Concatenation does not beat the pooled mean — the gyrA + gyrB gain is fully additive.** Four arms, each
 selecting its L2 penalty on **validate** from `0.001 … 100` so that width and penalty are not confounded
 (`run_pa_gene_subset_heads.sh concat`, jobs 57769910–57769913 @ `8df38a8`, 1m18s–1m58s each, BLAS threads pinned
