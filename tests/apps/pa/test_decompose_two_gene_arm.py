@@ -230,3 +230,25 @@ def test_the_decomposition_reports_rho_and_its_prediction(tmp_path=None):
     # the independence one does — that is what makes it the right yardstick to quote
     assert abs(out["auroc_binormal_at_rho"] - out["auroc_joint"]) < \
            abs(out["auroc_independent_binormal"] - out["auroc_joint"])
+
+
+def test_the_stacked_yardstick_is_at_least_gene_a_alone_and_at_most_the_joint_refit(tmp_path=None):
+    """It sits between: combining two fixed scores beats one of them, and loses to refitting both."""
+    ids, labels, a, b = _complementarity(n=1800)
+    fa, fb = _frames(a, b, ids)
+    train = [s for i, s in enumerate(ids) if i % 3 == 0]
+    stack = [s for i, s in enumerate(ids) if i % 3 == 1]
+    hold = [s for i, s in enumerate(ids) if i % 3 == 2]
+    out = dec.decompose(fa, fb, labels, train, hold, stack_ids=stack, c=1.0)
+
+    assert out["auroc_stacked_solo_scores"] > out["auroc_a_solo"] - 0.01
+    assert out["auroc_stacked_solo_scores"] < out["auroc_joint"] + 0.01
+
+
+def test_without_stack_ids_the_yardstick_is_nan_rather_than_quietly_fitted_on_train(tmp_path=None):
+    """Fitting it on train would feed it the base models' in-sample scores. Better absent than wrong."""
+    ids, labels, a, b = _complementarity()
+    fa, fb = _frames(a, b, ids)
+    train, hold = _split(ids)
+    out = dec.decompose(fa, fb, labels, train, hold, c=1.0)
+    assert np.isnan(out["auroc_stacked_solo_scores"])

@@ -64,6 +64,14 @@ All on the held-out genomes, from one joint fit and two solo fits on the same tr
                                       arbitrary orientation of a near-chance solo fit, so it flips
                                       between runs that are otherwise identical.
 ``auroc_joint``                       the joint model, as a check against the arm's own table.
+``auroc_stacked_solo_scores``         the **exact** version of the yardstick below, with no
+                                      distributional assumption: a two-feature logistic on the two
+                                      genes' solo scores, fitted on **validate** and read on the
+                                      read-out. ⚠ The joint model is **not** combining two fixed
+                                      scores — it refits over both genes' full blocks — so the gap
+                                      between this and ``auroc_joint`` is the value of re-choosing
+                                      the direction *inside* each gene, and is not evidence of
+                                      anything passing *between* them.
 ``auroc_independent_binormal``        what the joint AUROC would be if the two scores were
                                       **conditionally independent given the label**, under a binormal
                                       model: ``d' = √(d'_A² + d'_B²)``. ⚠ An assumption-laden
@@ -198,6 +206,7 @@ def decompose(
     train_ids: list[str],
     eval_ids: list[str],
     *,
+    stack_ids: list[str] | None = None,
     c: float | None = None,
 ) -> dict:
     """Fit gene A alone, gene B alone and the two concatenated; split the joint logit by gene.
@@ -210,6 +219,9 @@ def decompose(
         ``Sample -> 0/1``.
     train_ids, eval_ids : list of str
         Fit on ``train_ids``; every number below is on ``eval_ids``.
+    stack_ids : list of str, optional
+        Where the two-score stacker is fitted — ``validate``, never train (the base models' train
+        scores are in-sample and would hand the stacker overfitted inputs) and never a read-out.
     c : float, optional
         Inverse L2 strength for all three fits. ``None`` keeps the pinned value. One value for all
         three, so a difference between them is not a difference in penalty.
@@ -233,6 +245,23 @@ def decompose(
     s_a_solo = sc_a.transform(a_ev) @ m_a.coef_.ravel()
     s_b_solo = sc_b.transform(b_ev) @ m_b.coef_.ravel()
 
+    # The exact version of the binormal yardstick: the best linear combination of the two genes' SOLO
+    # scores, with no distributional assumption at all. The gap between this and the joint refit is
+    # what cannot be had by combining two fixed per-gene scores, however cleverly — it is the value of
+    # re-choosing the direction inside each gene's own block.
+    auroc_stacked = float("nan")
+    if stack_ids:
+        st = [s for s in stack_ids if s in set(shared)]
+        if st and len({label_map[s] for s in st}) == 2:
+            y_st = np.array([label_map[s] for s in st], dtype=int)
+            st_a, st_b = frame_a.loc[st].to_numpy(float), frame_b.loc[st].to_numpy(float)
+            stack_tr = np.column_stack([sc_a.transform(st_a) @ m_a.coef_.ravel(),
+                                        sc_b.transform(st_b) @ m_b.coef_.ravel()])
+            sc_st, m_st = _fit(stack_tr, y_st, c=None)  # 2 features: the pinned C is not a constraint
+            auroc_stacked = float(roc_auc_score(
+                y_ev, sc_st.transform(np.column_stack([s_a_solo, s_b_solo])) @ m_st.coef_.ravel()
+            ))
+
     joint_tr = np.hstack([a_tr, b_tr])
     joint_ev = np.hstack([a_ev, b_ev])
     sc_j, m_j = _fit(joint_tr, y_tr, c)
@@ -255,6 +284,7 @@ def decompose(
         "auroc_b_joint": float(roc_auc_score(y_ev, s_b_joint)),
         "auroc_joint": float(roc_auc_score(y_ev, s_a_joint + s_b_joint)),
         "auroc_independent_binormal": _binormal_auroc_if_independent(auroc_a_solo, auroc_b_solo),
+        "auroc_stacked_solo_scores": auroc_stacked,
         "rho_within_class": rho_within,
         "auroc_binormal_at_rho": _binormal_auroc_at_rho(auroc_a_solo, auroc_b_solo, rho_within),
         "corr_solo_a_b": float(np.corrcoef(s_a_solo, s_b_solo)[0, 1]),
@@ -329,7 +359,7 @@ def main() -> None:
     for representation, fa, fb, c in (("esm", esm_a, esm_b, args.c),
                                       ("onehot", oh_a, oh_b, args.c_onehot if args.c_onehot is not None else args.c)):
         for readout, ids in readouts.items():
-            out = decompose(fa, fb, label_map, train_ids, ids, c=c)
+            out = decompose(fa, fb, label_map, train_ids, ids, stack_ids=validate_ids, c=c)
             rows.append({"representation": representation, "readout": readout,
                          "gene_a": args.gene_a, "gene_b": args.gene_b, **out})
     frame = pd.DataFrame(rows)
@@ -342,9 +372,9 @@ def main() -> None:
         "head": "StandardScaler + LogisticRegression(L2, lbfgs) — segment_amr_lr.fit_lr.LOGREG_KW",
     }, indent=2, default=str))
     with pd.option_context("display.width", 250, "display.max_columns", 40):
-        print(frame[["representation", "readout", "auroc_a_solo", "auroc_b_solo", "auroc_joint",
+        print(frame[["representation", "readout", "auroc_a_solo", "auroc_b_solo",
                      "auroc_independent_binormal", "rho_within_class", "auroc_binormal_at_rho",
-                     "auroc_a_joint", "auroc_b_joint", "corr_b_joint_vs_solo"]].to_string(index=False))
+                     "auroc_stacked_solo_scores", "auroc_joint", "auroc_b_joint"]].to_string(index=False))
 
 
 if __name__ == "__main__":
