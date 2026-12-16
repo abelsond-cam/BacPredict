@@ -28,7 +28,16 @@ told apart from "the holdout had a near-clone in train".
 
 ``nn_thinned``
     ``nn`` scored on the holdout's ``thinned_keep`` subset, where the table carries one (the holdout rows
-    a CPM thinning would itself have kept). Written only for a thinned table.
+    a CPM thinning would itself have kept). Written only for a thinned table, and not when
+    ``holdout_subset`` already restricts the holdout to that subset, where it would merely repeat ``nn``.
+
+**Scoring a subset of the holdout.** ``holdout_subset`` keeps only the named genomes, and then *every*
+baseline above — the lookup, the ST label, the two same/different-ST arms and the null — is computed on
+them. The holdout is deliberately left unthinned so that a thinned model is scored on exactly the genomes
+its unthinned comparator was, which means it holds near-clones of itself; restricting it to one genome per
+cluster (``--holdout-keep-from``, a thinned table's ``thinned_keep`` holdout rows) is how the same genomes
+can be scored against a thinned and an unthinned training set alike. The training set is **not** touched:
+it is whatever the given table holds.
 
 **The within-lineage null.** ``--n-shuffles`` permutations of ``ast_label`` within each ``st_key``, over
 train and holdout pooled, recomputing ``nn`` each time. Untyped genomes keep their own labels: they are not
@@ -58,6 +67,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+from collections.abc import Iterable
 from pathlib import Path
 
 import numpy as np
@@ -163,12 +173,18 @@ def lookup_baselines(
     n_shuffles: int = 0,
     seed: int = 0,
     label: str = "",
+    holdout_subset: Iterable[str] | None = None,
+    holdout_subset_from: str = "",
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """``(summary, shuffle_draws)`` for one drug's split table.
 
     ``summary`` carries one row per baseline (``nn``, ``st``, ``nn_same_st``, ``nn_diff_st`` and, for a
     thinned table, ``nn_thinned``) plus, when ``n_shuffles`` is given, the mean and the 2.5/97.5
     percentiles of the within-lineage null as rows ``nn_shuffled`` and ``st_shuffled``.
+
+    ``holdout_subset`` restricts the scored holdout to those genomes before anything is computed, so every
+    baseline and the null are on them; ``holdout_subset_from`` names where the subset came from and is
+    carried into every row. The training set is untouched.
     """
     split_table = Path(split_table)
     source_key, measure = ARMS[arm]
@@ -178,6 +194,12 @@ def lookup_baselines(
 
     label_map, train_ids, _validate, holdout_ids = load_splits(split_table, species=species)
     st_map = load_split_annotation(split_table, "st_key", species=species)
+    n_holdout_full = len(holdout_ids)
+    if holdout_subset is not None:
+        keep = set(holdout_subset)
+        holdout_ids = [s for s in holdout_ids if s in keep]
+        if not holdout_ids:
+            raise ValueError(f"{split_table}: the holdout subset selects none of its {n_holdout_full} holdout rows")
     have = set(src.samples)
     train = [s for s in train_ids if s in have]
     hold = [s for s in holdout_ids if s in have]
@@ -205,7 +227,9 @@ def lookup_baselines(
 
     common = {"label": label, "split_table": str(split_table), "arm": arm, "measure": measure,
               "n_train": len(train), "n_train_dropped": n_train_dropped,
-              "n_holdout_dropped": n_hold_dropped, "share_R_train": float(y_train.mean())}
+              "n_holdout_dropped": n_hold_dropped, "share_R_train": float(y_train.mean()),
+              "holdout_subset_from": holdout_subset_from,
+              "n_holdout_before_subset": n_holdout_full}
     rows = [
         {**common, "baseline": "nn", "subset": "holdout", **_metrics(y_hold, nn_score),
          "mean_nearest_distance": mean_nearest,
@@ -230,7 +254,7 @@ def lookup_baselines(
         thinned = [s for s in load_thinned_split_ids(split_table, "holdout", species=species) if s in have]
     except ValueError:
         thinned = []
-    if thinned:
+    if thinned and holdout_subset is None:
         keep = np.array([s in set(thinned) for s in hold])
         rows.append({**common, "baseline": "nn_thinned", "subset": "holdout_thinned_keep",
                      **_metrics(y_hold[keep], nn_score[keep]),
@@ -300,6 +324,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--sketch-npz", type=Path, default=None)
     ap.add_argument("--means-dir", action="append", default=None, metavar="KEY=PATH")
     ap.add_argument("--arm", default=DEFAULT_ARM, choices=sorted(ARMS))
+    ap.add_argument("--holdout-keep-from", type=Path, default=None,
+                    help="a thinned split table: score only its thinned_keep holdout rows (the thinned test set)")
     ap.add_argument("--n-shuffles", type=int, default=200)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out-dir", required=True, type=Path)
@@ -307,9 +333,14 @@ def main(argv: list[str] | None = None) -> int:
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     sources = load_sources(args.sketch_npz, parse_means_dirs(args.means_dir))
+    subset = None
+    if args.holdout_keep_from is not None:
+        subset = load_thinned_split_ids(args.holdout_keep_from, "holdout", species=args.species)
+        logger.info("scoring %d of the holdout, as flagged thinned_keep in %s", len(subset), args.holdout_keep_from)
     summary, draws = lookup_baselines(
         args.split_table, species=args.species, sources=sources, arm=args.arm,
         n_shuffles=args.n_shuffles, seed=args.seed, label=args.label,
+        holdout_subset=subset, holdout_subset_from=str(args.holdout_keep_from or ""),
     )
     args.out_dir.mkdir(parents=True, exist_ok=True)
     stem = (args.label or args.split_table.stem).replace("/", "_").replace(" ", "_")

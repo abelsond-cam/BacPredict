@@ -73,6 +73,16 @@ i/tier3=$T/psaonly/sketchlib_prune_k6/splits
 iii/tier1=$P/pseudomonadales_enterobacterales_random_holdout/splits_embeddable
 iii/tier3=$T/pseudomonadales_enterobacterales/sketchlib_prune_k6/splits_odds_band2_embeddable
 "}
+# The holdout is left unthinned so a thinned model is scored on the genomes its unthinned comparator was,
+# which means it still holds near-clones of itself. Each cell is therefore scored a second time on the
+# thinned test set — the holdout rows this table's thinning would itself have kept — so that the test
+# genomes stay fixed while the training set changes. Written with a _thintest label.
+LOOKUP_KEEP=${LOOKUP_KEEP:-"
+i/tier1=$T/psaonly/sketchlib_prune_k6/splits
+i/tier3=$T/psaonly/sketchlib_prune_k6/splits
+iii/tier1=$T/pseudomonadales_enterobacterales/sketchlib_prune_k6/splits_odds_band2_embeddable
+iii/tier3=$T/pseudomonadales_enterobacterales/sketchlib_prune_k6/splits_odds_band2_embeddable
+"}
 
 stage=${1:?usage: $0 <composition|lookups|appendix>}
 
@@ -120,11 +130,21 @@ case $stage in
         while read -r spec; do
             [[ -z $spec ]] && continue
             label=${spec%%=*}; dir=${spec#*=}
+            keep_dir=$(grep -m1 "^${label}=" <<< "$(tr ' ' '\n' <<< "$LOOKUP_KEEP" | grep .)" || true)
+            keep_dir=${keep_dir#*=}
             for drug in $DRUGS; do
                 echo "--- $label $drug"
                 /usr/bin/time -v "$PY" -m bacpredict.engine.splits.lookup_baselines \
                     --split-table "$dir/${drug}_split.csv" --species "$SPECIES" \
                     --label "${label//\//_}_${drug}" --sketch-npz "$NEIGHBOURS/sketchlib/sketchlib_dists.npz" \
+                    --arm "$NN_ARM" --n-shuffles "$SHUFFLES" --seed "$SEED" --out-dir "$OUT/lookups"
+                [[ -n $keep_dir ]] || continue
+                echo "--- $label $drug on the thinned test set"
+                /usr/bin/time -v "$PY" -m bacpredict.engine.splits.lookup_baselines \
+                    --split-table "$dir/${drug}_split.csv" --species "$SPECIES" \
+                    --label "${label//\//_}_thintest_${drug}" \
+                    --sketch-npz "$NEIGHBOURS/sketchlib/sketchlib_dists.npz" \
+                    --holdout-keep-from "$keep_dir/${drug}_split.csv" \
                     --arm "$NN_ARM" --n-shuffles "$SHUFFLES" --seed "$SEED" --out-dir "$OUT/lookups"
             done
         done <<< "$(tr ' ' '\n' <<< "$LOOKUP_CELLS" | grep .)"

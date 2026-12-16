@@ -3,7 +3,12 @@
 import pandas as pd
 import pytest
 
-from bacpredict.apps.pa.plot_st_size_vs_resistance import DRUGS, build_points, collate_st_points
+from bacpredict.apps.pa.plot_st_size_vs_resistance import (
+    DRUGS,
+    build_points,
+    collate_st_points,
+    pool_splits,
+)
 
 
 def _rows(spec: list[tuple[str, int, int]]) -> pd.DataFrame:
@@ -66,18 +71,35 @@ def test_a_repeated_st_key_is_refused():
         collate_st_points(_rows([("paeruginosa:1", 5, 1), ("paeruginosa:1", 6, 2)]), min_samples=10)
 
 
-def test_build_points_picks_the_cell_drug_and_train_split_and_refuses_a_missing_one():
+def _by_st_two_splits():
+    """``by_st`` rows for one cell: every drug in ``train``, plus a ``holdout`` row for meropenem alone."""
     frames = []
     for drug in DRUGS:
         f = _rows(SPEC)
         f["cell"], f["drug"], f["split"] = "i/tier1", drug, "train"
         frames.append(f)
-    other_split = _rows([("paeruginosa:1", 99, 1)])
-    other_split["cell"], other_split["drug"], other_split["split"] = "i/tier1", "meropenem", "holdout"
-    by_st = pd.concat([*frames, other_split], ignore_index=True)
+    other = _rows([("paeruginosa:235", 99, 1)])
+    other["cell"], other["drug"], other["split"] = "i/tier1", "meropenem", "holdout"
+    return pd.concat([*frames, other], ignore_index=True)
 
-    pts = build_points(by_st, ["i/tier1"], min_samples=10)
+
+def test_build_points_picks_the_cell_drug_and_named_splits_and_refuses_a_missing_one():
+    by_st = _by_st_two_splits()
+    pts = build_points(by_st, [("i/tier1", ["train"])], min_samples=10)
     assert set(pts["drug"]) == set(DRUGS)
     assert 99 not in set(pts["n_scoreable"])  # the holdout row did not leak in
-    with pytest.raises(ValueError, match="no train rows"):
-        build_points(by_st, ["i/tier3"], min_samples=10)
+    with pytest.raises(ValueError, match="no rows for split"):
+        build_points(by_st, [("i/tier3", ["train"])], min_samples=10)
+    with pytest.raises(ValueError, match="no rows for split"):
+        build_points(by_st, [("i/tier1", ["train", "holdout_thinned"])], min_samples=10)
+
+
+def test_pool_splits_sums_the_named_splits_for_one_st():
+    """An ST present in two splits is one point whose counts are the two added."""
+    by_st = _by_st_two_splits()
+    pooled = pool_splits(by_st, "i/tier1", "meropenem", ["train", "holdout"])
+    row = pooled[pooled["st_key"] == "paeruginosa:235"].iloc[0]
+    train_only = pool_splits(by_st, "i/tier1", "meropenem", ["train"])
+    before = train_only[train_only["st_key"] == "paeruginosa:235"].iloc[0]["n_scoreable"]
+    assert row["n_scoreable"] == before + 99  # 40 in train, 99 held out: one point of 139
+    assert int(pooled["n_scoreable"].sum()) == int(train_only["n_scoreable"].sum()) + 99

@@ -1,7 +1,7 @@
 r"""Scatter of PsA sequence-type size against resistance rate, one panel per drug.
 
-Each blue point is one ST holding more than ``--min-samples`` training genomes that carry a 0/1 label: its
-x is how many, its y is the percentage of them that are resistant. Every other ST is collated into **one**
+Each blue point is one ST holding more than ``--min-samples`` genomes that carry a 0/1 label, over the
+splits the cell names: its x is how many, its y is the percentage of them that are resistant. Every other ST is collated into **one**
 orange point — x is the genomes of all those STs together, y is their pooled resistance rate — so that no
 training genome is left out of the picture because its ST is small. Genomes the MLST scheme could not type
 (``st_key`` ending ``:-``) are not an ST and are excluded; their count is printed in each panel.
@@ -16,8 +16,8 @@ Example
 
     python -m bacpredict.apps.pa.plot_st_size_vs_resistance \
         --by-st $AMR/processed/psa_sampling_bias/composition/by_st.csv \
-        --cell i/tier1 "before thinning" \
-        --cell i/tier3 "after thinning" \
+        --cell i/tier1 "before thinning" train,validate,holdout \
+        --cell i/tier3 "after thinning" train,validate,holdout_thinned \
         --out-dir src/bacpredict/visualisations/pa/sampling_and_bias
 """
 
@@ -34,7 +34,6 @@ import matplotlib.pyplot as plt
 import pandas as pd
 
 DRUGS = ("ciprofloxacin", "ceftazidime", "meropenem", "tobramycin")
-SPLIT = "train"
 POINT_COLUMNS = ["cell", "drug", "kind", "st_key", "n_scoreable", "n_R", "pct_R", "n_sts_pooled"]
 
 # Categorical slots 1 and 2 of the dataviz reference palette (light surface); two series, so both are
@@ -53,8 +52,8 @@ def collate_st_points(rows: pd.DataFrame, *, min_samples: int) -> pd.DataFrame:
     Parameters
     ----------
     rows
-        The ``by_st.csv`` rows of **one** cell, drug and split: one row per ``st_key``, with ``untyped``,
-        ``n_scoreable`` and ``n_R``.
+        One row per ``st_key``, with ``untyped``, ``n_scoreable`` and ``n_R`` — the ``by_st.csv`` rows of one
+        cell and drug, already summed over whichever splits are being drawn.
     min_samples
         An ST is drawn on its own only if it holds **more than** this many scoreable genomes.
 
@@ -91,14 +90,28 @@ def collate_st_points(rows: pd.DataFrame, *, min_samples: int) -> pd.DataFrame:
     return pd.DataFrame(out, columns=[c for c in POINT_COLUMNS if c not in ("cell", "drug")])
 
 
-def build_points(by_st: pd.DataFrame, cells: list[str], *, min_samples: int) -> pd.DataFrame:
-    """Collate every (cell, drug) of ``by_st`` into the points to draw, asserting the rows are well-formed."""
+def pool_splits(by_st: pd.DataFrame, cell: str, drug: str, splits: list[str]) -> pd.DataFrame:
+    """One row per ``st_key`` for ``cell``/``drug``, summed over ``splits``.
+
+    A split named here but absent from the table is an error, not an empty sum: it would otherwise read as a
+    set of genomes that happens to be smaller.
+    """
+    sel = by_st[(by_st["cell"] == cell) & (by_st["drug"] == drug) & (by_st["split"].isin(splits))]
+    missing = [s for s in splits if s not in set(sel["split"])]
+    if missing:
+        raise ValueError(f"cell {cell!r}, drug {drug!r}: no rows for split(s) {missing}")
+    return sel.groupby(["st_key", "untyped"], as_index=False)[["n_scoreable", "n_R"]].sum()
+
+
+def build_points(by_st: pd.DataFrame, cells: list[tuple[str, list[str]]], *, min_samples: int) -> pd.DataFrame:
+    """Collate every (cell, drug) of ``by_st`` into the points to draw, asserting the rows are well-formed.
+
+    ``cells`` is ``(cell, splits)`` pairs: the splits of that cell whose genomes are pooled into its figure.
+    """
     parts = []
-    for cell in cells:
+    for cell, splits in cells:
         for drug in DRUGS:
-            sel = by_st[(by_st["cell"] == cell) & (by_st["drug"] == drug) & (by_st["split"] == SPLIT)]
-            if sel.empty:
-                raise ValueError(f"no {SPLIT} rows for cell {cell!r}, drug {drug!r}")
+            sel = pool_splits(by_st, cell, drug, splits)
             pts = collate_st_points(sel, min_samples=min_samples)
             if int(pts["n_scoreable"].sum()) != int(sel["n_scoreable"].sum()):
                 raise AssertionError(f"{cell} {drug}: collation lost genomes")
@@ -201,7 +214,7 @@ def draw_figure(
 
         ax.axhline(tot["pct_R"], color=INK_SOFT, linewidth=0.9, linestyle=(0, (4, 3)), zorder=1)
         ref = ax.text(
-            xlim[1], tot["pct_R"] + 1.6, f"all PsA training genomes: {tot['pct_R']:.1f} %R",
+            xlim[1], tot["pct_R"] + 1.6, f"every PsA genome shown: {tot['pct_R']:.1f} %R",
             ha="right", va="bottom", fontsize=8, color=INK_SOFT,
         )  # fmt: skip
         ax.scatter(
@@ -228,7 +241,7 @@ def draw_figure(
         panels.append((ax, sts, [ref, note]))
 
     for ax in axes[1]:
-        ax.set_xlabel("genomes in the ST (training set, labelled)", fontsize=9.5, color=INK)
+        ax.set_xlabel("genomes in the ST (labelled)", fontsize=9.5, color=INK)
     for ax in axes[:, 0]:
         ax.set_ylabel("resistant, %", fontsize=9.5, color=INK)
     fig.suptitle(title, x=0.012, y=0.985, ha="left", fontsize=13, color=INK, fontweight="bold")
@@ -246,10 +259,16 @@ def draw_figure(
     plt.close(fig)
 
 
-def whole_training_set(by_st: pd.DataFrame, cells: list[str]) -> pd.DataFrame:
-    """Every training genome of each (cell, drug), typed or not — what the dashed line is the rate of."""
-    sel = by_st[by_st["cell"].isin(cells) & (by_st["split"] == SPLIT) & by_st["drug"].isin(DRUGS)]
-    tot = sel.groupby(["cell", "drug"], as_index=False)[["n_scoreable", "n_R"]].sum()
+def whole_cohort(by_st: pd.DataFrame, cells: list[tuple[str, list[str]]]) -> pd.DataFrame:
+    """Every genome of each (cell, drug) over its splits, typed or not — what the dashed line is the rate of."""
+    parts = []
+    for cell, splits in cells:
+        for drug in DRUGS:
+            g = pool_splits(by_st, cell, drug, splits)
+            parts.append(
+                {"cell": cell, "drug": drug, "n_scoreable": int(g["n_scoreable"].sum()), "n_R": int(g["n_R"].sum())}
+            )
+    tot = pd.DataFrame(parts)
     tot["pct_R"] = 100.0 * tot["n_R"] / tot["n_scoreable"]
     return tot
 
@@ -259,8 +278,9 @@ def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--by-st", type=Path, required=True, help="by_st.csv from split_composition")
     ap.add_argument(
-        "--cell", nargs=2, action="append", metavar=("CELL", "TITLE"), required=True,
-        help="a `cell` value of by_st.csv and the words to title its figure with (repeatable)",
+        "--cell", nargs=3, action="append", metavar=("CELL", "TITLE", "SPLITS"), required=True,
+        help="a `cell` value of by_st.csv, the words to title its figure with, and a comma-separated list of "
+             "the splits to pool (repeatable)",
     )  # fmt: skip
     ap.add_argument("--out-dir", type=Path, required=True)
     ap.add_argument("--min-samples", type=int, default=10, help="an ST is drawn alone above this many genomes")
@@ -268,15 +288,15 @@ def main(argv: list[str] | None = None) -> None:
     args = ap.parse_args(argv)
 
     by_st = pd.read_csv(args.by_st)
-    cells = [c for c, _ in args.cell]
+    cells = [(c, s.split(",")) for c, _, s in args.cell]
     points = build_points(by_st, cells, min_samples=args.min_samples)
-    totals = whole_training_set(by_st, cells)
+    totals = whole_cohort(by_st, cells)
     args.out_dir.mkdir(parents=True, exist_ok=True)
     points.round({"pct_R": 4}).to_csv(args.out_dir / "st_size_vs_resistance_points.csv", index=False)
-    for i, (cell, title) in enumerate(args.cell, start=1):
+    for i, (cell, title, _splits) in enumerate(args.cell, start=1):
         out = args.out_dir / f"st_size_vs_resistance_{i}_{title.replace(' ', '_')}.png"
         draw_figure(
-            points, totals, cell=cell, title=f"PsA training set, {title}: ST size against resistance",
+            points, totals, cell=cell, title=f"PsA {title}: ST size against resistance",
             min_samples=args.min_samples, label_top=args.label_top, out_png=out,
         )  # fmt: skip
         print(f"wrote {out}")

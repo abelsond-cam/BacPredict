@@ -187,3 +187,38 @@ def test_a_genome_with_no_sketch_is_dropped_and_counted(tmp_path, table):
     s, _ = lb.lookup_baselines(table, species="paeruginosa", sources=load_sources(npz, None), n_shuffles=0)
     nn = s[s.baseline == "nn"].iloc[0]
     assert nn.n_train == 3 and nn.n_train_dropped == 1
+
+
+def test_a_holdout_subset_restricts_every_baseline_and_leaves_train_alone(table):
+    """Scoring the thinned test set must narrow the holdout and nothing else."""
+    order = ["t1", "t2", "t3", "t4", "h1", "h2", "h3"]
+    full, _ = lb.lookup_baselines(table, species="paeruginosa", sources=_sources(order), n_shuffles=0)
+    sub, _ = lb.lookup_baselines(table, species="paeruginosa", sources=_sources(order), n_shuffles=0,
+                                 holdout_subset=["h1", "h3"], holdout_subset_from="somewhere.csv")
+    for name in ("nn", "st"):
+        assert full[full.baseline == name].iloc[0].n_samples == 3
+        row = sub[sub.baseline == name].iloc[0]
+        assert row.n_samples == 2                      # h2 is gone
+        assert row.n_train == 4                        # the training set is untouched
+        assert row.n_holdout_before_subset == 3        # and says what it was
+        assert row.holdout_subset_from == "somewhere.csv"
+    # the same/cross-ST arms still partition what is left
+    assert (sub[sub.baseline == "nn_same_st"].iloc[0].n_samples
+            + sub[sub.baseline == "nn_diff_st"].iloc[0].n_samples) == 2
+
+
+def test_a_holdout_subset_that_selects_nothing_is_refused(table):
+    """An empty subset must not read as a holdout that happens to be small."""
+    order = ["t1", "t2", "t3", "t4", "h1", "h2", "h3"]
+    with pytest.raises(ValueError, match="selects none"):
+        lb.lookup_baselines(table, species="paeruginosa", sources=_sources(order), n_shuffles=0,
+                            holdout_subset=["t1"])
+
+
+def test_the_null_under_a_holdout_subset_pools_train_with_that_subset_only(table):
+    """The permutation must not move labels through genomes no baseline scores."""
+    order = ["t1", "t2", "t3", "t4", "h1", "h2", "h3"]
+    s, draws = lb.lookup_baselines(table, species="paeruginosa", sources=_sources(order), n_shuffles=5,
+                                   holdout_subset=["h1", "h3"])
+    assert len(draws) == 5
+    assert s[s.baseline == "nn_shuffled"].iloc[0].n_samples == 2

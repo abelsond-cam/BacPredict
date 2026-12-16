@@ -57,6 +57,7 @@ from bacpredict.engine.splits.load_splits import (
     load_split_annotation,
     load_split_ids,
     load_splits,
+    load_thinned_split_ids,
 )
 
 logger = logging.getLogger(__name__)
@@ -66,6 +67,8 @@ ST_COLUMN = "st_key"
 #: An ``st_key`` ending in this is a genome the MLST scheme could not type. It is not a lineage, and it is
 #: never pooled with one: it is counted on its own line.
 UNTYPED_SUFFIX = ":-"
+#: A derived view of ``holdout``: its rows a CPM thinning would itself have kept (``thinned_keep``).
+THINNED_HOLDOUT = "holdout_thinned"
 #: The ``%R`` thresholds at which a lineage is reported as effectively single-call.
 PURE_R_PCT, PURE_S_PCT = 90.0, 10.0
 
@@ -82,7 +85,10 @@ def read_cell(split_table: str | Path, *, st_species: str | None, single_species
     """One drug's table of a cell → one row per scoreable genome: ``Sample, split, species, st_key, label``.
 
     Split membership and labels come from :func:`load_splits` plus :func:`load_split_ids` for ``holdout_st``,
-    so every row carries the split that reader assigns it and no other. ``species`` falls back to
+    so every row carries the split that reader assigns it and no other. Where the table carries
+    ``thinned_keep``, its kept holdout rows are **repeated** under the derived split
+    :data:`THINNED_HOLDOUT` — the test set as it would be if the holdout had been thinned too. It is a view
+    of ``holdout``, not a fourth split: never add the two together. ``species`` falls back to
     ``single_species`` on a table with no ``species`` column; ``st_key`` is read only for ``st_species``
     and is the empty string elsewhere.
     """
@@ -121,6 +127,18 @@ def read_cell(split_table: str | Path, *, st_species: str | None, single_species
     if not out.empty and out["Sample"].duplicated().any():
         dup = out.loc[out["Sample"].duplicated(), "Sample"].tolist()[:5]
         raise ValueError(f"{split_table}: {len(dup)}+ genomes are in more than one split, e.g. {dup}")
+
+    # A derived view, not a split: the holdout rows a CPM thinning would itself have kept. It repeats rows
+    # already present under ``holdout``, so it is added after the one-split-per-genome check and a consumer
+    # must pick either ``holdout`` or this, never sum the two.
+    try:
+        keep = set(load_thinned_split_ids(split_table, "holdout"))
+    except ValueError:
+        keep = set()
+    if keep:
+        extra = out[(out["split"] == "holdout") & (out["Sample"].isin(keep))].copy()
+        extra["split"] = THINNED_HOLDOUT
+        out = pd.concat([out, extra], ignore_index=True)
     return out
 
 
