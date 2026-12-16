@@ -11,7 +11,7 @@ Three shortcuts are measured on the same held-out genomes a model is scored on:
 |---|---|
 | **species** | the genome's species, and nothing else |
 | **sequence type (ST)** | the genome's `st_key` — its MLST sequence type — and nothing else |
-| **near-clone** | the genome's whole sketch, used only to copy the nearest training genome's call |
+| **near-clone** | the genome's whole sketch, used only to copy the nearest training genome's call (§4) |
 
 > **Per the standing rule, this gathers and hypothesises; it does not conclude.** The last section is
 > hypotheses and an explicit ask for direction. No downstream experiment is planned off these numbers.
@@ -70,7 +70,8 @@ random, from the class it holds in excess, only as far as the nearer edge** — 
 reference is never thinned. Rounded inwards.
 
 **Balanced + thinned** — then one genome per cluster, at k 6. The balanced set, then CPM thinning: a mutual
-6-nearest graph on the species' own sketchlib core+accessory distance, every discordant-call edge pruned,
+6-nearest graph on the species' own sketchlib core+accessory distance (defined in §4), every discordant-call
+edge pruned,
 unweighted CPM at **γ 0.70**, one medoid kept per cluster. Applied to **train and validate**; holdout and
 `holdout_st` keep every row and carry a `thinned_keep` flag instead.
 
@@ -228,7 +229,9 @@ All three are fitted on the training set and scored on the **same** PsA holdout,
 
 - **Nearest neighbour** (`nn` in the artifact) — a held-out genome scores the share of its nearest training
   genomes that are resistant, under sketchlib core+accessory (each axis ÷ its cohort maximum, Euclidean).
-  Every genome tied for nearest votes (`TIE_ATOL` 1e-9), so the score is a share in [0, 1].
+  Every genome tied for nearest votes (`TIE_ATOL` 1e-9), so the score is a share in [0, 1]. Which genomes
+  are searched, and how the distance is built, is set out under *How the nearest-neighbour lookup is run*
+  below.
 - **ST label** (`st`) — a held-out genome scores the resistance rate of its `st_key` among training
   genomes. No sequence at all. An unseen ST, or an untyped genome, scores the overall training rate.
 - **The shuffled counterparts of both** (`nn_shuffled`, `st_shuffled`) — 200 permutations of `ast_label`
@@ -238,6 +241,79 @@ All three are fitted on the training set and scored on the **same** PsA holdout,
 Throughout §§3–6, **before thinning** and **after thinning** name the two forms the PsA training set takes.
 Balancing removes no PsA genome (§2), so *before thinning* is both the all-samples and the balanced tier,
 and *after thinning* is balanced + thinned.
+
+### How the nearest-neighbour lookup is run
+
+**It is a lookup from the held-out genomes into the training set. There are no folds, and no genome is
+compared with another genome of its own split.** Each drug has one fixed split table (`<drug>_split.csv`,
+read through `load_splits`, the repo's one reader of a holdout). The lookup uses two of its three splits:
+
+| role | which genomes | ciprofloxacin, before thinning | ciprofloxacin, after thinning |
+|---|---|---:|---:|
+| **query** — the genome being predicted | every PsA genome in the **holdout** split | 1,393 | 1,393 |
+| **reference** — the genomes searched | every PsA genome in the **train** split | 4,522 | 2,429 |
+| not used | the validate split | — | — |
+
+*The other three drugs have the same structure; their holdout sizes are in the first row of the table below.
+Every one of these genomes has a sketch (§2), so none is dropped — `n_train_dropped` and `n_holdout_dropped`
+are 0 in every row of `psa_sampling_bias/lookups/all_lookup_summary.csv`.*
+
+The search runs **from holdout to train**. A held-out genome is not compared with another held-out genome,
+and this lookup does not compare training genomes with each other. The thinning of §1 does — its 6-nearest
+graph is built among the training and validate genomes, on **the same distance as below** — but that is how
+the training set was made, not how it is scored. The holdout is the same 1,393 genomes before and after
+thinning; only the set that is searched changes.
+
+**The distance is sketchlib, with core and accessory distance combined.**
+
+1. **Sketch.** Each PsA assembly is sketched with pp-sketchlib at k-mer lengths 15, 19, 23, 27 and 31, sketch
+   size 100,000 (PopPUNK's default is 10,000), random matches corrected. One sketch covers all 9,017 PsA
+   genomes, so every drug and every tier reads the same distances.
+2. **Core and accessory, for each pair.** As in PopPUNK (Lees et al. 2019), the log of the Jaccard index
+   between two sketches is fitted against k. The slope — how fast matching k-mers are lost as k grows — gives
+   the **core distance**, 1 − exp(slope), divergence within sequence the two genomes share. The intercept
+   gives the **accessory distance**, 1 − exp(intercept), sequence one has and the other lacks. Over the
+   40,648,636 pairs, core reaches at most 0.0277 and accessory at most 0.422. (No pair took the fall-back
+   value of 1 for a failed fit: either maximum would then be 1.)
+3. **Combined.** Each axis is divided by its own largest value over all pairs of the sketch, and the two are
+   joined as a straight-line distance:
+
+   `d = √( (core ÷ 0.0277)² + (accessory ÷ 0.422)² )`
+
+   Without the division the accessory axis would swamp the core, whose largest value is about fifteen times
+   smaller. This is PopPUNK's scaling, and the "sketchlib total" measure of §9. The distances quoted in §5
+   (a mean nearest distance of 0.0846 for ciprofloxacin before thinning) are on this scale.
+
+   The divisors are fixed by the whole PsA sketch, not by one drug or one tier, so a distance means the same
+   thing in every cell of every table here. Every lookup row of the artifact records `measure =
+   core_accessory`; none uses core or accessory alone.
+
+**The score.** For each held-out genome:
+
+1. Compute its distance to every training genome — a 1,393 × 4,522 matrix for ciprofloxacin before thinning,
+   1,393 × 2,429 after.
+2. Take the smallest distance. Every training genome within 1e-9 of it is **tied nearest**, and every one of
+   them votes. A tie needs several training genomes to be exactly as close, and with the combined distance it
+   is rare: 13 of the 1,393 held-out ciprofloxacin genomes have one before thinning, and 8 after
+   (`share_with_tie` in the same artifact).
+3. The score is the **share of its tied-nearest training genomes that are resistant** — 0, 1, or a fraction
+   when a tie set is split.
+4. The AUROC is taken over those scores against the held-out genomes' true calls, by `compute_full_metrics`,
+   the function that wrote every model number in this repo.
+
+Nothing is fitted or tuned: it is the single nearest training genome (with its ties), not a vote among the k
+nearest, with no distance weighting, and nothing is chosen using the holdout. Because the score is almost
+always 0 or 1, the AUROC reads as a balanced accuracy (below).
+
+**In the within-ST null**, the tied-nearest sets are computed once and kept. Each draw permutes the calls
+within every ST over training and held-out genomes pooled, and the lookup is scored again: every genome keeps
+its neighbours, and what changes is the call they carry.
+
+**Where else the lookup appears.** §6 scores it on two subsets of the holdout — by whether the nearest
+training genome is of the held-out genome's own ST, and on the `thinned_keep` subset. §9 runs the same lookup
+under eight distances and reports concordance (how often the nearest training genome carries the same call)
+in place of AUROC. The three cohorts give one lookup, because sketches are built per species (§2): the
+training genomes a PsA genome can reach are PsA genomes in all of them.
 
 ### Nearest neighbour against the ST label
 
@@ -501,7 +577,8 @@ bias *within* the species other than PsA is not assessed here, and follows Part 
 
 Eight measures from `engine.splits.nearest_neighbour_call_concordance`, unchanged, on the PsA rows of the
 **all-samples** random-holdout tables — the same genomes as everything above. For each held-out genome,
-does its nearest training genome share its call? `psa_sampling_bias/appendix_concordance_random.csv`.
+does its nearest training genome share its call? The search is the one set out in §4: holdout into train, the
+sketchlib total being that section's distance. `psa_sampling_bias/appendix_concordance_random.csv`.
 
 | | distance measure | ciprofloxacin | ceftazidime | meropenem | tobramycin |
 |---|---|---:|---:|---:|---:|
