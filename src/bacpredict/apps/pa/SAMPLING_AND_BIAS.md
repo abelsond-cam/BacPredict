@@ -122,8 +122,10 @@ of the measurement: *the species dimension is invisible to a within-PsA lookup, 
 the species-only AUROC of §4.*
 
 Also recorded, per split: PsA genomes the MLST scheme could not type (`st_key` ending `:-`) — 229 of 4,522
-ciprofloxacin training genomes (5.1 %) and 57 of 1,393 held out (4.1 %). They are counted on their own line
-everywhere below, never pooled into a lineage, and never shuffled as one.
+ciprofloxacin training genomes (5.1 %) and 57 of 1,393 held out (4.1 %). They are never pooled into a
+lineage and never shuffled as one. §3.2 leaves them out of its per-lineage statistics but keeps them in
+the denominators that describe the training set as a whole, so no share there is inflated by their
+absence.
 
 ---
 
@@ -171,56 +173,106 @@ rows to balancing (32,243 → 31,486), because every species but *Acinetobacter*
 
 ### 3.2 Within PsA lineage
 
-PsA training genomes, by lineage. The balanced tier is omitted throughout this section because for PsA it
-is the all-samples tier exactly (§2). `by_st.csv` and `st_summary.csv`.
+Restricted to **lineages holding more than 50 PsA training genomes**, which is where the question
+actually lives: a lineage of one or two genomes is uniform by arithmetic rather than by biology. The set
+of lineages is fixed by size in the all-samples training set and then followed through thinning, so the
+two rows of each drug describe the same lineages. Untyped genomes are excluded from the per-lineage
+statistics but kept in the two columns that describe the whole training set. Counts are scoreable
+genomes — those carrying a 0/1 label. `by_st.csv`, plus the restricted tables
+`by_st_over50_summary.csv` and `by_st_over50_lineages.csv`. The balanced tier is omitted throughout,
+because for PsA it is the all-samples tier exactly (§2).
 
-| drug | tier | lineages | typed genomes | untyped | ≥90 %R lineages (genomes) | ≤10 %R lineages (genomes) | share in a single-call lineage | largest lineage's share | %R IQR |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| ciprofloxacin | all samples | 772 | 4,293 | 229 | 257 (1,207) | 295 (436) | **0.383** | 0.085 | 47.4 |
-| ciprofloxacin | balanced + thinned | 598 | 2,286 | 143 | 224 (664) | 224 (259) | **0.404** | 0.080 | 45.3 |
-| ceftazidime | all samples | 722 | 4,442 | 216 | 163 (349) | 351 (598) | 0.213 | 0.095 | 48.2 |
-| ceftazidime | balanced + thinned | 563 | 2,444 | 126 | 159 (229) | 253 (312) | 0.221 | 0.098 | 44.4 |
-| meropenem | all samples | 746 | 4,608 | 214 | 137 (448) | 422 (802) | 0.271 | 0.092 | 48.9 |
-| meropenem | balanced + thinned | 559 | 2,493 | 134 | 121 (260) | 289 (372) | 0.254 | 0.095 | 45.5 |
-| tobramycin | all samples | 661 | 3,380 | 182 | 66 (389) | 482 (1,201) | **0.470** | 0.078 | **75.4** |
-| tobramycin | balanced + thinned | 478 | 1,690 | 97 | 74 (230) | 307 (495) | 0.429 | 0.083 | 69.4 |
+| drug | tier | lineages | genomes | share of train | ≥90 %R lineages (genomes) | ≤10 %R lineages (genomes) | share in a single-call lineage | %R of these lineages | %R of the rest of train | %R IQR |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| ciprofloxacin | all samples | 15 | 1,762 | 0.390 | 4 (730) | 0 (0) | **0.414** | **74.6** | 53.6 | 45.6 |
+| ciprofloxacin | balanced + thinned | 15 | 950 | 0.391 | 4 (364) | 0 (0) | **0.383** | **72.6** | 53.4 | 41.1 |
+| ceftazidime | all samples | 17 | 2,051 | 0.440 | 1 (78) | 0 (0) | 0.038 | 59.4 | 39.8 | 36.5 |
+| ceftazidime | balanced + thinned | 17 | 1,169 | 0.455 | 1 (36) | 0 (0) | 0.031 | 58.6 | 42.6 | 31.0 |
+| meropenem | all samples | 19 | 2,223 | 0.461 | 2 (245) | 0 (0) | 0.110 | 58.3 | 30.8 | 37.1 |
+| meropenem | balanced + thinned | 19 | 1,254 | 0.477 | 2 (124) | 0 (0) | 0.099 | 55.6 | 34.3 | 36.9 |
+| tobramycin | all samples | 13 | 1,312 | 0.368 | 2 (278) | 2 (127) | **0.309** | 51.4 | 25.3 | **61.1** |
+| tobramycin | balanced + thinned | 13 | 694 | 0.388 | 2 (152) | 1 (33) | **0.267** | 52.4 | 30.1 | **60.2** |
 
-*A single-call lineage is one that is ≥90 %R or ≤10 %R. "Share" is the fraction of that split's typed
-genomes sitting in one.*
+*PsA training genomes in lineages of more than 50. "Share of train" and "%R of the rest of train"
+both count every PsA training genome, untyped ones included, so neither is inflated by dropping them;
+the other shares are within these lineages. A single-call lineage is one that is ≥90 %R or ≤10 %R. The
+IQR is of per-lineage %R with each lineage weighted by the genomes it holds — the spread as a genome
+sees it.*
 
-**Lineage structure in PsA is extreme, and it is not an artifact of rare lineages.** Ciprofloxacin training
-genomes, broken down by how many genomes a lineage holds:
+**Four readings of that table, and they do not all point the same way.**
 
-| lineage size | all samples: lineages / genomes | single-call | balanced + thinned: lineages / genomes | single-call |
-|---|---|---|---|---|
-| 1 | 419 / 419 | 419 (100 %) | 403 / 403 | 403 (100 %) |
-| 2–4 | 221 / 554 | 111 (46 % of genomes) | 126 / 302 | 34 (28 %) |
-| 5–9 | 67 / 446 | 7 (10 %) | 29 / 186 | 5 (18 %) |
-| ≥10 | 65 / 2,874 | 15 (**32 %**) | 40 / 1,395 | 6 (**29 %**) |
+**A dozen or so lineages are nearly half the cohort.** Thirteen to nineteen lineages hold 37–46 % of
+each drug's PsA training set. **Thinning does not reduce that — it raises it** for three of the four
+drugs: ceftazidime 0.440 → 0.455, meropenem 0.461 → 0.477, tobramycin 0.368 → 0.388, with ciprofloxacin
+flat at 0.390 → 0.391. The mechanism is a single number: thinning keeps **53.9 %** of the genomes in
+these ciprofloxacin lineages against **53.7 %** of the training split as a whole. k 6 removes about the
+same fraction from a large clonal lineage as from everything else, so the lineages that dominate the
+training set still dominate it afterwards.
 
-*PsA ciprofloxacin training genomes grouped by how large their lineage is. "single-call" counts the
-genomes of that group sitting in a ≥90 %R or ≤10 %R lineage.*
+**These lineages carry the resistance.** Their %R runs far above the rest of the training set in every
+drug: 74.6 against 53.6 for ciprofloxacin, 58.3 against 30.8 for meropenem, 51.4 against 25.3 for
+tobramycin, 59.4 against 39.8 for ceftazidime. And their %R barely moves under thinning — at most 2.7
+points, and for tobramycin it rises.
 
-A singleton lineage is single-call by arithmetic, not by biology; 419 of the 772 lineages are singletons and
-they contribute 9.8 % of the training set. But **32 % of the genomes in lineages of ten or more are still in
-a lineage that is ≥90 %R or ≤10 %R** — and thinning barely touches that (29 %). The largest lineages carry
-it:
+**The near-uniform-call problem is a ciprofloxacin and tobramycin problem, not a general one.** The
+share of these genomes sitting in a lineage that is ≥90 %R or ≤10 %R is 41 % for ciprofloxacin and 31 %
+for tobramycin, but 11 % for meropenem and 4 % for ceftazidime. Thinning lowers each by between 0.7 and
+4.2 points and no more.
 
-| lineage | all samples: n | %R | balanced + thinned: n | %R |
-|---|---:|---:|---:|---:|
-| ST 235 | 367 | 94.3 | 183 | 91.3 |
-| ST 621 | 173 | **100.0** | 87 | **100.0** |
-| ST 111 | 142 | 89.4 | 78 | 84.6 |
-| ST 17 | 137 | 67.9 | 92 | 70.7 |
-| ST 253 | 121 | 47.9 | 74 | 50.0 |
-| ST 175 | 114 | 98.2 | 61 | 96.7 |
+**Above 50 genomes, a lineage is almost never uniformly susceptible.** Seven of the eight rows above
+have zero ≤10 %R lineages; only tobramycin has any, and thinning takes those from two (127 genomes) to
+one (33). "Single-call" at this size means "almost always resistant", not "uniform either way".
 
-*PsA ciprofloxacin training genomes, the six largest lineages.*
+> **Both thresholds are choices, and the second one is close.** The size cut is comfortable for
+> ciprofloxacin — its smallest two lineages hold 54 genomes and the largest excluded lineage holds 47,
+> so any cut from 48 to 54 gives the same 15 — but meropenem has a lineage at 51, so its set of 19 is
+> not that stable. The ≥90 %R cut is the tighter one: **ST 111 sits at 89.4 %R (127 of 142), one genome
+> short of clearing it.** At ≥89 %R the ciprofloxacin extreme group would be 872 genomes rather than
+> 730 and the single-call share 0.495 rather than 0.414. Read 41 % as "about two fifths", not as a
+> constant.
 
-ST 621 holds 173 ciprofloxacin training genomes and every one of them is resistant. After thinning it holds
-87, and every one of them is still resistant. **The thinning halves the lineage and leaves its bias exactly
-where it was.** The holdout is no different: 1,336 typed ciprofloxacin held-out genomes across 378
-lineages, 50.4 % of them in a single-call lineage.
+**The same thirteen lineages exceed 50 genomes in all four drugs** — meropenem adds two more, ST 233
+(51 → 27 genomes, 80.4 → 70.4 %R) and ST 773 (66 → 28, 80.3 → 64.3 %R). Their %R before and after
+thinning:
+
+| lineage | n, ciprofloxacin | ciprofloxacin | ceftazidime | meropenem | tobramycin |
+|---|---|---|---|---|---|
+| ST 235 | 367 → 183 | 94.3 → 91.3 | 81.4 → 76.6 | 74.6 → 70.2 | 76.5 → 75.9 |
+| ST 621 | 173 → 87 | **100.0 → 100.0** | 49.0 → 49.4 | 94.6 → 91.3 | 93.1 → 92.6 |
+| ST 111 | 142 → 78 | 89.4 → 84.6 | 68.5 → 68.5 | 65.6 → 61.4 | 76.2 → 75.3 |
+| ST 17 | 137 → 92 | 67.9 → 70.7 | 36.2 → 39.8 | 24.8 → 29.1 | **5.7 → 9.1** |
+| ST 253 | 121 → 74 | 47.9 → 50.0 | 27.5 → 29.2 | 36.3 → 32.8 | 12.0 → 10.9 |
+| ST 244 | 120 → 71 | 47.5 → 43.7 | 44.7 → 42.7 | 36.4 → 37.5 | 15.1 → 15.1 |
+| ST 274 | 119 → 74 | 46.2 → 45.9 | 42.7 → 45.7 | 40.2 → 40.9 | 16.9 → 20.0 |
+| ST 175 | 114 → 61 | **98.2 → 96.7** | 89.4 → 87.1 | 60.0 → 58.6 | **98.1 → 96.6** |
+| ST 308 | 87 → 42 | 66.7 → 69.0 | 47.4 → 44.4 | 63.7 → 67.6 | 35.3 → 33.3 |
+| ST 463 | 76 → 33 | **94.7 → 93.9** | **93.6 → 91.7** | **94.8 → 93.8** | **6.8 → 11.1** |
+| ST 313 | 75 → 35 | 37.3 → 34.3 | 35.1 → 36.4 | 27.3 → 28.6 | 23.6 → 18.2 |
+| ST 395 | 65 → 31 | 47.7 → 48.4 | 45.2 → 48.6 | 34.7 → 28.6 | 22.0 → 33.3 |
+| ST 179 | 58 → 32 | 44.8 → 46.9 | 47.0 → 50.0 | 17.0 → 19.1 | 24.5 → 23.1 |
+
+*%R before thinning → after, for the thirteen lineages above 50 training genomes in every drug, ordered
+by their ciprofloxacin size. The genome counts are ciprofloxacin's; each drug has its own, in
+`by_st_over50_lineages.csv`. Ciprofloxacin's other two lineages are ST 357 (54 → 31, 83.3 → 71.0 %R) and
+ST 309 (54 → 26, 63.0 → 76.9 %R).*
+
+**ST 621 holds 173 ciprofloxacin training genomes and every one of them is resistant. After thinning it
+holds 87, and every one of them is still resistant.** The thinning halves the lineage and leaves its
+bias exactly where it was. Nothing in either step is constrained within a lineage, so there is no
+mechanism by which it could do otherwise.
+
+**A lineage is not uniformly resistant across drugs.** ST 463 is 93–95 %R for ciprofloxacin,
+ceftazidime and meropenem and **6.8 %R** for tobramycin; ST 17 runs 67.9 down to 5.7 across the four.
+Whatever a lineage label stands in for here, it is drug-specific rather than a blanket "this clone is
+resistant". That bears on hypothesis 1 of §10 — whether the lineage signal is partly a determinant
+signal — without settling it. Nothing here tests it.
+
+**The holdout has the same structure as the training set, which is why the lineage-label lookup of §5
+works at all.** For ciprofloxacin, 536 of 1,393 held-out genomes (38.5 %) are in one of the 15 large
+training lineages — against 39.0 % of the training set — and they are 78.5 %R against 53.8 % for the
+rest of the holdout. The other drugs match: 43.3 % / 57.5 %R (ceftazidime), 45.9 % / 57.5 %R
+(meropenem), 38.7 % / 54.8 %R (tobramycin). A predictor that learned only which of a dozen clones a
+genome belongs to would already be right far more often than chance on these held-out genomes.
 
 ---
 
@@ -544,6 +596,31 @@ Also checked: within each drug all eight appendix measures share the same number
 training-set size and prevalence (§8); and the species-only AUROCs of §4 reproduce `PROJECT_STATE.md`
 §3.11's recorded values to the third decimal in all ten training sets where §3.11 has one.
 
+**§3.2 was verified the same way, separately.** A second verifier recomputed the ciprofloxacin lineage
+figures from the two raw split tables — `cross_species_psaonly_v2/splits/` and
+`thinned_random_holdout/psaonly/sketchlib_prune_k6/splits/` — again with the values withheld and the
+derived composition artifacts off-limits, and again by two independent implementations (pandas and a
+separate awk pass that agree exactly).
+
+| quantity | this document | independent recompute |
+|---|---|---|
+| lineages above 50, and the genomes they hold | 15 / 1,762 | **15 / 1,762** |
+| share of the training set | 0.390 → 0.391 | **0.3897 → 0.3911** |
+| ≥90 %R lineages (genomes), before → after | 4 (730) → 4 (364) | **4 (730) → 4 (364)** |
+| ≤10 %R lineages, before and after | 0 | **0** |
+| single-call share | 0.414 → 0.383 | **0.4143 → 0.3832** |
+| %R of these lineages / of the rest | 74.6 / 53.6 | **74.63 / 53.59** (1,315 of 1,762; 1,479 of 2,760) |
+| genome-weighted %R IQR | 45.6 → 41.1 | **45.56 → 41.09** |
+| held out in one of these lineages, and its %R | 536 of 1,393, 78.5 %R | **536 of 1,393, 78.54 %R** (rest 53.79) |
+
+All fifteen per-lineage counts and rates matched as well. Four further checks it ran that the document
+relies on without stating: no lineage appears after thinning that was absent before; all fifteen survive
+thinning with non-zero counts; `holdout` and `holdout_st` are row-identical between the two tables, so
+thinning touched only `train` and `validate`; and neither table holds a duplicate `Sample`, a non-PsA
+row or a malformed `st_key`. It also confirmed the §9 caveat above on a second table: **neither** the
+unthinned nor the thinned ciprofloxacin split table contains a single fractional label, so the
+scoreable filter again removes nothing.
+
 ---
 
 ## 10. What this says, what it does not, and what I would like direction on
@@ -561,8 +638,9 @@ training genome, in every drug, and the lookup's AUROC falls with it.
 **What is left is lineage.** All three of these survive every tier:
 
 - A bare `st_key` predicts the PsA holdout at 0.711–0.816 — as well as, or better than, the whole sketch.
-- 32 % of the genomes in PsA lineages of ten or more are in a lineage that is ≥90 %R or ≤10 %R, and
-  thinning leaves that at 29 %. ST 621 is 100 %R before and after.
+- Thirteen to nineteen PsA lineages of more than 50 genomes hold 37–46 % of each drug's training set,
+  and thinning raises that share for three of the four drugs rather than lowering it. Their %R moves by
+  at most 2.7 points. ST 621 is 100 %R for ciprofloxacin before and after.
 - 83–85 % of held-out genomes still find their nearest training genome inside their own lineage after
   thinning.
 
@@ -576,10 +654,11 @@ training genome, in every drug, and the lookup's AUROC falls with it.
    determinants, not about sampling**, and I have not touched it.
 
 2. **The lineage label falling by 0.027–0.055 under thinning is probably estimation noise, not bias
-   removal.** §3.2 shows lineage composition barely moved, and the single-call share rose for two drugs;
-   meanwhile the number of held-out genomes whose lineage the training set has never seen rises from 130 to
-   182 (ciprofloxacin), each falling back to the base rate. The predictor is getting noisier, not fairer. If
-   that reading is right, the lineage-label fall in §6 should not be quoted as bias removal.
+   removal.** §3.2 shows the large lineages' hold on the training set did not loosen — their share rose
+   for three of the four drugs and their %R moved by at most 2.7 points; meanwhile the number of held-out
+   genomes whose lineage the training set has never seen rises from 130 to 182 (ciprofloxacin), each
+   falling back to the base rate. The predictor is getting noisier, not fairer. If that reading is right,
+   the lineage-label fall in §6 should not be quoted as bias removal.
 
 3. **Cross-lineage AUROC below 0.5 after thinning may be anti-correlation, not noise.** Four drugs, all
    below chance (0.432–0.487), each on 219–233 genomes. If a held-out genome has to reach outside its own
