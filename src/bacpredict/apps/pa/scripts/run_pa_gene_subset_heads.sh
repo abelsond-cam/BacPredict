@@ -15,6 +15,10 @@
 #                 both with the L2 penalty selected on validate. Answers whether the gain from adding a
 #                 gene needs the weights tied or only added — concat is the ceiling of any additive use
 #                 of a set, so it is what an interaction claim must clear. NOT comparable with `heads`.
+#   onehot        CPU: the ARDaP presence/absence comparator over the same gene sets — the catalogue's
+#                 calls one-hot, with and without pairwise products. Says whether a continuous ESM
+#                 embedding of gyrA/gyrB/parC carries anything the catalogue's calls for those genes
+#                 do not. Same penalty rule as `concat`, so its rows read beside that stage's.
 #   heads         CPU: the four arms — pool_gyra, pool_fq3, pool_top100, pool_allgenes — each fitted on
 #                 train and scored on holdout, test_thinned and holdout_st.
 #   collect       Concatenate the arms' tables into one, beside a provenance list.
@@ -62,6 +66,12 @@ CPU_PARTITION=${BACPREDICT_CPU_PARTITION-icelake-himem}
 CPU_FLAGS=(--account="${BACPREDICT_CPU_ACCOUNT:-FLOTO-PROJECT-K-SL2-CPU}"
            ${CPU_PARTITION:+--partition="$CPU_PARTITION"})
 SUBSET_TIME=${SUBSET_TIME:-02:00:00}
+# The ARDaP comparator reads two parquets and fits a <100-column head: seconds, and nothing like the
+# embedding arms' per-genome .pt reads.
+HIT_TAGS=${PA_HIT_TAGS:-$ROOT/processed/paeruginosa_cabbage_v2/ardap/db_8f113a9/ardap_hit_tags.parquet}
+ARDAP_CALLS=${PA_ARDAP_CALLS:-$ROOT/processed/paeruginosa_cabbage_v2/ardap/db_8f113a9/ardap_calls.parquet}
+ONEHOT_TIME=${ONEHOT_TIME:-00:30:00}
+ONEHOT_MEM=${ONEHOT_MEM:-16G}
 SUBSET_MEM=${SUBSET_MEM:-64G}
 SUBSET_CPUS=${SUBSET_CPUS:-8}
 
@@ -182,6 +192,49 @@ stage_heads() {
     submit_arm pool_allgenes --all-nodes
 }
 
+submit_onehot() {  # submit_onehot <arm> <flags…> — the ARDaP presence/absence comparator
+    local arm=$1; shift
+    local jid flags
+    flags=$(printf '%q ' "$@")
+    jid=$(sbatch --parsable "${CPU_FLAGS[@]}" \
+        --job-name="pa-onehot-$arm" --time="$ONEHOT_TIME" --mem="$ONEHOT_MEM" \
+        --cpus-per-task=1 \
+        --output="$LOGS/pa-onehot-${arm}_%J.out" --error="$LOGS/pa-onehot-${arm}_%J.err" \
+        --wrap="cd '$ARRAY_REPO' && ${THREAD_PIN:-} PYTHONPATH='$ARRAY_REPO/src' '$PY' -m \
+            bacpredict.apps.pa.fit_catalogue_onehot_arms \
+            --hit-tags '$HIT_TAGS' --calls '$ARDAP_CALLS' --split-table '$SPLIT_TABLE' \
+            --out-dir '$SUBSET_OUT' --drug '$DRUG' --arm '$arm' $flags")
+    resource_line "$jid" "pa-onehot-$arm" "$ONEHOT_MEM" 1 "$ONEHOT_TIME"
+}
+
+stage_onehot() {
+    # Does an ESM embedding of gyrA / gyrB / parC carry anything the CATALOGUE'S CALLS for those same
+    # genes do not? (David, 2026-12-16.) A one-hot of ARDaP calls says WHICH catalogued change a
+    # genome has, and -- with --interactions -- which changes CO-OCCUR. It cannot say how a change
+    # alters the protein. The ESM arms can in principle; this is what says whether they do.
+    #
+    # The gene sets are the ESM arms' gene sets, so the acquired FQ determinants (aac(6')-Ib-cr, qnr)
+    # are excluded: they are gene presence, not a change within gyrA/gyrB/parC, and no ESM arm here
+    # sees them either. That handicaps these arms against the whole-catalogue head of record on
+    # purpose -- the comparison is between representations of the SAME genes.
+    #
+    # Penalty selected on validate and BLAS threads pinned, exactly as `concat`, so these rows read
+    # beside that stage's and not beside the pinned-C arms of `heads`.
+    preflight
+    [[ -s $HIT_TAGS ]] || die "no ARDaP hit tags at $HIT_TAGS (set PA_HIT_TAGS)"
+    [[ -s $ARDAP_CALLS ]] || die "no ARDaP calls table at $ARDAP_CALLS (set PA_ARDAP_CALLS).
+        It is read only to prove ARDaP called every genome of the universe: an untagged genome
+        becomes a row of zeros, which is a negative if ARDaP ran on it and a fabrication if not."
+    mkdir -p "$SUBSET_OUT"
+    local THREAD_PIN="OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1"
+    echo "=== ARDaP one-hot arms, penalty selected on validate -> $SUBSET_OUT"
+    submit_onehot onehot_gyra         --genes gyrA             --select-c "$PENALTY_GRID"
+    submit_onehot onehot_gyra_gyrb    --genes gyrA gyrB        --select-c "$PENALTY_GRID"
+    submit_onehot onehot_gyra_gyrb_x  --genes gyrA gyrB        --select-c "$PENALTY_GRID" --interactions
+    submit_onehot onehot_fq3          --genes gyrA gyrB parC   --select-c "$PENALTY_GRID"
+    submit_onehot onehot_fq3_x        --genes gyrA gyrB parC   --select-c "$PENALTY_GRID" --interactions
+}
+
 stage_concat() {
     # Does the GAIN from adding a gene need the genes' weights TIED, or only ADDED?
     #
@@ -222,20 +275,32 @@ import pandas as pd
 
 out_dir, drug = Path(sys.argv[1]), sys.argv[2]
 tables = sorted(out_dir.glob(f"*_set_mean_lr_{drug}.csv"))
+# The ARDaP one-hot arms write the same columns deliberately, so they belong in the same table rather
+# than in a second one a reader would have to align by hand.
+tables += sorted(out_dir.glob(f"*_catalogue_onehot_{drug}.csv"))
 if not tables:
     sys.exit(f"no arm tables in {out_dir}")
 frame = pd.concat([pd.read_csv(t) for t in tables], ignore_index=True)
-frame = frame.sort_values(["readout", "denominator", "auroc"], ascending=[True, True, False])
+sort_cols = [c for c in ("readout", "c_selected_on", "auroc") if c in frame.columns]
+frame = frame.sort_values(sort_cols, ascending=[c != "auroc" for c in sort_cols])
 dest = out_dir / f"gene_subset_heads_{drug}.csv"
 frame.to_csv(dest, index=False)
 
 provenance = []
-for manifest in sorted(out_dir.glob(f"*_set_mean_lr_{drug}_manifest.json")):
+manifests = (sorted(out_dir.glob(f"*_set_mean_lr_{drug}_manifest.json"))
+             + sorted(out_dir.glob(f"*_catalogue_onehot_{drug}_manifest.json")))
+for manifest in manifests:
     m = json.loads(manifest.read_text())
-    provenance.append({"arm": m["arm"], "n_nodes": (m["selection"] or {}).get("n_selected"),
-                       "selection": (m["selection"] or {}).get("selection"),
-                       "combine": m.get("combine", "mean"), "select_c_grid": m.get("select_c_grid"),
-                       "store": m["store_kind"], "split_md5": m["split_table_md5"], "git_sha": m["git_sha"]})
+    sel = m.get("selection") or {}
+    if "genes" in m:  # a one-hot arm names genes, not nodes
+        sel = {"n_selected": len(m["genes"]), "selection": "ardap:" + ",".join(m["genes"])}
+    provenance.append({"arm": m["arm"], "n_nodes": sel.get("n_selected"),
+                       "selection": sel.get("selection"),
+                       "combine": m.get("combine", "onehot_x" if m.get("interactions") else
+                                            ("onehot" if "genes" in m else "mean")),
+                       "select_c_grid": m.get("select_c_grid"),
+                       "store": m.get("store_kind", "ardap_catalogue"),
+                       "split_md5": m["split_table_md5"], "git_sha": m["git_sha"]})
 pd.DataFrame(provenance).to_csv(out_dir / f"gene_subset_heads_{drug}_provenance.csv", index=False)
 
 print(f"wrote {dest} ({len(frame)} rows) and the provenance list\n")
@@ -257,6 +322,7 @@ case ${1:-} in
     rank) stage_rank ;;
     heads) stage_heads ;;
     concat) stage_concat ;;
+    onehot) stage_onehot ;;
     collect) stage_collect ;;
-    *) echo "usage: $0 {gate|rank|heads|concat|collect}" >&2; exit 2 ;;
+    *) echo "usage: $0 {gate|rank|heads|concat|onehot|collect}" >&2; exit 2 ;;
 esac
