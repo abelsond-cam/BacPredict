@@ -150,15 +150,20 @@ stage_rank() {
 
 submit_arm() {  # submit_arm <arm> <selector flags…>
     local arm=$1; shift
-    local jid
+    local jid flags
+    # Each flag is requoted before it goes into --wrap. `--nodes '1762 3116'` and
+    # `--select-c '0.001 0.01 ...'` are ONE argument each, and a bare "$*" would split them on the space
+    # inside the wrapped shell — argparse then takes the first token and rejects the rest, which is how
+    # these four arms failed the first time they were submitted.
+    flags=$(printf '%q ' "$@")
     jid=$(sbatch --parsable "${CPU_FLAGS[@]}" \
         --job-name="pa-subset-$arm" --time="$SUBSET_TIME" --mem="$SUBSET_MEM" \
         --cpus-per-task="$SUBSET_CPUS" \
         --output="$LOGS/pa-subset-${arm}_%J.out" --error="$LOGS/pa-subset-${arm}_%J.err" \
-        --wrap="cd '$ARRAY_REPO' && PYTHONPATH='$ARRAY_REPO/src' '$PY' -m \
+        --wrap="cd '$ARRAY_REPO' && ${THREAD_PIN:-} PYTHONPATH='$ARRAY_REPO/src' '$PY' -m \
             bacpredict.engine.segment_amr_lr.node_set_mean_lr \
             --split-table '$SPLIT_TABLE' --nuna-parquet '$NUNA' --embed-dir '$ESM' --store-kind esm \
-            --out-dir '$SUBSET_OUT' --drug '$DRUG' --arm '$arm' $*")
+            --out-dir '$SUBSET_OUT' --drug '$DRUG' --arm '$arm' $flags")
     resource_line "$jid" "pa-subset-$arm" "$SUBSET_MEM" "$SUBSET_CPUS" "$SUBSET_TIME"
 }
 
@@ -192,7 +197,14 @@ stage_concat() {
     # mixed up in a table.
     preflight
     mkdir -p "$SUBSET_OUT"
-    echo "=== mean vs concat, penalty selected on validate -> $SUBSET_OUT"
+    # ⚠ BLAS threads are pinned for this stage. An lbfgs logistic regression reduces over its threads, so
+    # the thread count moves the AUROC: 1/2/4/8 threads spanned 0.0018 on this very cohort. The mean-vs-concat
+    # difference may be of that order, so all four arms must share one thread count, and one that is
+    # reproducible rather than whatever the allocation happened to give. The `heads` arms are deliberately
+    # NOT pinned — they are the numbers already of record, and re-running them under a new thread count
+    # would move them.
+    local THREAD_PIN="OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1"
+    echo "=== mean vs concat, penalty selected on validate (BLAS threads pinned to 1) -> $SUBSET_OUT"
     submit_arm concat_gyra_gyrb    --nodes "$GYRA_GYRB" --denominator fixed --combine concat --select-c "$PENALTY_GRID"
     submit_arm concat_fq3          --nodes "$FQ3"       --denominator fixed --combine concat --select-c "$PENALTY_GRID"
     submit_arm pool_gyra_gyrb_selc --nodes "$GYRA_GYRB" --denominator fixed --combine mean   --select-c "$PENALTY_GRID"
