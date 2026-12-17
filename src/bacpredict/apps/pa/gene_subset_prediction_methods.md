@@ -783,9 +783,10 @@ segment sweep, and `layer2-gate` reads its report and exits 1 on any failed line
 
 1. **The matrix equals that second build, genome by genome.** For both genes, every scored genome's logit
    (validate, holdout, ST155) within 10⁻⁴. Measured difference between two correct float32 builds: 5 × 10⁻⁶.
-2. **The second build is the computation of record.** Fitted in float64, as `decompose_two_gene_arm.py`
-   fitted them, it must return that table's solo AUROCs and its two-gene fit (layer 2 on validate,
-   standardised, C = 1) within 10⁻⁴: `…/gene_subset_heads/two_gene_decomposition_ciprofloxacin.csv`.
+2. **The second build is the computation of record.** In that computation's own arithmetic — float64, each
+   read-out's genomes scored as their own batch, `transform(x) @ coef` as `decompose_two_gene_arm.py` wrote
+   it — it must return that table's solo AUROCs and its two-gene fit (layer 2 on validate, standardised,
+   C = 1) within 10⁻⁴: `…/gene_subset_heads/two_gene_decomposition_ciprofloxacin.csv`.
 3. **The split reader** returns the counts of §4, the node count above the floor is the one in §14.3, and no
    layer-1 fit stopped on its iteration cap.
 
@@ -796,7 +797,9 @@ batch. AUROC counts a last-bit difference as a full ordering. On a small clonal 
 the pairs: *gyrA* alone separates the 123 ST155 genomes into five to seven distinct scores, and three
 computations of that one head read **0.9054** (float64, the value of record), **0.9100** and **0.9148**
 (two float32 fits whose logits agree to 5 × 10⁻⁶). The value of record itself reads 0.9100 once its scores
-are rounded to three places. So:
+are rounded to three places. Float width is not needed to see it: one float64 fit reads 0.9054 when the
+ST155 rows are multiplied as their own batch and 0.9101 when they are multiplied with the other genomes,
+which is why gate 2 has to repeat the record's batching to return its numbers. So:
 
 - **An ST155 AUROC of a one- or two-gene head carries about ±0.005 of pure arithmetic.** Differences of
   that size between such arms on ST155 are not evidence of anything. The 1,393-genome holdout is not
@@ -805,8 +808,9 @@ are rounded to three places. So:
   rounded to four places so that scores within arithmetic of each other tie (`auroc_ties_at_4_places`).
   Where the two differ, the plain one is partly arithmetic.
 - ⚠ **Layer 1 treats a genome that carries a node twice as lacking it** (the per-node screen's single-copy
-  rule), where the pooled arms of record average the copies. Neither *gyrA* nor *gyrB* has a multi-copy
-  carrier in this cohort, so the gate is unaffected; a node that has them will differ on those genomes.
+  rule), where the pooled arms of record average the copies. A node with such carriers will differ between
+  the two builds on those genomes, and the report counts them. In the k6 PsA cohort the rule never fires:
+  at Nuna level L7n00 no train genome carries any node twice (`PROJECT_STATE.md` §3.11).
 
 ### 14.8 What it leaves open
 

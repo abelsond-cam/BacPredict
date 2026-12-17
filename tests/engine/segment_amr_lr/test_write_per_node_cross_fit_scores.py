@@ -192,7 +192,8 @@ def test_a_second_build_of_the_same_heads_agrees_genome_by_genome(tmp_path: Path
     assert report["nodes"][1]["genomes_lacking_the_node"] > 0, "the absent genomes were compared too"
     assert report["n_genomes_in_matrix"] == SPLIT_SIZES and report["n_nodes_in_matrix"] == 3
     table = pd.DataFrame(report["aurocs"])
-    assert set(table["source"]) == {"matrix", "second_build_float32", "second_build_float64"}
+    assert set(table["source"]) == {"matrix", "second_build_float32", "second_build_float64_one_batch",
+                                    "second_build_float64_as_the_record"}
     assert (table["quantity"] == "two-gene fit, layer 2 on validate").sum() == 2, "holdout and holdout_st"
     assert json.loads(layer1.scores_path(tmp_path / "out", DRUG, 0.1).with_suffix(".verification.json").read_text())["passed"]
 

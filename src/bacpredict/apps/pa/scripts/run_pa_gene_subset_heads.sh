@@ -456,13 +456,14 @@ for node in report["nodes"]:
 for fault in report["faults"]:
     print(f"  FAULT: {fault}")
 
-print("\ngate 2 -- that second build, fitted in float64 as the record was, returns the numbers of record")
+print("\ngate 2 -- that second build, in the record's own arithmetic (float64, each read-out scored as its")
+print("          own batch), returns the numbers of record")
 print(f"  {'':<46}{'second build':>12}{'of record':>12}{'diff':>11}")
 for readout in record.index:
     for name, quantity, column in ((f"node {gyra} alone", f"node {gyra} alone", "auroc_a_solo"),
                                    (f"node {gyrb} alone", f"node {gyrb} alone", "auroc_b_solo"),
                                    ("two-gene fit", "two-gene fit, layer 2 on validate", "auroc_stacked_solo_scores")):
-        got = aurocs.loc[(quantity, "second_build_float64", readout), "auroc"]
+        got = aurocs.loc[(quantity, "second_build_float64_as_the_record", readout), "auroc"]
         line(f"{name}, {readout}", got, record.loc[readout, column], 1e-4)
 
 print("\ngate 3 -- the genomes and nodes the matrix holds")
@@ -476,6 +477,7 @@ line("layer-1 fits that hit the iteration cap", report["n_fits_hit_iteration_cap
 
 print("\nfor information, not a gate -- the same heads' AUROC from each computation. Where they differ the")
 print("logits do not: genomes with one allele tie only to float precision, and AUROC counts the last bit.")
+print("ties_at_4_places rounds the logits first, and is the column that does not move.")
 show = aurocs.reset_index()
 show = show[show["quantity"].str.startswith("node")]
 wide = show.pivot_table(index=["quantity", "readout"], columns="source",

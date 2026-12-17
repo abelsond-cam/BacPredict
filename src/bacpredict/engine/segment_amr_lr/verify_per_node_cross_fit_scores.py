@@ -13,6 +13,8 @@ batch. AUROC counts a difference in the last bit as a full ordering. So where a 
 clonal the AUROC of one head moves with nothing but arithmetic — *gyrA* alone on the 123 ST155 genomes
 (five to seven distinct scores) read 0.9100 and 0.9148 from two float32 computations whose logits agreed
 to 5e-6, and 0.9054 from the float64 fit of record, which itself reads 0.9100 once its scores are rounded.
+Float width is not even needed: one float64 fit scored on the same genomes reads 0.9054 when the read-out's
+rows are multiplied as their own batch and 0.9101 when they are multiplied together with the rest.
 A tolerance on AUROC is therefore either too loose to catch a real fault or too tight to pass a correct
 matrix; a tolerance on the logits is neither.
 
@@ -22,10 +24,13 @@ What is checked, and what is reported
   logit equals the second build's float32 logit within :data:`LOGIT_TOLERANCE`. Also that the matrix's
   ``split`` and ``label`` columns are the split table's. A failure exits 1.
 * **Reported, not checked:** each node's AUROC per read-out from the matrix, from the second build in
-  float32, and from the second build in float64 (how ``apps/pa/decompose_two_gene_arm.py`` fitted the
-  heads of record), with the number of distinct scores, and the same AUROCs with the logits rounded to
-  four places so that scores within arithmetic of each other tie. With exactly two nodes, also the
-  two-gene fit in the configuration of record: layer 2 on validate, standardised, the pinned ``C``.
+  float32, and from the second build in float64 twice over: every genome scored in one batch, and each
+  read-out scored as its own batch with ``transform(x) @ coef`` — the arithmetic of
+  ``apps/pa/decompose_two_gene_arm.py``, which is what it takes to return the heads of record to the last
+  place. Each comes with its number of distinct scores, and again with the logits rounded to four places
+  so that scores within arithmetic of each other tie; that last column is the one that does not move.
+  With exactly two nodes, also the two-gene fit in the configuration of record: layer 2 on validate,
+  standardised, the pinned ``C``.
 
 Train rows are out-of-fold in the matrix and are not compared here; that they equal the per-node screen's
 out-of-fold scores is held by the unit tests.
@@ -68,12 +73,23 @@ def _auroc(y: np.ndarray, score: np.ndarray) -> float:
     return float(roc_auc_score(y, score)) if 0 < y.sum() < len(y) else float("nan")
 
 
-def _fit_and_score(frame: pd.DataFrame, train_ids: list[str], y_train: np.ndarray, c: float, dtype) -> pd.Series:
-    """The layer-1 head on one node's vectors at one float width → a logit for every genome of ``frame``."""
+def _fit(frame: pd.DataFrame, train_ids: list[str], y_train: np.ndarray, c: float, dtype):
+    """The layer-1 head on one node's vectors at one float width → ``(scaler, model)``."""
     x_train = frame.loc[train_ids].to_numpy(dtype)
     scaler = StandardScaler().fit(x_train)
-    model = LogisticRegression(**{**LOGREG_KW, "C": c}).fit(scaler.transform(x_train), y_train)
+    return scaler, LogisticRegression(**{**LOGREG_KW, "C": c}).fit(scaler.transform(x_train), y_train)
+
+
+def _score_one_batch(frame: pd.DataFrame, fitted, dtype) -> pd.Series:
+    """A logit for every genome of ``frame``, all of them through one matrix product."""
+    scaler, model = fitted
     return pd.Series(model.decision_function(scaler.transform(frame.to_numpy(dtype))).astype(float), index=frame.index)
+
+
+def _score_as_the_record_did(frame: pd.DataFrame, ids: list[str], fitted) -> np.ndarray:
+    """These genomes as their own batch, without the intercept: ``decompose_two_gene_arm``'s arithmetic."""
+    scaler, model = fitted
+    return scaler.transform(frame.loc[ids].to_numpy(float)) @ model.coef_.ravel()
 
 
 def run(
@@ -123,15 +139,15 @@ def run(
     def y(ids: list[str]) -> np.ndarray:
         return np.array([label_map[s] for s in ids], dtype=int)
 
-    rows, logits, node_reports = [], {}, []
+    rows, fits64, frames, node_reports = [], {}, {}, []
     for node in nodes:
         feats = build_set_mean_features(everyone, assignments, Path(embed_dir), store_kind=store_kind,
                                         nodes=[node], denominator="fixed")
         built = [s for s in everyone if s in feats.frame.index]
         frame = feats.frame.loc[built]
-        s32 = _fit_and_score(frame, train_in, y_train, matrix.c1, np.float32)
-        s64 = _fit_and_score(frame, train_in, y_train, matrix.c1, np.float64)
-        logits[node] = s64
+        s32 = _score_one_batch(frame, _fit(frame, train_in, y_train, matrix.c1, np.float32), np.float32)
+        fits64[node], frames[node] = _fit(frame, train_in, y_train, matrix.c1, np.float64), frame
+        s64 = _score_one_batch(frame, fits64[node], np.float64)
         mine = pd.Series(matrix.logit[[row[s] for s in built], column[node]].astype(float), index=built)
         scored_here = [s for s in scored if s in frame.index]
         gap = (mine.loc[scored_here] - s32.loc[scored_here]).abs()
@@ -146,7 +162,10 @@ def run(
             faults.append(f"node {node}: a scored genome's logit differs by {worst:.3g} from the second build")
         for readout, ids in readout_ids.items():
             ids = [s for s in ids if s in frame.index]
-            for source, series in (("matrix", mine), ("second_build_float32", s32), ("second_build_float64", s64)):
+            as_record = pd.Series(_score_as_the_record_did(frame, ids, fits64[node]), index=ids)
+            for source, series in (("matrix", mine), ("second_build_float32", s32),
+                                   ("second_build_float64_one_batch", s64),
+                                   ("second_build_float64_as_the_record", as_record)):
                 values = series.loc[ids].to_numpy()
                 rows.append({"quantity": f"node {node} alone", "readout": readout, "source": source,
                              "n": len(ids), "auroc": _auroc(y(ids), values),
@@ -154,16 +173,19 @@ def run(
                              "n_distinct_scores": int(len(np.unique(values)))})
 
     if len(nodes) == 2:  # the configuration of record: layer 2 on validate, standardised, the pinned C
-        va = [s for s in validate_ids if all(s in logits[n].index for n in nodes)]
-        x_va = np.column_stack([logits[n].loc[va].to_numpy() for n in nodes])
+        def stacked(ids: list[str]) -> tuple[list[str], np.ndarray]:
+            ids = [s for s in ids if all(s in frames[n].index for n in nodes)]
+            return ids, np.column_stack([_score_as_the_record_did(frames[n], ids, fits64[n]) for n in nodes])
+
+        va, x_va = stacked(validate_ids)
         scaler = StandardScaler().fit(x_va)
         model = LogisticRegression(**LOGREG_KW).fit(scaler.transform(x_va), y(va))
         for readout, ids in readout_ids.items():
-            ids = [s for s in ids if all(s in logits[n].index for n in nodes)]
-            x = np.column_stack([logits[n].loc[ids].to_numpy() for n in nodes])
+            ids, x = stacked(ids)
             values = scaler.transform(x) @ model.coef_.ravel()
             rows.append({"quantity": "two-gene fit, layer 2 on validate", "readout": readout,
-                         "source": "second_build_float64", "n": len(ids), "auroc": _auroc(y(ids), values),
+                         "source": "second_build_float64_as_the_record", "n": len(ids),
+                         "auroc": _auroc(y(ids), values),
                          "auroc_ties_at_4_places": _auroc(y(ids), np.round(values, TIE_DECIMALS)),
                          "n_distinct_scores": int(len(np.unique(values)))})
 
