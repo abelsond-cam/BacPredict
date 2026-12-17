@@ -381,7 +381,12 @@ oriented by the phenotype, so `ρ` between two such scores has a meaningful sign
 `ρ` together and leaves the formula unchanged. Only at `d_B = 0` exactly does the formula depend on `ρ²` alone.
 Which region the measured genes fall in is in `PROJECT_STATE.md` §3.11.
 
-**Two things the name does not say.**
+**The project's word for it is *synergism*** (David, 2026-12-17: it is used in the mathematical literature
+and fits how biologists think). It names the within-class dependence component only — the part of a two-gene
+gain the permutation null below attributes to the genes' joint structure — not the weak gene's own
+contribution.
+
+**Three things the name does not say.**
 
 1. **Enhancement is not interaction.** "Interaction" has two meanings and they must be kept apart.
    *Model* interaction (effect modification, epistasis) is non-additivity on the model's scale: the logit needs
@@ -396,6 +401,13 @@ Which region the measured genes fall in is in `PROJECT_STATE.md` §3.11.
    highly specific marker — has the same solo AUROC as one that moves every genome slightly, and combines very
    differently: the conversion cannot tell them apart. When the fitted combination beats the formula evaluated
    at the measured `ρ`, the excess has no name of its own; it is the binormal model's lack of fit.
+3. **Synergism of predictors is not synergy of effects.** What is measured is that two genes *predict*
+   more together than apart. Synergy in the biological sense — two changes in one genome conferring more
+   resistance than their separate effects sum to — is a statement about the phenotype's scale and needs a
+   quantitative phenotype to test (an interaction term on log2 MIC). The two can even run opposite ways:
+   two **alternative** causes of resistance are negatively dependent among resistant genomes, because
+   conditioning on an outcome makes its causes compete, and that substitution shows up as predictive
+   synergism in an additive model.
 
 **The assumption-free form of the same decomposition** replaces the Gaussian yardstick with a permutation null.
 Permute the weak gene's score **within each phenotype class**: both genes' class-conditional distributions are
