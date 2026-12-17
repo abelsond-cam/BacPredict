@@ -340,13 +340,70 @@ taking everything an additive model can take from these genes. **Nothing in Stag
 explain it.** That bounds what Stage A can show; it says nothing about whether a *gyrA* × *gyrB* interaction
 exists, which is what Stage B and §13.4 test.
 
-**What the result *is* evidence of, then.** A single shared linear functional `a`, applied to *gyrB*'s variation,
-adds information to what it extracts from *gyrA* — while no linear functional of *gyrB* alone separates R from S
-(its solo screen AUROC is near chance). That is a **suppressor / complementarity effect**, and it is entirely
-available to an additive model: `a·v_B` need not separate the classes on its own, it need only correlate with the
-part of `a·v_A` that is *not* phenotype — lineage, assembly batch, an ESM artefact — so that the sum cancels it.
-A feature that is uninformative alone and valuable in combination is ordinary in linear models and needs no
-interaction to explain.
+**What the result *is* evidence of, and what it is called.** A single shared linear functional `a`, applied to
+*gyrB*'s variation, adds information to what it extracts from *gyrA* — while no linear functional of *gyrB* alone
+separates R from S well (its solo AUROC is near chance). In an additive model that is a statement about how the
+two genes' scores co-vary **within a phenotype class**, and it has a name: **enhancement**.
+
+Put each gene's solo score on the discriminability scale, `d_X = √2·Φ⁻¹(AUROC_X)`, oriented so that both are
+positive, and let `ρ` be the correlation of the two scores *within* a class. Under a Gaussian model with one
+within-class covariance, the best linear combination reaches
+
+```
+d′²  =  (d_A² + d_B² − 2ρ·d_A·d_B) / (1 − ρ²)
+```
+
+(Cochran 1964 for the linear discriminant; Su & Liu 1993 for AUROC). `ρ = 0` is conditional independence, and
+the evidence then adds in quadrature, `d′² = d_A² + d_B²`. The excess over that is
+
+```
+d′² − (d_A² + d_B²)  =  ρ·[(d_A² + d_B²)·ρ − 2·d_A·d_B] / (1 − ρ²)
+```
+
+and its sign, with the sign of the weak gene's weight (`∝ d_B − ρ·d_A`), cuts `ρ` into four regions:
+
+| region | within-class ρ | weight on the weak gene | joint against quadrature | name |
+|---|---|---|---|---|
+| I | `ρ < 0` | positive | **above** | **enhancement** (Currie & Korabinski 1984); "synergism" (Hamilton 1987); "cooperative" or "reciprocal" suppression in the older taxonomy (Cohen & Cohen 1975; Conger 1974) |
+| II | `0 < ρ < d_B/d_A` | positive | below | redundancy |
+| III | `d_B/d_A < ρ < 2·d_A·d_B/(d_A² + d_B²)` | negative | below | net (negative) suppression |
+| IV | `ρ > 2·d_A·d_B/(d_A² + d_B²)` | negative | **above** | suppression with enhancement; **classical suppression** (Horst 1941) is its `d_B = 0` limit |
+
+The boundaries are algebra on the formula. The region numbering follows Friedman & Wall (2005), who draw the same
+map for `R²` in two-predictor regression (`R² > r²_y1 + r²_y2` is their enhancement); ⚠ it is cited here from
+recall and a secondary source, so check the paper before quoting it. Cochran (1964) states the practical
+consequence for exactly this plan: dropping weak variates before fitting a discriminant is usually safe,
+**except a weak variate that is negatively correlated with the good discriminators** — which is the *gyrB*
+limitation of §10 in one sentence, and the reason a per-gene screen cannot be trusted to find such a gene.
+
+**The sign of `ρ` is the whole argument, and it is not arbitrary.** A score whose solo AUROC is above 0.5 is
+oriented by the phenotype, so `ρ` between two such scores has a meaningful sign; flipping a score flips `d_X` and
+`ρ` together and leaves the formula unchanged. Only at `d_B = 0` exactly does the formula depend on `ρ²` alone.
+Which region the measured genes fall in is in `PROJECT_STATE.md` §3.11.
+
+**Two things the name does not say.**
+
+1. **Enhancement is not interaction.** "Interaction" has two meanings and they must be kept apart.
+   *Model* interaction (effect modification, epistasis) is non-additivity on the model's scale: the logit needs
+   a product term. *Information* synergy is the pair carrying more about the phenotype than the two genes'
+   separate contributions sum to, `I(A,B;Y) = I(A;Y) + I(B;Y) + [I(A;B|Y) − I(A;B)]`, where the bracket is
+   positive exactly when the scores depend on each other more within a class than they do overall. Enhancement
+   is the second kind, read on the `d′²` scale, and a purely additive logit delivers it. The first kind is
+   what experiment B below (§13.4) and the product terms of §10.2 test.
+2. **The formula is a model, and a gap above it is the model failing, not a further effect.** It assumes each
+   score is Gaussian within a class with the same covariance in both classes, and it converts a solo AUROC into
+   a uniform shift `d_X` of every genome. A feature that moves **a few genomes a long way** — a rare,
+   highly specific marker — has the same solo AUROC as one that moves every genome slightly, and combines very
+   differently: the conversion cannot tell them apart. When the fitted combination beats the formula evaluated
+   at the measured `ρ`, the excess has no name of its own; it is the binormal model's lack of fit.
+
+**The assumption-free form of the same decomposition** replaces the Gaussian yardstick with a permutation null.
+Permute the weak gene's score **within each phenotype class**: both genes' class-conditional distributions are
+kept exactly and every within-class dependence between them is destroyed, which is conditional independence
+given the phenotype with nothing assumed about shape. Refit the same two-score combination on the permuted data.
+Then, as AUROCs on one read-out, `AUROC(A, B permuted) − AUROC(A)` is what the weak gene's own distribution
+contributes, and `AUROC(A, B) − AUROC(A, B permuted)` is what the within-class joint structure adds — of any
+form, not only a correlation. Averaged over permutations, with the permutation spread as its interval.
 
 ⚠ **The contrast itself is clean.** `pool_gyra_parc` and `pool_gyra_gyrb` pool the same number of genes, have the
 same number of genomes carrying none of the set, and the same median carried count (`PROJECT_STATE.md` §3.11), so

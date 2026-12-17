@@ -51,10 +51,15 @@ All on the held-out genomes, from one joint fit and two solo fits on the same tr
                                       class, pooled. This is the quantity the arithmetic below takes,
                                       and it is what the overall correlation is not: two predictors of
                                       the same outcome correlate through the outcome, which says
-                                      nothing about whether one can sharpen the other. ⚠ Read
-                                      **|ρ|**, not its sign: when a gene is near chance its solo
-                                      coefficient vector is fitted to noise, so which way it points
-                                      is arbitrary — and the arithmetic depends only on ρ².
+                                      nothing about whether one can sharpen the other. ⚠ **Its sign
+                                      matters, relative to the two solo AUROCs.** Flipping a score
+                                      flips its ``d'`` and ρ together and leaves the arithmetic
+                                      unchanged, so what is read is the sign of ``ρ·d'_A·d'_B``:
+                                      negative is the enhancing sign. Only when a gene sits exactly at
+                                      chance (``d' = 0``) is its orientation arbitrary and the
+                                      arithmetic a function of ρ² alone — which is the case the
+                                      synthetic suppression cohort is built to be, and not the case
+                                      of a gene measurably above chance.
 ``auroc_binormal_at_rho``             the same binormal yardstick **evaluated at the measured ρ**
                                       rather than at zero. Observed ≈ this, and far above
                                       ``auroc_independent_binormal``, says the gain is explained by
@@ -64,10 +69,12 @@ All on the held-out genomes, from one joint fit and two solo fits on the same tr
                                       arbitrary orientation of a near-chance solo fit, so it flips
                                       between runs that are otherwise identical.
 ``auroc_joint``                       the joint model, as a check against the arm's own table.
-``auroc_stacked_solo_scores``         the **exact** version of the yardstick below, with no
-                                      distributional assumption: a two-feature logistic on the two
-                                      genes' solo scores, fitted on **validate** and read on the
-                                      read-out. ⚠ The joint model is **not** combining two fixed
+``auroc_stacked_solo_scores``         the yardstick below with no distributional assumption: a
+                                      two-feature logistic on the two genes' solo scores, fitted on
+                                      **validate** and read on the read-out. It is *a* fitted linear
+                                      combination (maximum likelihood, out of sample), so a lower
+                                      bound on what the best one reaches — and it is neither the
+                                      pooled-mean head nor the concatenation head. ⚠ The joint model is **not** combining two fixed
                                       scores — it refits over both genes' full blocks — so the gap
                                       between this and ``auroc_joint`` is the value of re-choosing
                                       the direction *inside* each gene, and is not evidence of
@@ -153,18 +160,28 @@ def _binormal_auroc_at_rho(auroc_a: float, auroc_b: float, rho: float) -> float:
         d'^2 \;=\; \frac{d_A^2 + d_B^2 - 2\rho\, d_A d_B}{1 - \rho^2},
         \qquad d_X = \sqrt{2}\,\Phi^{-1}(\mathrm{AUROC}_X)
 
-    with :math:`\rho` the correlation of the two scores **within** a class, not overall. Three
-    regimes, and they are the whole argument:
+    with :math:`\rho` the correlation of the two scores **within** a class, not overall (Cochran,
+    1964, for the linear discriminant). Take both solo scores oriented so that :math:`d_A \ge d_B > 0`.
+    The excess over quadrature is
+    :math:`\rho\,[(d_A^2 + d_B^2)\rho - 2 d_A d_B] / (1 - \rho^2)`, and the weak gene's weight is
+    :math:`\propto d_B - \rho\, d_A`, which cuts :math:`\rho` into four regions:
 
     - :math:`\rho = 0` — conditional independence. The formula collapses to quadrature,
       :math:`d'^2 = d_A^2 + d_B^2`: each gene's evidence simply adds, and a near-chance gene adds
       almost nothing.
-    - :math:`\rho > 0` — the weak gene tracks the strong one's **within-class** variation, which is by
-      definition not phenotype. Subtracting it sharpens the strong gene, and the combination beats
-      quadrature. With :math:`d_B \to 0` the gain is exactly :math:`1/(1-\rho^2)` in :math:`d'^2`,
-      from a gene that predicts nothing at all. **This is suppression, written as arithmetic.**
-    - :math:`\rho < 0` — the two genes' errors oppose, and the combination also beats quadrature, by
-      the same formula with the sign of the cross term reversed.
+    - :math:`\rho < 0` — **enhancement** (Currie & Korabinski, 1984; "cooperative" or "reciprocal"
+      suppression in the older taxonomy). Both weights positive, the two genes' within-class errors
+      oppose, and the combination beats quadrature.
+    - :math:`0 < \rho < d_B / d_A` — **redundancy**. Both weights positive and the combination falls
+      *short* of quadrature: part of what the weak gene says, the strong one has already said.
+    - :math:`d_B / d_A < \rho < 2 d_A d_B / (d_A^2 + d_B^2)` — the weak gene's weight turns negative
+      (net suppression) and the combination is still below quadrature.
+    - :math:`\rho > 2 d_A d_B / (d_A^2 + d_B^2)` — negative weight **and** above quadrature. With
+      :math:`d_B \to 0` both thresholds go to zero and the gain is exactly :math:`1/(1-\rho^2)` in
+      :math:`d'^2`, from a gene that predicts nothing at all: **classical suppression** (Horst, 1941).
+
+    So the sign of :math:`\rho` is not a detail. The same :math:`|\rho|` predicts a gain on one side of
+    zero and none, or a loss, on the other.
 
     ⚠ Binormal, equal within-class covariance, and the optimal linear combination — none of which is
     checked. It is the yardstick the observed joint AUROC is read against, not a measurement of it.

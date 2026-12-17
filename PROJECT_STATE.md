@@ -1,5 +1,7 @@
 # BacPredict — project state
 
+> **2026-12-17 @ this commit (`run-on-codon`) — §3.11's Stage C gene-subset fine-tunes, and the naming and split of the two-gene gain, only**: the four arms' holdout and `test_thinned` AUROCs read in session from `readout_binary_gene_subset_pools.csv`, written by `engine.finetune.score_thinned_holdout` at `8df38a8` from each arm's `eval_scores.npz`; ST155, the pooled node ids and the run configuration from each arm's `results.json`; epochs and losses from each `trainer_state.json`; chain states from `sacct`. **All twelve AUROC cells (four arms × holdout, `test_thinned`, ST155) were then recomputed in session with fresh code** straight from the `.npz` files and the k6 split table's `split` and `thinned_keep` columns, and every one matched to four decimals, with the score files' genome sets equal to the table's holdout (1,393) and `holdout_st` (123). The paired bootstrap intervals were computed in session with inline code — 2,000 resamples of the read-out's genomes, seed 0, the same genomes and labels asserted for both arms — and are **not written to an artifact**. The three-way split of the two-gene gain is arithmetic on the decomposition table already of record, re-derived in session with `scipy.stats.norm`; nothing in it is a new measurement. **One seed per arm; not independently re-verified by a second agent**; the Phase 1c whole-genome figures beside the arms were re-read from that model's `eval_scores.npz` by the same scorer, not re-trained. Nothing else re-verified.
+>
 > **2026-12-16 @ this commit (`run-on-codon`) — §3.11's two-gene decomposition only**: every quantity read in session from the decomposition's own CSV, which is written by one run over both representations on one split table, so the per-gene and joint fits share their train set by construction. The identity the decomposition rests on — that the joint logit is the sum of the two per-gene partial scores — is a unit test against a refitted concatenation, and the two discriminators quoted are pinned on synthetic cohorts built to be complementarity and textbook suppression respectively. **Two diagnostics were found wrong and withdrawn rather than reported**: the sign of ρ (it inherits the arbitrary orientation of a near-chance solo fit) and `auroc_a_joint` vs `auroc_a_solo` (a partial score rescaled has the same ROC, so it moved 0.003 on a cohort built to be textbook suppression). **Not independently re-verified by a second agent.** Nothing else re-verified.
 >
 > **2026-12-16 @ this commit (`run-on-codon`) — §3.11's ARDaP one-hot arms only**: the eight AUROCs read in session from each arm's own CSV, the call columns and per-call carrier counts from each `*_manifest.json`, and the per-gene coverage recomputed in session from `catalogue_call_matrix` over the k6 universe read through `load_splits`. ARDaP coverage was checked against `ardap_calls.parquet`: **all 4,545 universe genomes were called**, so an untagged genome is a no-hit and its zero row is a negative, not a missing value — the arm refuses to run otherwise. Every bootstrap was computed in session with `paired_arm_bootstrap`, which asserts the two arms scored the same genomes with the same labels before resampling. BLAS threads pinned to 1 for every job here and for the concat arms they are set against. **Not independently re-verified by a second agent.** Nothing else re-verified.
@@ -7795,6 +7797,43 @@ representation (ESM `C=0.01`, one-hot `C=0.1`), the stacker fitted on **validate
    two scores fitted on the same train split, so part of it could be shared fitting noise; it has not been
    re-measured out-of-fold.
 
+**Named, split three ways, and corrected twice (2026-12-17).** The argument is
+`apps/pa/gene_subset_prediction_methods.md` §10.1; what follows is arithmetic on the table above, not a new
+measurement.
+
+- **The effect is *enhancement*** (Currie & Korabinski 1984; Cochran 1964 for the linear discriminant): both solo
+  AUROCs above 0.5 and the two scores **negatively** correlated within a class — ESM ρ = −0.190, one-hot −0.059.
+  Older taxonomies file the same sign pattern under "cooperative" or "reciprocal" suppression, so point 3's "not
+  suppression" means **not classical (Horst) suppression**, and that stays withdrawn.
+- **The Gaussian formalism accounts for the smaller part of the gain.** On the holdout:
+
+  | step | ESM | one-hot |
+  |---|--:|--:|
+  | *gyrA* alone | 0.8452 | 0.8480 |
+  | + *gyrB*, if conditionally independent (quadrature) | +0.0035 | +0.0006 |
+  | + enhancement at the measured ρ | +0.0118 | +0.0015 |
+  | + beyond the binormal model | **+0.0252** | **+0.0110** |
+  | the fitted two-score combination | 0.8857 | 0.8611 |
+
+  So **62 %** of ESM's +0.0405 and **84 %** of the one-hot's +0.0131 lie outside what the formula describes; it
+  would need ρ = −0.41 (ESM) or −0.26 (one-hot) to reach the fitted figure. ⚠ **That remainder is not a further
+  effect with a name. It is the binormal model's lack of fit** — and it is largest for the one-hot features,
+  which are rare binary calls and as far from Gaussian as a feature can be.
+- ⚠ **Correction — the sign of ρ is not arbitrary here.** Point 4's caution and the module's docstring said to
+  read |ρ|. That holds only for a gene exactly at chance. For a gene measurably above it the sign decides the
+  answer: at ρ = **+0.19** the same formula gives **0.8452 — no gain at all** (redundancy runs to ρ = 0.17, and
+  the formula does not exceed quadrature again until ρ > 0.34). The 0.8605 was computed with the signed value,
+  so the number stands; the guidance is withdrawn and the docstring corrected in this commit.
+- ⚠ **Correction — "best linear combination" overstated the stacked row.** It is a two-feature logistic on the
+  two genes' solo scores, fitted by maximum likelihood on **validate** and read on the holdout: *a* fitted linear
+  combination, so a lower bound on the best one, not an AUROC optimum. It is a third model beside the two heads —
+  pooled mean 0.8832 (`pool_gyra_gyrb_selc`), concatenation 0.8846 (`concat_gyra_gyrb`, which is the "joint
+  refit" row), two-score stack 0.8857 — and the three agree to within 0.0025.
+- **Not measured:** what the remainder is. A feature that moves a few genomes a long way has the same solo AUROC
+  as one that moves every genome slightly and combines very differently; unequal covariance between the classes
+  would do it too. The assumption-free split — permuting *gyrB*'s score within phenotype class, methods doc
+  §10.1 — **has not been run.**
+
 **Three findings, and they are measurements.**
 
 1. **On *gyrA* alone the two representations are indistinguishable.** 960 ESM dimensions do no better
@@ -7817,22 +7856,62 @@ marking lineage, and with the embedding representing the structural consequence 
 read-out speaks a little against the lineage reading — ESM still leads inside one clone — but at n = 123.
 §13.4's explicit product terms on ESM principal components are what separate the first from the third.
 
-**In flight (2026-12-16 20:16) — Stage C of the gene-subset arm, four pooling-masked fine-tunes.** Submitted
-from `/nfs/research/jlees/abelson/hpc_work/worktrees/bacpredict-8df38a8` with
-`train_pa_gene_subset_models.sh submit`: one four-link chain per arm, k6 ciprofloxacin binary, 12-epoch
-patience, `esm_with_pseudogenes`, `--gres=gpu:a100:1`, cpu=8, mem=64G, 4 h a link, `short_gpu`.
+**Numbers of record — Stage C of the gene-subset arm: four pooling-masked fine-tunes, each read against its
+own frozen arm.** One four-link chain per arm, submitted 2026-12-16 from
+`/nfs/research/jlees/abelson/hpc_work/worktrees/bacpredict-8df38a8` with `train_pa_gene_subset_models.sh submit`:
+k6 ciprofloxacin binary, 12-epoch patience, `esm_with_pseudogenes`, seed 1, one A100, cpu=8, mem=64G, 4 h a
+link. **Every chain stopped on early stopping inside its second link** — heads 57789321 / 57789444 / 57789614 /
+57789656 `TIMEOUT` at 4:00 by design, second links 57789323 / 57789445 / 57789615 / 57789658 `COMPLETED` in
+1 h 38 / 1 h 58 / 2 h 17 / 1 h 23 — so **5.4 to 6.3 h of GPU an arm**, against the 16 h asked for.
+Holdout and `test_thinned` are read from
+`$AMR/processed/thinned_random_holdout/psaonly/readout_binary_gene_subset_pools.csv`
+(`engine.finetune.score_thinned_holdout` @ `8df38a8`, over each arm's `eval_scores.npz`); ST155, the pooled node
+ids and the run configuration from each arm's
+`…/sketchlib_prune_k6/models_epoch12/binary_<arm>/ciprofloxacin/results.json`; the epochs and losses from its
+`trainer_state.json`. Column A is Stage A's own table above.
 
-| arm | nodes | chain head | model dir |
-|---|---|---|---|
-| `pool_gyra` | 1762 | 57789321 | `…/models_epoch12/binary_pool_gyra/ciprofloxacin` |
-| `pool_gyra_gyrb` | 1762, 3116 | 57789444 | `…/binary_pool_gyra_gyrb/…` |
-| `pool_fq3` | 1762, 3116, 2204 | 57789614 | `…/binary_pool_fq3/…` |
-| `pool_top100` | ranking CSV : 100 | 57789656 | `…/binary_pool_top100/…` |
+| arm | pooled genes | A: frozen ESM mean, holdout (pinned `C=1` · `C` on validate) | **B: fine-tune**, holdout | B − A (pinned), paired 95 % | B `test_thinned` | B ST155 | best epoch / epochs run |
+|---|---|--:|--:|--:|--:|--:|--:|
+| `pool_gyra` | *gyrA* | 0.8372 · 0.8452 | **0.8733** | **+0.0361** [+0.0184, +0.0552] | 0.8464 | 0.9472 | 8 / 17 |
+| `pool_gyra_gyrb` | *gyrA*, *gyrB* | 0.8775 · 0.8832 | 0.8529 | **−0.0247** [−0.0425, −0.0049] | 0.8221 | 0.8732 | 6 / 18 |
+| `pool_fq3` | *gyrA*, *gyrB*, *parC* | 0.8763 · 0.8801 | 0.8711 | −0.0051 [−0.0211, +0.0127] | 0.8463 | 0.9493 | 7 / 19 |
+| `pool_top100` | top 100 by train OOF | 0.8441 · — | 0.8328 | −0.0113 [−0.0297, +0.0075] | 0.8112 | 0.8579 | 4 / 16 |
+| whole-genome k6 fine-tune (Phase 1c) — reference only | all ~6,400 | — | 0.8156 | — | 0.8001 | — | — |
 
-Each arm is read against **its own Stage A arm**, not against the 0.8156 whole-genome k6 fine-tune, which
-differs in store and stopping rule as well as in gene set. `pool_gyra_gyrb`'s own smoke passed first
-(`57772937`/`57772938`): train loss 0.7603 → 0.0000 over the full 200-epoch schedule, train-as-holdout AUROC
-1.000, and link 2 resumed from `checkpoint-78` with the early-stopping counter restored.
+Against the `C`-on-validate frozen arm the same differences are +0.0281 [+0.0115, +0.0462], −0.0303 [−0.0477,
+−0.0110] and −0.0090 [−0.0246, +0.0088]. **Within Stage B, each arm against the *gyrA* fine-tune** (holdout):
+`pool_gyra_gyrb` **−0.0204** [−0.0344, −0.0071], `pool_fq3` −0.0021 [−0.0121, +0.0078], `pool_top100`
+**−0.0404** [−0.0581, −0.0236]; on ST155 (n = 123) −0.0740 [−0.1361, −0.0161], +0.0021 [−0.0264, +0.0318] and
+−0.0893 [−0.1529, −0.0330]. ST155, B − A (pinned): +0.0677 [+0.0156, +0.1252], −0.0309 [−0.1011, +0.0365],
++0.0350 [−0.0115, +0.0826], −0.0746 [−0.1275, −0.0296]. Intervals are paired bootstraps over the read-out's
+genomes, 2,000 resamples, seed 0, computed in session from the two arms' score files
+(`…/gene_subset_heads/<arm>_set_mean_scores_ciprofloxacin.npz` and `eval_scores{,_holdout_st}.npz`) and not
+written to an artifact.
+
+**Five things the table says, as measurements.**
+
+1. **Fine-tuning raised the one-gene arm and no other.** B − A is positive for `pool_gyra` alone, on both frozen
+   comparators and with the interval clear of zero; it is negative for `pool_gyra_gyrb` with the interval clear
+   of zero; for `pool_fq3` and `pool_top100` the intervals straddle zero.
+2. **The frozen ordering is inverted.** Frozen, adding *gyrB* to *gyrA* is worth **+0.040** (the enhancement
+   above). Fine-tuned, pooling *gyrB* beside *gyrA* **costs 0.020** [0.007, 0.034]. Pooling *parC* as well
+   returns the arm to the *gyrA* fine-tune's level (−0.002).
+3. **The *gyrA* fine-tune (0.8733) sits at the frozen two-gene arm's level** (0.8775 pinned, 0.8832 with `C` on
+   validate) while pooling one gene.
+4. **All four exceed the whole-genome k6 fine-tune on the holdout** (0.8156), by 0.017 to 0.058. ⚠ Not
+   attributable to the gene set: that model differs in store (no pseudogenes) and in stopping rule as well.
+5. **All four overfit, early.** Best validate AUROC at epoch 4 to 8 of 16 to 19; train loss ends at 0.002 to
+   0.118 while validate loss climbs from 0.39–0.56 at the best epoch to 1.9–2.1 at the last. Validate AUROC
+   (n = 600) moves by up to 0.06 between consecutive epochs — `pool_gyra` reads 0.815 then 0.876 at epochs 4
+   and 5.
+
+⚠ **What bounds every one of these.** **One seed per arm**, and the intervals cover the sampling of holdout
+genomes only — not seed-to-seed or checkpoint-selection variance, which point 5 says is not small. **The pooled
+*gyrA* token is not *gyrA* alone**: the encoder has full attention, so it can carry anything in the genome,
+*gyrB* included (methods doc §9, trap 3). And the sensitivity/specificity pairs at the fixed 0.5 threshold are
+not comparable between arms (0.91/0.50, 0.70/0.84, 0.81/0.80, 0.57/0.91): AUROC is the comparison, an operating
+point is not the model. **Not interpreted — this is the plan's Checkpoint 3, and it stops here for David's
+read.**
 
 **Concatenation does not beat the pooled mean — the gyrA + gyrB gain is fully additive.** Four arms, each
 selecting its L2 penalty on **validate** from `0.001 … 100` so that width and penalty are not confounded
@@ -7879,7 +7958,10 @@ gradient, not NaN — both unit tests against the real model class. **Stage A/B 
 Codon as a two-link chain per arm** (jobs 57631762–57631801 @ `a79c94a`, k6 ciprofloxacin): all three arms drove
 train loss to 0.0000 over the full 200-epoch smoke schedule with train-as-holdout AUROC 1.000, **and link 2
 resumed from link 1's checkpoint in every arm** (step 72 / 74 / 76, early-stopping counter restored). Each
-`results.json` records the node set it pooled: 1, 3 and 100 nodes, the last with its ranking md5.
+`results.json` records the node set it pooled: 1, 3 and 100 nodes, the last with its ranking md5. `pool_gyra_gyrb`,
+added afterwards, passed its own two-link smoke before its chain was submitted (57772937 / 57772938 @ `8df38a8`):
+train loss 0.7603 → 0.0000, train-as-holdout AUROC 1.000, link 2 resumed from `checkpoint-78` with the
+early-stopping counter restored.
 
 ⚠ **Two defects the smoke caught that no unit test would have.** Both are fixed, both have regression tests, and
 both were invisible until a chain ran. **(a)** `BacformerLargeTrainer.compute_loss` does not call
@@ -7903,6 +7985,11 @@ both times.
 - `apps/pa/count_genomes_to_embed_per_arm.py`
 - `engine/segment_amr_lr/node_set_mean_lr.py` (⚠ shared engine), `apps/pa/scripts/run_pa_gene_subset_heads.sh`,
   `apps/pa/gene_subset_prediction_methods.md`, and the `gene_subset_heads/` directory of each cohort it is run on
+- `engine/segment_amr_lr/paired_arm_bootstrap.py` (⚠ shared engine),
+  `apps/pa/{fit_catalogue_onehot_arms,decompose_two_gene_arm}.py`
+- `engine/finetune/pooled_subset_model.py` (⚠ shared engine), `PoolMaskDataset` in `engine/finetune/datasets.py`,
+  the `--nuna-parquet` / `--pool-nodes` path of `engine/finetune/finetune_amr.py`,
+  `apps/pa/scripts/train_pa_gene_subset_models.sh`, and the `models_epoch12/binary_pool_*/` directories it trains
 - `$AMR/processed/psa_genome_neighbours/` (Nuna writes `bacformer_means/` into it),
   `$AMR/processed/{acinetobacter,enterobacterales,enterobacter,entero_minor,kpsc,salmonella,ecoli_shigella}_genome_neighbours/`,
   `$AMR/processed/thinned_random_holdout/`, and the assemblies it staged into `$AMR/raw/contigs/`
@@ -7929,6 +8016,9 @@ correct.**
 | `$AMR/processed/<unit>_genome_neighbours/{sketchlib/sketchlib_dists.npz, thin/thin_<drug>_sketchlib_prune_k{4,6}_g0.8_genomes.csv}` (acinetobacter, enterobacter, entero_minor, kpsc, salmonella, ecoli_shigella) | `run_psa_genome_neighbours.sh sketch`, `thin` with the unit's settings | the thinned Pseudomonadales and three-order tables | those tables |
 | `$AMR/processed/thinned_random_holdout/psaonly/sketchlib_prune_k{4,6}/splits/` | `engine/splits/apply_thinning_to_split_tables` (`train_pa_thinned_models.sh splits`) from `cross_species_psaonly_v2/splits` and the PsA lists | §3.11's Stage C models; read only through `load_splits` / `load_thinned_split_ids` | every thinned PsA model and its read-out |
 | `$AMR/processed/thinned_random_holdout/pseudomonadales/sketchlib_prune_k{4,6}/splits/` | the same, from `pseudomonadales_random_holdout/splits` and the PsA and Acinetobacter lists | arm ii (not trained) | arm ii's models |
+| `$AMR/processed/thinned_random_holdout/psaonly/sketchlib_prune_k6/linear_heads/ciprofloxacin/esm_imputed_zero/per_node_lr_ciprofloxacin.csv` | `apps/pa/scripts/run_pa_gene_subset_heads.sh rank` — the per-node screen fitted on the k6 **train** split, from `esm_with_pseudogenes` and the Nuna assignment parquet | `pool_top100` in Stage A and in Stage C | both `pool_top100` arms |
+| `$AMR/processed/thinned_random_holdout/psaonly/sketchlib_prune_k6/gene_subset_heads/` | `apps/pa/scripts/run_pa_gene_subset_heads.sh` (`heads`, `concat`, `onehot`) and `apps/pa/decompose_two_gene_arm`, from `esm_with_pseudogenes`, the Nuna assignment parquet, the k6 split table and the ARDaP call tables | §3.11's gene-subset Stage A, concatenation, one-hot and decomposition numbers | those numbers |
+| `…/psaonly/sketchlib_prune_k6/models_epoch12/binary_pool_{gyra,gyra_gyrb,fq3,top100}/ciprofloxacin/` | `apps/pa/scripts/train_pa_gene_subset_models.sh submit` (`finetune_amr --pool-nodes`) from `esm_with_pseudogenes`, the Nuna assignment parquet, the k6 split table and, for `pool_top100`, the k6 ranking two rows up | `…/psaonly/readout_binary_gene_subset_pools.csv` (`engine.finetune.score_thinned_holdout`) | §3.11's gene-subset Stage C numbers |
 | `$AMR/processed/thinned_random_holdout/pseudomonadales_enterobacterales/{unthinned_balanced, sketchlib_prune_k{4,6}}/splits/` | `engine/splits/balance_species_to_reference_rate` over the source table (null) or over `splits_before_balancing/` (thinned), seed 1 | arm iii (not trained); `genomes_to_embed_per_arm.csv` | arm iii's models and the cost table |
 | FT `results.json` | `engine/finetune/finetune_amr` | every quoted FT number | Every FT AUROC in §3.1 |
 | `eval_scores.npz` | `engine/finetune/evaluate` | paired CI in `collect_comparison` | The CI only |
