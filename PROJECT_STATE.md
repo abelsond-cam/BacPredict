@@ -6224,6 +6224,8 @@ eight: David added a second accessory/core pair at a 95 % penetrance cut (2026-1
 record, at k 3, 4, 5 and 6** — stopped for David's read. A last test on 2026-12-12 settled γ: at k 4 and 5, γ 0.85 and
 0.90 give byte-identically the same partitions as γ 0.80, for every drug. Plan: `~/.claude/plans/radiant-swimming-whale.md`.
 
+**Sampling and bias — the consolidated report, standalone and self-contained:** [`src/bacpredict/apps/pa/SAMPLING_AND_BIAS.md`](src/bacpredict/apps/pa/SAMPLING_AND_BIAS.md) — what each tier removes and what it leaves, every number cited to the artifact it was read from; slide deck (private to David) <https://claude.ai/artifact/JyxszCFqEhD52Vzwe1YxGf>.
+
 **Numbers of record — Step 1, meropenem.** Read from `$AMR/processed/psa_genome_neighbours/concordance_meropenem.csv`
 (md5 `c6f2d2823168…`; job 52240411 @ `6f02e76`, which re-ran all eight arms; arms a–f are identical to the six-arm
 job 52162216 @ `36923f1` to every printed digit), on the PsA rows of
