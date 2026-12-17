@@ -37,6 +37,8 @@
 # PA_COHORT_DIR (the cohort CSVs to attribute; default apps/pa/attribution_cohorts), PA_MIN_DONORS, PA_BELOW_GATE (zero|hold|cohort_mean), PA_BANK_SIZE (0), PA_DISPLACEMENT (1 to also write
 # one-step IG), PA_METHOD (integrated_gradients | gradient_shap), PA_SHAP_{SAMPLES,DRAW,SEED} (random, 0; the
 # sample count and the donor gate default to engine/explain/attribution_config.py),
+# PA_DEPENDENCY (a SLURM --dependency expression, e.g. afterok:58484366: every job this invocation submits
+# waits on it. Scheduling only — no dependent run reads another's output),
 # PA_N_STEPS (200; a value other than 200 gets its own directory and job name), PA_JOB_SUFFIX (appended to the
 # job name only: two runs that differ solely by model — a different PA_MODELS and PA_ATTR_OUT — would otherwise
 # share a name, and live() refuses the second as a duplicate of the first).
@@ -87,8 +89,13 @@ pinned() {  # the checkout a task runs from: ARRAY_REPO, clean, with this driver
                                           return 1; }
     echo "$ar"
 }
-submit() {  # sbatch, then the resource line the global rules require (read back from SLURM)
-    local kind=$1 id job; shift; mkdir -p "$LOGS"; id=$(sbatch --parsable "$@"); id=${id%%;*}
+submit() {  # sbatch, then the resource line the global rules require (read back from SLURM).
+            # PA_DEPENDENCY is passed through verbatim (e.g. afterok:12345) so a run can be queued behind
+            # another and start as it finishes. It is a *scheduling* order only: nothing in a dependent run
+            # reads the other's output, so a wrong id delays or cancels the job, it never mixes two runs.
+    local kind=$1 id job; shift; mkdir -p "$LOGS"
+    if [[ -n ${PA_DEPENDENCY:-} ]]; then set -- --dependency="$PA_DEPENDENCY" "$@"; fi
+    id=$(sbatch --parsable "$@"); id=${id%%;*}
     job=$(scontrol show job "$id")
     echo "JOB $id $(grep -m1 -oE 'JobName=[^ ]+' <<<"$job") | $kind | $(grep -m1 -oE 'ReqTRES=[^ ]+' <<<"$job")" \
          "| $(grep -m1 -oE 'TimeLimit=[^ ]+' <<<"$job") | $(grep -m1 -oE 'Partition=[^ ]+' <<<"$job")" \
