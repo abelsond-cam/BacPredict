@@ -78,6 +78,10 @@ import torch
 from bacpredict.engine.concat.bacformer_genome_vectors import forward_inputs
 from bacpredict.engine.config import store_paths
 from bacpredict.engine.embedding.nuna_assignments import load_nuna_assignments
+from bacpredict.engine.explain.attribution_config import (
+    DONOR_BANK_SIZE,
+    SUBSTITUTION_GATE_MIN_DONORS,
+)
 from bacpredict.engine.finetune.evaluate import resolve_checkpoint_dir
 from bacpredict.engine.gene_lr.locate_gene import flatten_proteins
 
@@ -632,6 +636,29 @@ class NodeBaseline:
         return 0 if self.bank is None else int(self.bank.shape[1])
 
 
+def draw_seed(sample: str, seed: int) -> int:
+    """Per-genome RNG seed for a draw-based attribution, reproducible across processes.
+
+    ⚠ NOT ``hash((sample, seed))``. Python salts the hashing of ``str`` per interpreter
+    (``PYTHONHASHSEED``), so that value differs between runs on the same machine and the promise
+    that a resume reproduces a genome's numbers is void. ``blake2b`` is a pure function of the
+    bytes, so two runs, two shards and two machines agree.
+
+    Parameters
+    ----------
+    sample : str
+        The genome id.
+    seed : int
+        The run's seed.
+
+    Returns
+    -------
+    int
+        A 64-bit seed for :func:`numpy.random.default_rng`.
+    """
+    return int.from_bytes(hashlib.blake2b(f"{sample}\x00{seed}".encode(), digest_size=8).digest(), "big")
+
+
 def attribute_genome_gradient_shap(
     wrapped: LogitForward,
     inputs: dict,
@@ -690,7 +717,7 @@ def attribute_genome_gradient_shap(
     bank = node_baseline.bank_size()
     if bank == 0:
         raise ValueError("gradient_shap needs a node reference built with --bank-size")
-    rng = np.random.default_rng(abs(hash((sample, seed))) % (2**32))
+    rng = np.random.default_rng(draw_seed(sample, seed))
 
     with torch.no_grad():
         base_logit = float(wrapped(embeddings, *extra).item())
@@ -879,7 +906,7 @@ def main(argv: list[str] | None = None) -> None:
                              "generic protein. Needs --nuna-assignments. Costs no extra passes.")
     parser.add_argument("--nuna-assignments", type=Path, default=None,
                         help="The Nuna assignment parquet the node baseline was built from.")
-    parser.add_argument("--min-donors", type=int, default=20,
+    parser.add_argument("--min-donors", type=int, default=SUBSTITUTION_GATE_MIN_DONORS,
                         help="A node supplies a consensus only with at least this many single-copy susceptible "
                              "donors. Below it, --below-gate decides what the slot is measured against.")
     parser.add_argument("--below-gate", choices=("zero", "hold", "cohort_mean"), default="zero",
@@ -887,7 +914,7 @@ def main(argv: list[str] | None = None) -> None:
                              "endpoint this architecture handles worst), hold (its own value, so it contributes "
                              "exactly zero), or cohort_mean (the generic protein, same endpoint as zero but a "
                              "path the quadrature can resolve).")
-    parser.add_argument("--shap-samples", type=int, default=20,
+    parser.add_argument("--shap-samples", type=int, default=DONOR_BANK_SIZE,
                         help="gradient_shap: donor draws to average. Each is one forward-backward pass.")
     parser.add_argument("--shap-draw", choices=("random", "stratified"), default="random",
                         help="random is captum's (donors drawn with replacement); stratified uses each banked "

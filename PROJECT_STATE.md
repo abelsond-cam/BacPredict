@@ -5892,6 +5892,50 @@ comparison number yet.
       ~80 % of the magnitude.
     - Descriptive only: counts, medians, quartiles, fraction positive, within-genome rank. **No test, no null, no
       p-value, and no conclusion drawn.** Provenance `results/IG_attribution/psa/node_wt_baseline/SOURCES.md`.
+    - **The screen's gates are now one tracked config, and the division is on a signed-log scale — v0.4**
+      (2026-12-17). David's two decisions: *"Use the global median."* and *"yes, use the BH minimum of 27. That is
+      helpful."*, after *"they are mixing multiple differently defined filters that were applied in different
+      places. A complete mess."* The screen moved out of the git-ignored `results/` tree into
+      `src/bacpredict/engine/explain/variant_group_screen.py`, with **every threshold in
+      `src/bacpredict/engine/explain/attribution_config.py`**; the old path is a shim, so every `SOURCES.md`
+      provenance line still runs. 25 new tests.
+      - **Three gates, three jobs, separated.** The substitution gate (20 single-copy susceptible donors) is a
+        **count** on the **donor pool**, because a mean of k vectors is as stable at 300 genomes as at 7,183 — it
+        is one number for IG and for substitution, both of which substitute a susceptible wild type. The power
+        floor is a **count** on the **attributed cohort**, computed. The old node-relevance floor is **removed**:
+        both arms must reach the power floor, so the carrier pre-filter is twice it and is derived.
+      - **`--min-carriers 16` and `--arm-fraction 0.01` are gone.** The 16 was ~1% of a 1,650-genome cohort
+        applied unchanged to a 300-genome one, where it is 5.3%. The 1% rule admitted arms of 4, whose **best
+        possible p is 0.180** — un-passable, while still counting as a test. BH now corrects over the tested
+        family, which is legitimate because arm size comes from a division of the attributions and never sees the
+        label.
+      - **The floor is computed, not chosen:** `min_arm_for_significance(300, 196, n_tests=20,354) = 29`, the
+        smallest all-resistant arm whose one-sided Fisher p reaches `0.05 / n_tests`. It is set by the resistant
+        fraction, not by N — 27 at both n=300 (65.3% R) and n=1,393 (63.3% R) over 9,405 tests — so the whole
+        holdout buys **power per test, not coverage**: the BH-detectable prevalence falls 9.0% → 1.9%.
+        ⚠ The 29 differs from the 27 David approved only because `n_tests` is now the filter-free node universe
+        (20,354) rather than the 9,405 that `--min-carriers 16` happened to leave. `--arm-floor 27` pins it.
+      - **Where the determinants land at the new defaults** (same 300 genomes, node-wt baseline, 6,520 nodes
+        divided, carrier pre-filter 58; `{armb,k6}/screen_v04/ciprofloxacin_node_variant_group_test.csv`):
+
+        | | arm B (4,951 in family, 21 significant) | k6 (4,948 in family, 40 significant) |
+        |---|---|---|
+        | *gyrA* 1762 | **rank 1**, p 1.77e-11, padj 8.74e-08, arm 97 (88R/9S) | **rank 1**, p 8.75e-20, padj 4.33e-16, arm 124 (116R/8S) |
+        | *parC* 2204 | **rank 15**, p 8.31e-05, padj 2.47e-02, arm 73 (61R/12S) | **rank 2**, p 4.28e-15, padj 1.06e-11, arm 111 (102R/9S) |
+        | *gyrB* 3116 | rank 3,494, arm 278 — outside the family | rank 503, arm **20** — below the floor, outside the family |
+
+        *gyrB* leaving the family is the power floor working as designed: its ARDaP variant group is 15 of the
+        300 genomes (5.0%), below the 29 an arm needs here. At 1,393 holdout genomes it would be ~70.
+      - ⚠ **Still fails the effect-size floor**, both models, every determinant — `hit` is False for all three.
+        `EFFECT_SIZE_FLOOR_PERCENTILE` (p95 of the upper-cluster mean) is **not settled**; David deferred it
+        until the division was fixed, and it is now the only thing between *gyrA* and a hit.
+      - **Reproduction check**: `--transform none --arm-floor 4 --min-carriers 16` reproduces v0.3 through the
+        moved module with all eleven per-node columns byte-identical over 9,405 nodes.
+    - **A reproducibility defect fixed while checking a flaky test** (2026-12-17): `attribute_genome_gradient_shap`
+      seeded its draw with `hash((sample, seed))`, and Python salts `str` hashing per process, so a seeded
+      GradientSHAP run did **not** reproduce across processes — contradicting its own docstring. Now
+      `draw_seed()`, a blake2b of the bytes, pinned by a two-subprocess test under different `PYTHONHASHSEED`.
+      Nothing of record changes: GradientSHAP has never been run.
   - ⚠ **Open with David (2026-12-13): the precision policy, and a codebase audit behind it.** He asked
     that substitution match how the model is run - bf16 - with a default config file making it explicit.
     The audit found training, evaluation and every embedding store already default to bf16

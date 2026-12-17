@@ -82,6 +82,9 @@ from statsmodels.stats.multitest import multipletests
 
 logger = logging.getLogger(__name__)
 
+# NOT the attribution screen's gates. These two bound the v0.2 per-gene z-score ranking in this
+# module only; the variant-group screen's gates live in attribution_config.py and are computed
+# from the cohort. Do not reconcile the numbers: they answer different questions.
 DEFAULT_MIN_GENOMES = 20
 DEFAULT_MIN_PER_CLASS = 5
 #: How the copies of a multi-copy gene are combined into one value per genome. ``sum`` is the
@@ -162,7 +165,7 @@ def collapse_gene_copies(frame: pd.DataFrame, *, how: str = "sum") -> pd.DataFra
     if how == "max":
         agg = {"abs_score": "max", "z_abs": "max"}
     grouped = frame.groupby(["Sample", "gene_name"], sort=False)
-    out = grouped.agg({**agg, **{c: "first" for c in carried}}).reset_index()
+    out = grouped.agg({**agg, **dict.fromkeys(carried, "first")}).reset_index()
     if how == "max":
         peak = frame.loc[frame.groupby(["Sample", "gene_name"])["abs_score"].idxmax(),
                          ["Sample", "gene_name", "signed_score"]]

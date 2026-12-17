@@ -90,6 +90,7 @@ import torch
 
 from bacpredict.engine.config import store_paths
 from bacpredict.engine.embedding.nuna_assignments import load_nuna_assignments
+from bacpredict.engine.explain.attribution_config import SUBSTITUTION_GATE_MIN_DONORS
 from bacpredict.engine.explain.build_cohort_mean_protein import protein_embeddings_of
 from bacpredict.engine.splits.load_splits import load_splits
 
@@ -318,7 +319,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--esm-suffix", default="_esm_embeddings.pt", help="Store filename suffix.")
     parser.add_argument("--bank-size", type=int, default=0,
                         help="Individual donor vectors to store per node, for GradientSHAP. 0 writes no bank.")
-    parser.add_argument("--bank-min-donors", type=int, default=20,
+    parser.add_argument("--bank-min-donors", type=int, default=SUBSTITUTION_GATE_MIN_DONORS,
                         help="Only bank nodes with at least this many single-copy susceptible donors.")
     parser.add_argument("--bank-seed", type=int, default=1, help="Seed for the donor choice.")
     parser.add_argument("--out", type=Path, required=True, help="Where to write the reference .pt.")

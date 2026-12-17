@@ -14,13 +14,14 @@
 #                      MODE=node-baseline (what to write) and optionally for MODE=ig (what to read). It costs no
 #                      extra passes: IG's baseline is a tensor the same shape as the input.
 #   NUNA               the Nuna assignment parquet
-#   MIN_DONORS         single-copy susceptible donors a node needs to supply a consensus (default 20)
+#   MIN_DONORS         single-copy susceptible donors a node needs to supply a consensus. Required: the
+#                      driver resolves it from engine/explain/attribution_config.py, never from a literal here
 #   BELOW_GATE         what a slot below that gets: zero | hold | cohort_mean (default zero)
 #   SPLIT_TABLE        MODE=node-baseline only: the drug's <drug>_split.csv, the one reader of labels
 #   BANK_SIZE          MODE=node-baseline only: individual donor vectors per node, for GradientSHAP (default 0)
 #   DISPLACEMENT       MODE=ig: 1 also writes (x - b).grad f(x), one-step IG, for one extra pass
 #   METHOD             MODE=ig: integrated_gradients (default) or gradient_shap. gradient_shap averages
-#                      over SHAP_SAMPLES (20) draws from the reference's donor bank instead of integrating
+#                      over SHAP_SAMPLES draws (the driver supplies it) from the reference's donor bank
 #                      one path, so it needs NODE_BASELINE built with a bank, takes no n_steps, and has no
 #                      completeness identity to check. SHAP_DRAW: random (captum's, with replacement) or
 #                      stratified (each banked donor once).
@@ -60,7 +61,7 @@ echo "store:      $ESM | $PARQ"
 echo "baseline:   $BASELINE"
 # An `[[ ... ]] && echo` would exit the script under `set -e` when the test is false.
 if [[ -n ${NODE_BASELINE:-} ]]; then
-    echo "node base:  $NODE_BASELINE (min donors ${MIN_DONORS:-20}, below gate ${BELOW_GATE:-zero})"
+    echo "node base:  $NODE_BASELINE (min donors ${MIN_DONORS:?}, below gate ${BELOW_GATE:-zero})"
 fi
 echo "========================================================================"
 
@@ -80,7 +81,7 @@ node-baseline)
     args=(--organism pa --nuna-assignments "$NUNA" --split-table "$SPLIT_TABLE"
           --esm-dir "$ESM" --out "$NODE_BASELINE")
     if [[ -n ${BANK_SIZE:-} && ${BANK_SIZE:-0} -gt 0 ]]; then
-        args+=(--bank-size "$BANK_SIZE" --bank-min-donors "${MIN_DONORS:-20}")
+        args+=(--bank-size "$BANK_SIZE" --bank-min-donors "${MIN_DONORS:?}")
     fi
     "${PY[@]}" -m bacpredict.engine.explain.build_node_susceptible_baseline "${args[@]}"
     ;;
@@ -89,7 +90,7 @@ ig)
     args=(--organism pa --cohort-csv "$COHORTS/$DRUG.csv" --checkpoint "$CHECKPOINT" --out-dir "$OUT_DIR"
           --esm-dir "$ESM" --parquet-dir "$PARQ" --dtype fp32 --method "${METHOD:-integrated_gradients}")
     if [[ ${METHOD:-integrated_gradients} == gradient_shap ]]; then
-        args+=(--shap-samples "${SHAP_SAMPLES:-20}" --shap-draw "${SHAP_DRAW:-random}"
+        args+=(--shap-samples "${SHAP_SAMPLES:?}" --shap-draw "${SHAP_DRAW:-random}"
                --shap-seed "${SHAP_SEED:-0}")
     else
         args+=(--n-steps "${N_STEPS:-200}" --internal-batch-size 4)
@@ -102,7 +103,7 @@ ig)
         [[ -n ${NUNA:-} && -s ${NUNA:-} ]] || { echo "NODE_BASELINE needs NUNA, the table it was built from" >&2
                                                 exit 4; }
         args+=(--node-baseline "$NODE_BASELINE" --nuna-assignments "$NUNA"
-               --min-donors "${MIN_DONORS:-20}" --below-gate "${BELOW_GATE:-zero}")
+               --min-donors "${MIN_DONORS:?}" --below-gate "${BELOW_GATE:-zero}")
         if [[ ${BELOW_GATE:-zero} == cohort_mean ]]; then
             [[ -s $BASELINE && -s ${BASELINE%.*}.json ]] || {
                 echo "BELOW_GATE=cohort_mean needs the cohort-mean baseline at $BASELINE" >&2; exit 4; }

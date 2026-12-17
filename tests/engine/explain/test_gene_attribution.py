@@ -752,3 +752,23 @@ def test_gradient_shap_without_a_bank_is_refused(node_baseline_parts) -> None:
     with pytest.raises(ValueError, match="--bank-size"):
         attribute_genome_gradient_shap(
             LogitForward(_LayerNormFirstToy()), _varied_toy_inputs(n=3), builder, "G1", n_samples=2)
+
+
+def test_the_draw_seed_is_the_same_in_every_process() -> None:
+    """A salted ``hash(str)`` would make a seeded GradientSHAP run irreproducible across processes.
+
+    Python randomises str hashing per interpreter unless ``PYTHONHASHSEED`` is pinned, so this is
+    checked the only way it can be: two subprocesses with different salts must agree.
+    """
+    import os
+    import subprocess
+    import sys
+
+    code = ("from bacpredict.engine.explain.gene_attribution import draw_seed;"
+            "print(draw_seed('SAMEA1234567', 0))")
+    out = []
+    for salt in ("1", "2"):
+        env = {**os.environ, "PYTHONHASHSEED": salt}
+        out.append(subprocess.run([sys.executable, "-c", code], check=True, capture_output=True,
+                                  text=True, env=env).stdout.strip())
+    assert out[0] == out[1], f"draw_seed is process-dependent: {out}"

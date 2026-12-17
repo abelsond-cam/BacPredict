@@ -571,6 +571,30 @@ genomic coordinate in `results/IG_attribution/psa/annotation/pao1_stover_node_pa
 both PAO1-reference genomes it covers, one-to-one in both directions: `1762` ↔ PA3168 *gyrA*,
 `2204` ↔ PA4964 *parC*, `3116` ↔ PA0004 *gyrB*. Re-verify the same way before trusting a new id.
 
+### 0. Every threshold these diagnostics apply: `engine/explain/attribution_config.py`
+
+**One file, one definition each, and read it before changing a number.** Three gates were doing three
+different jobs in three different modules, in units that did not match their populations (David,
+2026-12-17: *"they are mixing multiple differently defined filters that were applied in different
+places. A complete mess."*).
+
+| gate | the question | population | unit |
+|---|---|---|---|
+| `SUBSTITUTION_GATE_MIN_DONORS` (20) | is the wild type stably estimated? | the **donor pool** (every labelled genome) | an absolute **count** — a mean of k vectors is as stable at 300 genomes as at 7,183 |
+| `min_arm_for_significance(...)` | could this division ever reach significance? | the **attributed cohort** | an absolute **count**, computed from the resistant fraction |
+| ~~node relevance~~ | is this gene common enough? | — | **removed**: both arms must reach the floor, so the carrier pre-filter is twice it and is derived, not chosen |
+
+**It is the substitution gate, not a "donor gate"** — integrated gradients and the substitution runner
+substitute the same thing, a susceptible wild type, which is why there is one number for both.
+
+**A fraction is population-invariant; a count is not.** `carriers >= 16` keeps 9,428 nodes at 300
+genomes and 18,579 at 7,183; `carriers >= 1%` keeps 14,308 and 13,891. That is why gate 1 is a count
+(it buys a stable mean) and why the old `--min-carriers 16`, written as 1% of a 1,650-genome cohort,
+was wrong the moment it was applied to 300.
+
+⚠ **`EFFECT_SIZE_FLOOR_PERCENTILE` is not settled.** Every canonical determinant fails it, *gyrA*
+included at rank 1 of 9,405. Raise it with David before relying on the screen's `hit` column.
+
 ### 1. Linear heads — is the signal in the input at all?
 
 `engine/segment_amr_lr/per_segment_lr.py --segment-type node`, driven by

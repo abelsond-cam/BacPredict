@@ -34,8 +34,9 @@
 # Overrides: PA_ESM_DIR, PA_PARQUET_DIR, PA_MODELS, PA_ATTR_OUT, PA_ATTR_LOGS, PA_ATTR_SHARDS, PA_ATTR_TIME, PA_SMOKE_N.
 # Per-slot baseline: PA_NUNA (assignment parquet), PA_SPLIT_DIR (<drug>_split.csv lives here), PA_NODE_BASELINE (set on
 # `smoke`/`submit` to use it; node-baseline writes it to OUT/baseline/node_susceptible_<drug>.pt by default),
-# PA_MIN_DONORS (20), PA_BELOW_GATE (zero|hold|cohort_mean), PA_BANK_SIZE (0), PA_DISPLACEMENT (1 to also write
-# one-step IG), PA_METHOD (integrated_gradients | gradient_shap), PA_SHAP_{SAMPLES,DRAW,SEED} (20, random, 0),
+# PA_MIN_DONORS, PA_BELOW_GATE (zero|hold|cohort_mean), PA_BANK_SIZE (0), PA_DISPLACEMENT (1 to also write
+# one-step IG), PA_METHOD (integrated_gradients | gradient_shap), PA_SHAP_{SAMPLES,DRAW,SEED} (random, 0; the
+# sample count and the donor gate default to engine/explain/attribution_config.py),
 # PA_N_STEPS (200; a value other than 200 gets its own directory and job name), PA_JOB_SUFFIX (appended to the
 # job name only: two runs that differ solely by model — a different PA_MODELS and PA_ATTR_OUT — would otherwise
 # share a name, and live() refuses the second as a duplicate of the first).
@@ -59,12 +60,19 @@ CPU_FLAGS=(--account="${BACPREDICT_CPU_ACCOUNT:-FLOTO-PROJECT-K-SL2-CPU}" ${CPU_
 SHARDS=${PA_ATTR_SHARDS:-10}
 NUNA=${PA_NUNA:-$ROOT/processed/paeruginosa_cabbage_v2/nuna/nuna_assignments_L7n00.parquet}
 SPLIT_DIR=${PA_SPLIT_DIR:-$ROOT/processed/cross_species_psaonly_v2/splits}
-MIN_DONORS=${PA_MIN_DONORS:-20} BELOW_GATE=${PA_BELOW_GATE:-zero} BANK_SIZE=${PA_BANK_SIZE:-0}
+BELOW_GATE=${PA_BELOW_GATE:-zero} BANK_SIZE=${PA_BANK_SIZE:-0}
 METHOD=${PA_METHOD:-integrated_gradients} N_STEPS=${PA_N_STEPS:-200}
 DRUGS=(amikacin tobramycin ciprofloxacin meropenem imipenem piperacillin-tazobactam ceftazidime cefepime)
 TASK=src/bacpredict/apps/pa/scripts/pa_attribution_task.sh
 REPO=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 cd "$REPO"
+
+cfg() {  # one threshold from engine/explain/attribution_config.py, so no gate is written twice
+    PYTHONPATH=$REPO/src "$REPO/.venv/bin/python" -I -c \
+        "import bacpredict.engine.explain.attribution_config as c; print(c.$1)"
+}
+MIN_DONORS=${PA_MIN_DONORS:-$(cfg SUBSTITUTION_GATE_MIN_DONORS)}
+SHAP_SAMPLES=${PA_SHAP_SAMPLES:-$(cfg DONOR_BANK_SIZE)}
 
 pinned() {  # the checkout a task runs from: ARRAY_REPO, clean, with this driver's task script
     local ar=${ARRAY_REPO:?set ARRAY_REPO to a detached worktree at the SHA to run}
@@ -98,7 +106,7 @@ common() {  # the exports every task gets: the checkout, its SHA, the store, the
             # unless the stage sets them, so nothing exported in the login shell leaks into a run
     printf 'ALL,REPO=%s,EXPECT_SHA=%s,ESM=%s,PARQ=%s,BASELINE=%s,LIMIT=,N_SHARDS=,NUNA=%s,MIN_DONORS=%s,%s' \
         "$1" "$(git -C "$1" rev-parse HEAD)" "$ESM" "$PARQ" "$BASELINE" "$NUNA" "$MIN_DONORS" \
-        "BELOW_GATE=$BELOW_GATE,BANK_SIZE=$BANK_SIZE,NODE_BASELINE=${PA_NODE_BASELINE:-},DISPLACEMENT=${PA_DISPLACEMENT:-0},METHOD=$METHOD,N_STEPS=$N_STEPS,SHAP_SAMPLES=${PA_SHAP_SAMPLES:-20},SHAP_DRAW=${PA_SHAP_DRAW:-random},SHAP_SEED=${PA_SHAP_SEED:-0}"
+        "BELOW_GATE=$BELOW_GATE,BANK_SIZE=$BANK_SIZE,NODE_BASELINE=${PA_NODE_BASELINE:-},DISPLACEMENT=${PA_DISPLACEMENT:-0},METHOD=$METHOD,N_STEPS=$N_STEPS,SHAP_SAMPLES=$SHAP_SAMPLES,SHAP_DRAW=${PA_SHAP_DRAW:-random},SHAP_SEED=${PA_SHAP_SEED:-0}"
 }
 need_baseline() {  # a per-slot run needs the cohort-mean baseline only as the below-gate fallback
     if [[ -n ${PA_NODE_BASELINE:-} ]]; then
@@ -124,7 +132,7 @@ run_tag() {  # one directory per set of scores. Two below-gate rules write the s
              # columns and differ only in a metadata cell, so sharing a directory would let one silently
              # overwrite the other and leave no way to compare them.
     local tag=ig_fp32
-    if [[ $METHOD == gradient_shap ]]; then tag="shap${PA_SHAP_SAMPLES:-20}_${PA_SHAP_DRAW:-random}_fp32"; fi
+    if [[ $METHOD == gradient_shap ]]; then tag="shap${SHAP_SAMPLES}_${PA_SHAP_DRAW:-random}_fp32"; fi
     if [[ -n ${PA_NODE_BASELINE:-} ]]; then tag="${tag}_node_${BELOW_GATE}"; fi
     if [[ $METHOD != gradient_shap && $N_STEPS != 200 ]]; then tag="${tag}_s${N_STEPS}"; fi
     echo "$tag"
