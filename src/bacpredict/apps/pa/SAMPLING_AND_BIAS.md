@@ -24,10 +24,11 @@ meropenem inside its own within-ST null. Very little near-clone signal is left (
 
 **Two — an ST bias remains, and thinning reduces its severity.** A bare ST number still scores **0.607–0.716**,
 because sequence types genuinely differ in how resistant they are and nothing in the thinning is aimed at that.
-But the differences narrow: each ST's rate moves towards the cohort's, with a least-squares slope of the rate
-after thinning on the rate before of **0.85–0.92**, and the share of genomes sitting in an ST that is at least
-90:10 one way falls by about a third — 36.3 % → 25.4 % for ciprofloxacin, 30.0 % → 25.2 % for tobramycin (§4,
-Figure 3).
+But the differences narrow: each ST's rate is pulled **8–15 % of the way** towards an even split, and the
+share of genomes sitting in an ST that is at least 90:10 one way falls by about a third — 36.3 % → 25.4 % for
+ciprofloxacin, 30.0 % → 25.2 % for tobramycin. Against the right comparison — a random subsample of the same
+per-ST sizes, since thinning keeps the same number of genomes and differs only in *choosing* them — thinning
+leaves **0.85–0.92** of the spread of ST rates and **0.67–0.84** of the extreme mass (§4, Figure 3).
 
 **Three — the models are doing far more work than either shortcut.** Scored on exactly the same held-out
 genomes, the k 6 fine-tunes read **0.759–0.881** AUROC:
@@ -77,7 +78,7 @@ Artifacts, all under `$AMR/processed/`:
 | what | where |
 |---|---|
 | composition tables | `psa_sampling_bias/composition/{by_species,by_st,st_summary,tier_deltas}.csv` |
-| the figures of §4 | `src/bacpredict/visualisations/pa/sampling_and_bias/` — three PNGs, and `st_size_vs_resistance_points.csv` and `st_resistance_change_points.csv`, the points drawn |
+| the figures of §4 | `src/bacpredict/visualisations/pa/sampling_and_bias/` — three PNGs, `st_size_vs_resistance_points.csv` and `st_resistance_change_points.csv` (the points drawn), and `st_resistance_change_null.csv` (Figure 3's subsample null) |
 | the k 6 models | `thinned_random_holdout/psaonly/readout_{binary,censored_interval}.csv` — not produced here; read for §6 |
 | species-only AUROC | `psa_sampling_bias/species_only_auroc.csv` |
 | lookup baselines | `psa_sampling_bias/lookups/all_lookup_summary.csv`, `*_shuffle_draws.csv` |
@@ -333,46 +334,83 @@ cloud at the left is not, and neither are its changes under thinning.
 
 ### Figure 3 — what thinning does to each ST's resistance rate
 
-![PsA: what k 6 thinning does to each ST's resistance rate, one panel per drug](../../visualisations/pa/sampling_and_bias/st_resistance_change_3_bland_altman.png)
+![PsA: what k 6 thinning does to each ST's resistance rate, one panel per drug](../../visualisations/pa/sampling_and_bias/st_resistance_change_3.png)
 
-A Bland-Altman of the change. Each blue point is one ST that held more than 10 labelled genomes **before**
-thinning, placed at the mean of its two resistance rates (x) and the change between them, after minus before
-(y). Marker area is how many genomes it held before. Membership is fixed before thinning and tracked through,
-so every ST of Figure 1 is here even when it fell below the threshold afterwards, and the orange point pools
-exactly the same small STs on both sides — unlike the orange point of Figures 1 and 2, whose membership is set
-within each figure. Plotting the change against the **mean** of the two rates rather than against the rate
-before is the Bland-Altman convention, and it earns its place here: a change plotted against its own starting
-value tilts downwards even when nothing systematic has happened.
+Each blue point is one ST that held more than 10 labelled genomes **before** thinning, placed at its
+resistance rate before thinning (x) against the change, after minus before (y). Marker area is how many
+genomes it held before. Membership is fixed before thinning and tracked through, so every ST of Figure 1 is
+here even when it fell below the threshold afterwards, and the orange point pools exactly the same small STs
+on both sides — unlike the orange point of Figures 1 and 2, whose membership is set within each figure.
 
-| drug | STs drawn | fit of the change on the mean rate | after-on-before slope | spread of ST %R, sd | genomes in an ST at least 90:10 one way |
+**The slope of the fit is the shrinkage, read off directly.** `change = m · before + c` is the same statement
+as `after = (1 + m) · before + c`, so an ST is pulled |m| of the way from wherever it sat towards the fit's
+fixed point, `−c / m`. Plotting the change against the rate **before** is what makes that reading available.
+The Bland-Altman convention of putting the *mean* of the two rates on the x-axis answers a different question —
+do two interchangeable measurements of one quantity agree? — and mixes the two values on one axis. Here
+`before` is not another measurement of the same thing but the reference thinning acted on: a census of that
+ST, not a sample of it. The artefact that convention guards against, a change tilting against its own starting
+value when nothing has happened, is measured below rather than assumed away, and it is not there.
+
+| drug | STs drawn | shrinkage, the fit's slope | pulled towards | spread of ST %R, sd | genomes in an ST at least 90:10 one way |
 |---|---:|---:|---:|---:|---:|
-| ciprofloxacin | 88 | **−0.12** pp per %R | **0.85** | 26.4 → 23.5 | **36.3 % → 25.4 %** |
-| ceftazidime | 92 | −0.07 | 0.87 | 25.9 → 24.1 | 8.6 % → 5.5 % |
-| meropenem | 95 | −0.10 | 0.86 | 27.1 → 24.7 | 13.8 % → 11.0 % |
-| tobramycin | 77 | −0.05 | 0.92 | 29.6 → 28.3 | 30.0 % → 25.2 % |
+| ciprofloxacin | 88 | **−0.153** | 63.0 %R | 26.4 → 23.5 | **36.3 % → 25.4 %** |
+| ceftazidime | 92 | −0.135 | 60.6 %R | 25.9 → 24.1 | 8.6 % → 5.5 % |
+| meropenem | 95 | −0.143 | 56.6 %R | 27.1 → 24.7 | 13.8 % → 11.0 % |
+| tobramycin | 77 | −0.083 | 53.0 %R | 29.6 → 28.3 | 30.0 % → 25.2 % |
 
-*Descriptive statistics of the figure, not tests. Over the STs drawn, unweighted. The last column is the share
-of those STs' genomes, not of all PsA genomes. `st_resistance_change_points.csv`.*
+*Descriptive statistics of the figure. Over the STs drawn, unweighted. The last column is the share of those
+STs' genomes, not of all PsA genomes. The same fit read the other way round — after on before, `1 + m` — is
+0.847, 0.865, 0.857 and 0.917, which is the form the shrinkage is usually quoted in.
+`st_resistance_change_points.csv`.*
 
-**Every panel tilts the same way.** An ST ten points more resistant than another changes 0.5 to 1.2 points
-further downwards, drug depending. Read as a fit of after on before, the slope is **0.85–0.92**: each ST is
-pulled **8–15 % of the way in** from wherever it sat — ciprofloxacin 15 %, ceftazidime 14 %, meropenem 14 %,
-tobramycin 8 %. The point it is pulled towards, where that fit crosses the identity line, is 63.0, 60.6, 56.6
-and 53.0 %R in the same order: an even split, near enough, which for ciprofloxacin is also the cohort's own
-rate of 62.2 % and for the other three sits above it. The spread of per-ST rates narrows with it, by 5–11 % of its standard deviation, and the
-share of these STs' genomes sitting in one that is at least 90:10 one way falls from 36.3 % to 25.4 %
-(ciprofloxacin), 13.8 % to 11.0 % (meropenem) and 30.0 % to 25.2 % (tobramycin). Ceftazidime starts with few
-such genomes — 8.6 % — and ends with 5.5 %.
+**Every panel tilts the same way.** Each ST is pulled **8–15 % of the way in** from wherever it sat:
+ciprofloxacin 15 %, meropenem 14 %, ceftazidime 14 %, tobramycin 8 %. The point it is pulled towards sits near
+an even split in every drug — 63.0, 60.6, 56.6 and 53.0 %R. For ciprofloxacin that is also the cohort's own
+rate (62.2 %); for the other three it sits above it, so for most STs "inwards" is upwards. The mean change is
+indeed positive in every panel, +1.0 to +2.6 points, and 61–69 % of the STs drawn sit below their cohort's
+overall rate. The spread of per-ST rates narrows with it, and the share of these STs' genomes sitting in an ST
+at least 90:10 one way falls from 36.3 % to 25.4 % for ciprofloxacin (20 → 11 STs, 1,738 → 654 genomes), 13.8 %
+to 11.0 % for meropenem and 30.0 % to 25.2 % for tobramycin. Ceftazidime starts with few such genomes, 8.6 %,
+and ends with 5.5 %.
 
-**This is not what a subsample would do on its own.** Drawing a random subsample of each ST leaves that ST's
-observed resistance rate unbiased: the expected rate after is exactly the rate before, so the expected
-after-on-before slope is **1.00**, however small the subsample and however noisy each estimate becomes. A slope
-of 0.85 is therefore a statement about which genomes thinning chooses, not about how many it keeps. The
-mechanism is visible in the rule: thinning keeps one genome per cluster and forbids a cluster from straddling
-an R/S boundary, so a clonal expansion that is uniformly one call collapses to a single genome while an ST's
-diverse minority survives genome for genome. The minority call gains weight inside its own ST. The mean change
-is also positive in every panel — +1.0 to +2.6 points — and that is consistent: 61–69 % of the STs drawn sit
-below their cohort's rate, so for most of them "inwards" is upwards.
+#### What chance alone would have done — the subsample null, and the ratio
+
+Thinning keeps a fixed number of genomes per ST; the only thing it does differently from chance is **choose**
+them. So the null is a random subsample of each ST down to exactly the size thinning left it, drawn 2,000
+times per drug, with the figure's statistics recomputed on each draw. The draw is at genome level, which for
+counts is a hypergeometric variate, so nothing is modelled and no genome-level data is needed.
+
+| drug | shrinkage, observed | shrinkage by chance (mean, 95 % of draws) | spread after ÷ chance | extreme share after ÷ chance |
+|---|---:|---:|---:|---:|
+| ciprofloxacin | **−0.153** | +0.001 (−0.053 to +0.056) | **0.846** | **0.782** |
+| ceftazidime | −0.135 | −0.001 (−0.056 to +0.053) | 0.873 | 0.666 |
+| meropenem | −0.143 | +0.000 (−0.057 to +0.058) | 0.860 | 0.835 |
+| tobramycin | −0.083 | +0.000 (−0.065 to +0.060) | 0.916 | 0.826 |
+
+*`st_resistance_change_null.csv`, 2,000 draws, seed 0. The last two columns are the observed value divided by
+the null's mean: how much of each statistic k 6 thinning leaves, relative to drawing the same number of
+genomes at random. No ratio is written for the shrinkage, because a ratio to an expectation of zero is noise.*
+
+**None of the narrowing is a subsampling artefact.** A random subsample leaves each ST's rate unbiased — the
+expected rate after is exactly the rate before — so the expected shrinkage is **zero**, however small the
+subsample and however noisy each estimate becomes. The measured null bears that out: ±0.06 of noise around
+zero in every drug. Every observed slope falls outside that band, ciprofloxacin by some way (−0.153 against a
+lower limit of −0.053) but **tobramycin only just** (−0.083 against −0.065).
+
+**As a ratio: thinning leaves 0.85–0.92 of the spread, and 0.67–0.84 of the extreme mass, that chance would
+have left.** Those are the magnitudes the selection rule buys over the same number of genomes drawn at random
+— which is the comparison that matters, because part of the raw before-to-after narrowing is simply a smaller
+sample. Measured the raw way, ciprofloxacin's spread falls from 26.4 to 23.5; but noise alone would have
+pushed it **up** to 27.8, so against chance the narrowing is 4.3 points of standard deviation rather than 2.9.
+
+The spread ratio and the slope agree to within 0.01 in three drugs of four (0.846 against 0.847, 0.860 against
+0.857, 0.916 against 0.917; ceftazidime 0.873 against 0.865). Those are different arithmetic on the same
+points — a fitted slope and a ratio of two standard deviations — so the agreement says the narrowing is a
+clean contraction of the scale, with no extra scatter beyond the subsampling the null already holds.
+
+**The mechanism is visible in the rule.** Thinning keeps one genome per cluster and forbids a cluster from
+straddling an R/S boundary, so a clonal expansion that is uniformly one call collapses to a single genome
+while an ST's diverse minority survives genome for genome. The minority call gains weight inside its own ST.
 
 **What it does not do is empty the extremes.** The *count* of STs at exactly 0 or 100 %R goes up, not down —
 4 → 5 for ciprofloxacin, 6 → 7 for ceftazidime, 7 → 7 for meropenem, 15 → 17 for tobramycin — while the genomes
@@ -563,8 +601,8 @@ genome from 0.1009 to 0.1275 (ciprofloxacin), 0.0963 to 0.1213 (ceftazidime), 0.
 the lookup's AUROC follows.
 
 **What it does not do is reset what the STs are made of.** §4 measured that directly: a typical ST keeps half
-its genomes and its resistance rate moves by about four points, systematically inwards but not far (Figure 3,
-after-on-before slope 0.85–0.92). So the ST-label baseline has much the same table to read from after thinning
+its genomes and its resistance rate moves by about four points, systematically inwards but not far (Figure 3:
+each ST pulled 8–15 % of the way in). So the ST-label baseline has much the same table to read from after thinning
 as before, and keeps most of its score. Nothing in the thinning is aimed at an ST's composition, and this is
 what that costs.
 
@@ -893,6 +931,15 @@ over the training split alone — so the points are different numbers over diffe
 table inherit that status exactly**: they are a pairing of the same `by_st.csv` rows, drawn by a module with
 its own unit tests but not recomputed from the raw split tables by anyone else.
 
+- *Figure 3's statistics are the exception, and they were recomputed.* A second implementation that imports
+  nothing from the plotting module — the paired counts rebuilt from `by_st.csv` with `csv` and a `defaultdict`,
+  the slope a hand-rolled OLS rather than `polyfit`, and the null an explicit genome-level permutation per ST
+  rather than a hypergeometric variate — returned the same four shrinkage slopes (−0.1529, −0.1349, −0.1430,
+  −0.0830), the same four spreads after thinning (23.5094, 24.1086, 24.6617, 28.2533), the same four extreme
+  shares (25.4475, 5.4870, 11.0299, 25.1998) and null means and ratios agreeing to Monte-Carlo noise
+  (0.846/0.873/0.859/0.916 and 0.785/0.662/0.835/0.829). That checks the arithmetic on top of `by_st.csv`;
+  it does not check `by_st.csv`'s own `validate` and `holdout_thinned` rows, which is the gap below.
+
 - *What was checked, on the earlier figures.* A verifier recomputed the ciprofloxacin STs of more than 50
   **training** genomes from the two raw ciprofloxacin split tables, values withheld and the derived composition
   artifacts off-limits, by two implementations (pandas and a separate awk pass) that agreed exactly: fifteen
@@ -937,9 +984,10 @@ throughout — 0.415–0.449 after thinning (§7). **Very little near-clone sign
 **An ST bias remains, and it is less severe than it was.** A bare `st_key` still scores **0.607–0.716** (§5),
 and it should: STs genuinely differ in how resistant they are, those differences have different drivers, and
 nothing in the thinning is aimed at them. What thinning does do is pull them in. Figure 3 shows it in every
-panel — the after-on-before slope is **0.85–0.92**, so each ST is pulled 8–15 % of the way in from wherever it
-sat, the spread of per-ST rates narrows by 5–11 % of its standard deviation, and the share of genomes
-sitting in an ST that is at least 90:10 one way falls by about a third (36.3 % → 25.4 % for ciprofloxacin). The
+panel — each ST is pulled **8–15 % of the way in** from wherever it sat, and against a random subsample of
+the same per-ST sizes thinning leaves 0.85–0.92 of the spread of per-ST rates and 0.67–0.84 of the extreme
+mass; the share of genomes sitting in an ST that is at least 90:10 one way falls by about a third
+(36.3 % → 25.4 % for ciprofloxacin). The
 ST-label AUROC falls with it, by 0.034–0.062 (§6). That is the whole of the residual bias this document can
 find, and it is bounded: **0.607–0.716, against 0.654–0.754 with an unthinned training set on the very same
 genomes** — and 0.711–0.816 on the comparison that was quoted first, unthinned training set on the whole test
@@ -976,16 +1024,16 @@ one of them would still be carrying the other.
    to read the headline above: if the ST label is partly a determinant label, then "the sketch adds nothing
    beyond ST" is a statement about what a *k*-mer distance can see, not a verdict on the cohort.
 
-2. **The ST label's fall of 0.034–0.062 is part real narrowing and part estimation noise, and Figure 3
-   separates them only partly.** The real part is visible: an after-on-before slope of 0.85–0.92 is not
-   something a subsample produces, since subsampling leaves each ST's rate unbiased and would give 1.00 in
-   expectation (§4). The noisy part is visible too: the number of thinned-test genomes whose ST the training
-   set has never seen rises from 91 to 126 for ciprofloxacin, each falling back to the base rate, and the STs
-   that end at exactly 0 or 100 %R after thinning are mostly handfuls of 6–8 genomes. **The experiment that
-   would split them is a random subsample of the unthinned training set to the same per-ST sizes**, which
-   would give the slope and the spread under noise alone. It is an extra test and I have not run it — say if
-   it is worth it, since it is the one number that would let us claim the narrowing quantitatively rather
-   than directionally.
+2. **The ST label's fall of 0.034–0.062 is part real narrowing and part estimation noise, and the subsample
+   null now separates most of them.** The real part is measured: a random subsample of the same per-ST sizes
+   gives a shrinkage of 0.00 ± 0.06, and every observed slope falls outside that band, so the narrowing is
+   about *which* genomes thinning keeps, not how many. As a magnitude, thinning leaves 0.85–0.92 of the
+   spread and 0.67–0.84 of the extreme mass that chance would have left (§4). The noisy part is still there
+   and the null does not remove it: the number of thinned-test genomes whose ST the training set has never
+   seen rises from 91 to 126 for ciprofloxacin, each falling back to the base rate, and the STs that end at
+   exactly 0 or 100 %R after thinning are mostly handfuls of 6–8 genomes. **Tobramycin is the weak case** —
+   its slope of −0.083 clears a null limit of −0.065 only just, and it is also the drug whose ST label falls
+   least.
 
 3. **Cross-ST AUROC below 0.5 after thinning may be anti-correlation, not noise.** Four drugs, all
    below chance and further below it on the thinned test set (**0.415–0.449**), each on 123–158 genomes. If a
@@ -1005,8 +1053,6 @@ one of them would still be carrying the other.
 - **Whether the three-number lead is the argument**, so the condensed report and the slides are built on
   *thinning works · a bounded ST bias remains · the models clear it by 0.14–0.19* and the rest becomes
   supporting detail.
-- **Whether to run the matched random-subsample null behind hypothesis 2** — the one test that would turn
-  Figure 3's narrowing from a direction into a magnitude.
 - **Whether hypothesis 3 is worth pursuing** — and if so, whether as a question about population structure
   or about determinants.
 - **Whether the ST-label baseline should be reported as a shortcut to remove or as a ceiling to
@@ -1035,7 +1081,8 @@ one of them would still be carrying the other.
   drawn; Figures 1 and 2 apply it within each figure.
 - **The model AUROCs of §6 are quoted, not computed here** (§11). What was checked is that they are scored on
   the same genomes, with the same labels, as the lookups beside them.
-- **Figure 3's slope is a least-squares description, not a test.** No interval is attached to it, and the
-  matched-subsample null that would give it one has not been run.
+- **Figure 3's slope is a least-squares description, not a test.** The subsample null beside it says what
+  chance would have done with the same per-ST sizes; it is not a confidence interval on the slope itself, and
+  no significance test has been run on the gap between the two.
 - **γ is 0.70**, read from the thinned lists' own filenames, not 0.80. γ was separately shown inert between
   0.80, 0.85 and 0.90 (§3.11), so this is a correction to the record rather than to the result.

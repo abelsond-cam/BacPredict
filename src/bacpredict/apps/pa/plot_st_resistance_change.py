@@ -1,14 +1,20 @@
-r"""Bland-Altman of what thinning does to each PsA sequence type's resistance rate.
+r"""What k 6 thinning does to each PsA sequence type's resistance rate.
 
 One panel per drug. Each blue point is one ST that held more than ``--min-samples`` labelled genomes
-**before** thinning: its x is the mean of its resistance rate before and after, its y is the change,
-after minus before, in percentage points. Membership is fixed before thinning and tracked through, so
-the two rates describe the same ST and the orange point — every ST too small to draw, pooled — is the
-same set of STs on both sides. Genomes the MLST scheme could not type are not an ST and are excluded.
+**before** thinning: its x is its resistance rate before thinning, its y is the change, after minus
+before, in percentage points. Membership is fixed before thinning and tracked through, so the two
+rates describe the same ST and the orange point — every ST too small to draw, pooled — is the same
+set of STs on both sides. Genomes the MLST scheme could not type are not an ST and are excluded.
 
-The Bland-Altman convention of plotting the change against the **mean** of the two rates, rather than
-against the rate before, is what makes the tilt readable: plotting a change against its own starting
-value tilts downwards even when nothing systematic has happened.
+**The slope of that fit is the shrinkage.** ``change = m·before + c`` is the same statement as
+``after = (1 + m)·before + c``, so an ST is pulled ``|m|`` of the way from where it sat towards the
+fit's fixed point ``-c/m``. Plotting the change against the rate **before** is what makes that
+reading possible; the Bland-Altman convention of using the mean of the two rates instead answers a
+different question (do two interchangeable measurements agree?) and mixes the two values on the axis.
+Here ``before`` is not a measurement of the same thing but the reference the thinning acted on — a
+census of that ST, not a sample of it — and under a *random* subsample of the same per-ST sizes the
+expected slope is exactly 0, whatever the sizes. ``--null-draws`` measures that by drawing the
+subsample, so the claim is checked rather than asserted.
 
 Reads ``by_st.csv`` as written by :mod:`bacpredict.engine.splits.split_composition` and nothing else.
 
@@ -54,7 +60,10 @@ EXTREME_PCT = 90.0
 _HALO = {"facecolor": SURFACE, "edgecolor": "none", "alpha": 0.82, "pad": 1.6}
 CHANGE_COLUMNS = [
     "drug", "kind", "st_key", "n_sts_pooled",
-    "n_before", "n_R_before", "pct_R_before", "n_after", "n_R_after", "pct_R_after", "mean_pct_R", "change_pp",
+    "n_before", "n_R_before", "pct_R_before", "n_after", "n_R_after", "pct_R_after", "change_pp",
+]  # fmt: skip
+NULL_COLUMNS = [
+    "drug", "statistic", "observed", "null_mean", "null_lo", "null_hi", "null_sd", "ratio", "draws",
 ]  # fmt: skip
 
 
@@ -86,7 +95,6 @@ def pair_one_drug(by_st: pd.DataFrame, drug: str, before: tuple[str, list[str]],
     for side in ("before", "after"):
         n = out["n_" + side].replace(0, np.nan)
         out["pct_R_" + side] = 100.0 * out["n_R_" + side] / n
-    out["mean_pct_R"] = (out["pct_R_before"] + out["pct_R_after"]) / 2.0
     out["change_pp"] = out["pct_R_after"] - out["pct_R_before"]
     out.insert(0, "drug", drug)
     return out[CHANGE_COLUMNS]
@@ -107,32 +115,82 @@ def build_changes(by_st: pd.DataFrame, before: tuple[str, list[str]], after: tup
     return pd.concat(parts, ignore_index=True)
 
 
-def summarise(pts: pd.DataFrame) -> dict:
-    """The numbers written into one panel: the drawn STs' bias and limits, the shrinkage, the extremes.
+def _extreme(pct: np.ndarray, n: np.ndarray) -> tuple[int, int, float]:
+    """STs at least ``EXTREME_PCT``:100-``EXTREME_PCT`` one way, the genomes in them, and their share."""
+    hit = (pct >= EXTREME_PCT) | (pct <= 100 - EXTREME_PCT)
+    return int(hit.sum()), int(n[hit].sum()), float(100.0 * n[hit].sum() / n.sum())
 
-    ``slope`` is the least-squares slope of the rate after thinning on the rate before, over the drawn
-    STs — a description of how far each ST moved towards the middle, not a test. 1.00 would be no
-    movement; under a *random* subsample of the same sizes its expectation is also 1.00, because
-    subsampling leaves each ST's rate unbiased.
+
+def summarise(pts: pd.DataFrame) -> dict:
+    """The numbers written into one panel: the shrinkage the fit measures, and what it did to the extremes.
+
+    ``shrinkage`` is the least-squares fit of the change on the rate **before** thinning, over the drawn
+    STs, as ``(slope, intercept)``. Its slope is the fraction of the way each ST is pulled towards the
+    fit's ``fixed_point``; 0 would be no movement, and under a random subsample of the same per-ST sizes
+    its expectation is 0 however small the sizes (see :func:`subsample_null`). ``slope_after_on_before``
+    is the same fit read the other way, ``1 + slope``, and is reported because it is the form the
+    shrinkage is usually quoted in.
     """
     st = pts[(pts["kind"] == "st") & pts["change_pp"].notna()]
-    ext = {}
-    for side in ("before", "after"):
-        p, n = st["pct_R_" + side], st["n_" + side]
-        hit = (p >= EXTREME_PCT) | (p <= 100 - EXTREME_PCT)
-        ext[side] = (int(hit.sum()), int(n[hit].sum()), 100.0 * n[hit].sum() / n.sum())
+    m, c = (float(v) for v in np.polyfit(st["pct_R_before"], st["change_pp"], 1))
     return {
         "n_st": len(st),
         "n_lost": int((pts["kind"] == "st").sum()) - len(st),
         "bias": float(st["change_pp"].mean()),
         "sd": float(st["change_pp"].std(ddof=1)),
-        "slope": float(np.polyfit(st["pct_R_before"], st["pct_R_after"], 1)[0]),
-        "tilt": tuple(float(v) for v in np.polyfit(st["mean_pct_R"], st["change_pp"], 1)),
+        "shrinkage": (m, c),
+        "slope_after_on_before": 1.0 + m,
+        "fixed_point": float(-c / m) if m else float("nan"),
         "sd_before": float(st["pct_R_before"].std(ddof=1)),
         "sd_after": float(st["pct_R_after"].std(ddof=1)),
-        "extreme_before": ext["before"],
-        "extreme_after": ext["after"],
+        "extreme_before": _extreme(st["pct_R_before"].to_numpy(), st["n_before"].to_numpy()),
+        "extreme_after": _extreme(st["pct_R_after"].to_numpy(), st["n_after"].to_numpy()),
     }
+
+
+def subsample_null(pts: pd.DataFrame, *, draws: int, seed: int = 0) -> pd.DataFrame:
+    """What a *random* subsample of the same per-ST sizes does to the panel's statistics.
+
+    For each drawn ST, take its ``n_after`` genomes uniformly at random from the ``n_before`` it held,
+    of which ``n_R_before`` were resistant — a hypergeometric draw, which is exactly a random subsample
+    of that ST and needs no genome-level data. Thinning keeps the same number of genomes per ST; the
+    only thing it does differently is *choose* them, so this isolates that choice.
+
+    Each draw's statistics are recomputed over the same STs the panel draws, so the null and the
+    observed value are the same arithmetic on different genomes.
+    """
+    st = pts[(pts["kind"] == "st") & pts["change_pp"].notna()]
+    before, n_b, n_R, n_a = (st[c].to_numpy(dtype=float) for c in ("pct_R_before", "n_before", "n_R_before", "n_after"))
+    rng = np.random.default_rng(seed)
+    kept_R = rng.hypergeometric(n_R.astype(int), (n_b - n_R).astype(int), n_a.astype(int), size=(draws, len(st)))
+    after = 100.0 * kept_R / n_a
+    change = after - before
+    xc = before - before.mean()
+    slope = (change - change.mean(axis=1, keepdims=True)) @ xc / (xc @ xc)
+    rows = [
+        ("shrinkage slope", float(np.polyfit(before, st["change_pp"].to_numpy(), 1)[0]), slope),
+        ("sd of ST %R after", float(st["pct_R_after"].std(ddof=1)), after.std(axis=1, ddof=1)),
+        ("extreme-ST genome share after, %", _extreme(st["pct_R_after"].to_numpy(), n_a)[2],
+         np.array([_extreme(a, n_a)[2] for a in after])),
+    ]  # fmt: skip
+    out = []
+    for name, obs, d in rows:
+        mean, sd = float(d.mean()), float(d.std(ddof=1))
+        out.append({
+            "drug": pts["drug"].iloc[0], "statistic": name, "observed": obs, "null_mean": mean,
+            "null_lo": float(np.percentile(d, 2.5)), "null_hi": float(np.percentile(d, 97.5)), "null_sd": sd,
+            # A ratio to an expectation this noise could have produced says nothing, so it is not written.
+            "ratio": obs / mean if abs(mean) > sd else float("nan"), "draws": draws,
+        })  # fmt: skip
+    return pd.DataFrame(out)[NULL_COLUMNS]
+
+
+def build_null(changes: pd.DataFrame, *, draws: int, seed: int = 0) -> pd.DataFrame:
+    """The subsample null for every drug, one block each."""
+    return pd.concat(
+        [subsample_null(changes[changes["drug"] == d], draws=draws, seed=seed + i) for i, d in enumerate(DRUGS)],
+        ignore_index=True,
+    )
 
 
 def _sizes(n: pd.Series, n_max: float, *, lo: float = 16.0, hi: float = 150.0) -> np.ndarray:
@@ -143,7 +201,7 @@ def _sizes(n: pd.Series, n_max: float, *, lo: float = 16.0, hi: float = 150.0) -
 
 def draw_figure(changes: pd.DataFrame, *, title: str, subtitle: str, min_samples: int, label_top: int,
                 out_png: Path) -> dict[str, dict]:  # fmt: skip
-    """Draw the four-panel Bland-Altman and return the per-drug summary written into it."""
+    """Draw the four panels of change against rate-before, and return the summary written into them."""
     fig, axes = plt.subplots(2, 2, figsize=(11.0, 8.6), sharex=True, sharey=True, facecolor=SURFACE)
     span = float(np.nanmax(np.abs(changes["change_pp"]))) * 1.12
     n_max = float(changes["n_before"].max())
@@ -170,20 +228,18 @@ def draw_figure(changes: pd.DataFrame, *, title: str, subtitle: str, min_samples
             ax.axvspan(x0, x1, color=GRID, alpha=0.55, zorder=0)
         ax.axhline(0, color=INK_SOFT, linewidth=1.0, zorder=1)
         ax.axhline(s["bias"], color=INK_SOFT, linewidth=0.9, linestyle=(0, (4, 3)), zorder=1)
-        for k in (-1.96, 1.96):
-            ax.axhline(s["bias"] + k * s["sd"], color=INK_SOFT, linewidth=0.8, linestyle=(0, (1, 3)), alpha=0.5,
-                       zorder=1)  # fmt: skip
         bias = ax.text(106, s["bias"] + span * 0.02, f"mean {s['bias']:+.1f} pp", ha="right", va="bottom",
                        fontsize=8, color=INK_SOFT, bbox=_HALO, zorder=5)  # fmt: skip
-        m, c = s["tilt"]
+        m, c = s["shrinkage"]
         xs = np.array([0.0, 100.0])
         ax.plot(xs, m * xs + c, color=INK, linewidth=1.6, zorder=2)
-        tilt = ax.text(0, c + span * 0.045, f"{m:+.2f} pp per % resistant", ha="left", va="bottom",
-                       fontsize=8, color=INK, bbox=_HALO, zorder=5)  # fmt: skip
+        tilt = ax.text(1, m + c + span * 0.05, f"slope {m:+.2f}: pulled {abs(m) * 100:.0f} % of the way "
+                       f"towards {s['fixed_point']:.0f} %R", ha="left", va="bottom", fontsize=8, color=INK,
+                       bbox=_HALO, zorder=5)  # fmt: skip
 
-        ax.scatter(st["mean_pct_R"], st["change_pp"], s=_sizes(st["n_before"], n_max), color=BLUE,
+        ax.scatter(st["pct_R_before"], st["change_pp"], s=_sizes(st["n_before"], n_max), color=BLUE,
                    edgecolor=SURFACE, linewidth=0.9, zorder=3)  # fmt: skip
-        ax.scatter([other["mean_pct_R"]], [other["change_pp"]], s=_sizes(pd.Series([other["n_before"]]), n_max),
+        ax.scatter([other["pct_R_before"]], [other["change_pp"]], s=_sizes(pd.Series([other["n_before"]]), n_max),
                    color=ORANGE, edgecolor=SURFACE, linewidth=1.2, zorder=4)  # fmt: skip
         note = ax.text(
             -1, -span * 0.955,
@@ -192,18 +248,17 @@ def draw_figure(changes: pd.DataFrame, *, title: str, subtitle: str, min_samples
             ha="left", va="bottom", fontsize=8, color=INK_SOFT,
         )  # fmt: skip
 
-        eb, ea = s["extreme_before"], s["extreme_after"]
         ax.set_title(drug, loc="left", fontsize=11.5, color=INK, fontweight="bold", pad=8)
         ax.set_title(
-            f"{s['n_st']} STs above {min_samples} genomes before · after-on-before slope {s['slope']:.2f}\n"
+            f"{s['n_st']} STs above {min_samples} genomes before\n"
             f"genomes in an ST at least {EXTREME_PCT:.0f}:{100 - EXTREME_PCT:.0f} one way: "
-            f"{eb[2]:.1f} % → {ea[2]:.1f} %",
+            f"{s['extreme_before'][2]:.1f} % → {s['extreme_after'][2]:.1f} %",
             loc="right", fontsize=8, color=INK_SOFT, pad=6,
         )  # fmt: skip
         panels.append((ax, st, [bias, note, tilt]))
 
     for ax in axes[1]:
-        ax.set_xlabel("mean of the ST's resistance rate before and after thinning, %", fontsize=9.5, color=INK)
+        ax.set_xlabel("the ST's resistance rate before thinning, %", fontsize=9.5, color=INK)
     for ax in axes[:, 0]:
         ax.set_ylabel("change in the ST's resistance rate,\nafter − before, percentage points",
                       fontsize=9.5, color=INK)  # fmt: skip
@@ -219,8 +274,8 @@ def draw_figure(changes: pd.DataFrame, *, title: str, subtitle: str, min_samples
                bbox_to_anchor=(0.5, 0.0))  # fmt: skip
     fig.text(
         0.5, 0.047,
-        "black line: least-squares fit of the change on the mean rate · dashed: mean change · "
-        "dotted: mean ± 1.96 SD · shaded: an ST at least 90:10 one way",
+        "black line: least-squares fit of the change on the rate before thinning — its slope is the "
+        "shrinkage · dashed: mean change · shaded: an ST at least 90:10 one way",
         ha="center", fontsize=8.5, color=INK_SOFT,
     )  # fmt: skip
     fig.tight_layout(rect=(0, 0.075, 1, 0.945))
@@ -228,7 +283,7 @@ def draw_figure(changes: pd.DataFrame, *, title: str, subtitle: str, min_samples
     renderer = fig.canvas.get_renderer()
     for ax, st, fixed in panels:
         name_the_big_sts(ax, fig, st, [t.get_window_extent(renderer) for t in fixed], label_top=label_top,
-                         x="mean_pct_R", y="change_pp", rank="n_before",
+                         x="pct_R_before", y="change_pp", rank="n_before",
                          sizes=_sizes(st["n_before"], n_max))  # fmt: skip
     fig.savefig(out_png, dpi=200, facecolor=SURFACE)
     plt.close(fig)
@@ -236,7 +291,7 @@ def draw_figure(changes: pd.DataFrame, *, title: str, subtitle: str, min_samples
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Write the change figure and the CSV of exactly the points drawn."""
+    """Write the change figure, the CSV of exactly the points drawn, and the subsample null."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--by-st", type=Path, required=True, help="by_st.csv from split_composition")
     ap.add_argument("--before", nargs=2, metavar=("CELL", "SPLITS"), required=True)
@@ -244,6 +299,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--out-dir", type=Path, required=True)
     ap.add_argument("--min-samples", type=int, default=10, help="an ST is drawn alone above this many genomes")
     ap.add_argument("--label-top", type=int, default=3, help="name this many of the largest STs in each panel")
+    ap.add_argument("--null-draws", type=int, default=2000, help="random subsamples of the same per-ST sizes")
+    ap.add_argument("--null-seed", type=int, default=0)
     args = ap.parse_args(argv)
 
     before = (args.before[0], args.before[1].split(","))
@@ -251,8 +308,8 @@ def main(argv: list[str] | None = None) -> None:
     changes = build_changes(pd.read_csv(args.by_st), before, after, min_samples=args.min_samples)
     args.out_dir.mkdir(parents=True, exist_ok=True)
     out_csv = args.out_dir / "st_resistance_change_points.csv"
-    changes.round({"pct_R_before": 4, "pct_R_after": 4, "mean_pct_R": 4, "change_pp": 4}).to_csv(out_csv, index=False)
-    out_png = args.out_dir / "st_resistance_change_3_bland_altman.png"
+    changes.round({"pct_R_before": 4, "pct_R_after": 4, "change_pp": 4}).to_csv(out_csv, index=False)
+    out_png = args.out_dir / "st_resistance_change_3.png"
     stats = draw_figure(
         changes, title="PsA: what k 6 thinning does to each ST's resistance rate",
         subtitle="every labelled genome of train + validate + test, the test set thinned on the same clusters",
@@ -261,9 +318,21 @@ def main(argv: list[str] | None = None) -> None:
     print(f"wrote {out_csv}")
     print(f"wrote {out_png}")
     for drug, s in stats.items():
-        print(f"  {drug:15} {s['n_st']:>3} STs  slope {s['slope']:.3f}  mean {s['bias']:+.2f} pp  "
-              f"sd of ST %R {s['sd_before']:.1f} → {s['sd_after']:.1f}  "
-              f"extreme genomes {s['extreme_before'][2]:.1f} % → {s['extreme_after'][2]:.1f} %")  # fmt: skip
+        print(f"  {drug:15} {s['n_st']:>3} STs  shrinkage {s['shrinkage'][0]:+.3f} "
+              f"(after-on-before {s['slope_after_on_before']:.3f}, fixed point {s['fixed_point']:.1f} %R)  "
+              f"mean {s['bias']:+.2f} pp  sd of ST %R {s['sd_before']:.1f} → {s['sd_after']:.1f}  "
+              f"extreme genomes {s['extreme_before'][2]:.1f} % → {s['extreme_after'][2]:.1f} % "
+              f"({s['extreme_before'][0]}→{s['extreme_after'][0]} STs, "
+              f"{s['extreme_before'][1]:,}→{s['extreme_after'][1]:,} genomes)")  # fmt: skip
+    if args.null_draws:
+        null = build_null(changes, draws=args.null_draws, seed=args.null_seed)
+        out_null = args.out_dir / "st_resistance_change_null.csv"
+        null.round(4).to_csv(out_null, index=False)
+        print(f"wrote {out_null}")
+        for _, r in null.iterrows():
+            ratio = "" if pd.isna(r["ratio"]) else f"   ratio {r['ratio']:.3f}"
+            print(f"  {r['drug']:15} {r['statistic']:<34} observed {r['observed']:+8.3f}   "
+                  f"random subsample {r['null_mean']:+8.3f} [{r['null_lo']:+.3f}, {r['null_hi']:+.3f}]{ratio}")  # fmt: skip
 
 
 if __name__ == "__main__":

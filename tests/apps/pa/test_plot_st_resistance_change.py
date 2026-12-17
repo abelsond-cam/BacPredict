@@ -7,6 +7,7 @@ import pytest
 from bacpredict.apps.pa.plot_st_resistance_change import (
     build_changes,
     pair_one_drug,
+    subsample_null,
     summarise,
 )
 from bacpredict.apps.pa.plot_st_size_vs_resistance import DRUGS
@@ -85,12 +86,11 @@ def test_untyped_genomes_are_in_no_point():
     assert pts["n_before"].sum() == 30 + 8 + 6 + 4 + 10 + 4 + 4  # every typed genome, no untyped
 
 
-def test_change_and_mean_are_after_minus_before_and_their_mean():
+def test_change_is_after_minus_before():
     r = _paired().loc["paeruginosa:235"]
     assert r["pct_R_before"] == pytest.approx(90.0)  # 36 of 40
     assert r["pct_R_after"] == pytest.approx(60.0)  # 12 of 20
     assert r["change_pp"] == pytest.approx(-30.0)
-    assert r["mean_pct_R"] == pytest.approx(75.0)
 
 
 def test_an_st_that_keeps_nothing_has_no_rate_after_and_is_counted_not_dropped():
@@ -121,13 +121,50 @@ def test_summarise_reads_the_slope_the_bias_and_the_extremes():
     assert s["n_st"] == 2 and s["n_lost"] == 0
     # ST 235: 90 -> 60 (-30); ST 111: 100 -> 100 (0).
     assert s["bias"] == pytest.approx(-15.0)
-    assert s["slope"] == pytest.approx((100 - 60) / (100 - 90))  # two points, so the fit runs through both
+    # Two points, so the fit runs through both.
+    assert s["slope_after_on_before"] == pytest.approx((100 - 60) / (100 - 90))
     # Both STs are at least 90:10 before; only ST 111 still is after.
     assert s["extreme_before"][:2] == (2, 52) and s["extreme_after"][:2] == (1, 7)
     assert s["extreme_before"][2] == pytest.approx(100.0)
 
 
-def test_summarise_tilt_is_the_fit_of_the_change_on_the_mean_rate():
+def test_shrinkage_is_the_fit_of_the_change_on_the_rate_before():
     pts = _paired().reset_index()
     st = pts[pts["kind"] == "st"]
-    assert summarise(pts)["tilt"][0] == pytest.approx(np.polyfit(st["mean_pct_R"], st["change_pp"], 1)[0])
+    assert summarise(pts)["shrinkage"][0] == pytest.approx(np.polyfit(st["pct_R_before"], st["change_pp"], 1)[0])
+
+
+def test_the_two_readings_of_the_fit_are_the_same_fit():
+    """``after = (1 + m)·before + c`` is ``change = m·before + c``, so the two slopes differ by exactly 1."""
+    s = summarise(_paired().reset_index())
+    assert s["slope_after_on_before"] == pytest.approx(1.0 + s["shrinkage"][0])
+    m, c = s["shrinkage"]
+    assert s["fixed_point"] == pytest.approx(-c / m)
+
+
+def test_the_null_is_exactly_zero_when_thinning_keeps_everything():
+    """A subsample that keeps every genome cannot move a rate, so the null has no spread to report."""
+    pts = _paired().reset_index()
+    pts[["n_after", "n_R_after"]] = pts[["n_before", "n_R_before"]].to_numpy()
+    pts["pct_R_after"] = pts["pct_R_before"]
+    pts["change_pp"] = 0.0
+    null = subsample_null(pts, draws=25).set_index("statistic")
+    assert null.loc["shrinkage slope", ["null_mean", "null_sd"]].to_numpy() == pytest.approx([0.0, 0.0])
+    assert null.loc["sd of ST %R after", "null_mean"] == pytest.approx(pts.loc[:1, "pct_R_before"].std(ddof=1))
+
+
+def test_the_null_reports_the_observed_value_it_is_a_null_for():
+    pts = build_changes(_by_st(SPEC), BEFORE, AFTER, min_samples=10)
+    pts = pts[pts["drug"] == DRUGS[0]]
+    s, null = summarise(pts), subsample_null(pts, draws=50).set_index("statistic")
+    assert null.loc["shrinkage slope", "observed"] == pytest.approx(s["shrinkage"][0])
+    assert null.loc["sd of ST %R after", "observed"] == pytest.approx(s["sd_after"])
+    assert null.loc["extreme-ST genome share after, %", "observed"] == pytest.approx(s["extreme_after"][2])
+
+
+def test_a_ratio_is_withheld_where_the_null_spans_zero():
+    """A ratio to an expectation of zero is noise, so the column is left empty rather than filled."""
+    null = subsample_null(build_changes(_by_st(SPEC), BEFORE, AFTER, min_samples=10).pipe(
+        lambda d: d[d["drug"] == DRUGS[0]]), draws=200).set_index("statistic")  # fmt: skip
+    assert np.isnan(null.loc["shrinkage slope", "ratio"])
+    assert null.loc["sd of ST %R after", "ratio"] > 0

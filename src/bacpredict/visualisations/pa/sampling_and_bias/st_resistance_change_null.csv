@@ -1,0 +1,13 @@
+drug,statistic,observed,null_mean,null_lo,null_hi,null_sd,ratio,draws
+ciprofloxacin,shrinkage slope,-0.1529,0.0007,-0.0529,0.0558,0.0278,,2000
+ciprofloxacin,sd of ST %R after,23.5094,27.789,26.3934,29.2133,0.7221,0.846,2000
+ciprofloxacin,"extreme-ST genome share after, %",25.4475,32.5253,26.9251,36.4591,2.657,0.7824,2000
+ceftazidime,shrinkage slope,-0.1349,-0.001,-0.056,0.0534,0.0289,,2000
+ceftazidime,sd of ST %R after,24.1086,27.6314,26.1851,29.1005,0.7365,0.8725,2000
+ceftazidime,"extreme-ST genome share after, %",5.487,8.2384,5.2126,12.9295,1.7737,0.666,2000
+meropenem,shrinkage slope,-0.143,0.0002,-0.0568,0.058,0.029,,2000
+meropenem,sd of ST %R after,24.6617,28.6882,27.142,30.2815,0.7853,0.8596,2000
+meropenem,"extreme-ST genome share after, %",11.0299,13.202,10.7641,15.8472,1.2595,0.8355,2000
+tobramycin,shrinkage slope,-0.083,0.0002,-0.0645,0.0605,0.0328,,2000
+tobramycin,sd of ST %R after,28.2533,30.8538,29.0774,32.585,0.9173,0.9157,2000
+tobramycin,"extreme-ST genome share after, %",25.1998,30.491,25.7858,35.0027,2.2866,0.8265,2000
