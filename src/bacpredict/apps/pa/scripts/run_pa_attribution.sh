@@ -67,9 +67,12 @@ TASK=src/bacpredict/apps/pa/scripts/pa_attribution_task.sh
 REPO=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 cd "$REPO"
 
-cfg() {  # one threshold from engine/explain/attribution_config.py, so no gate is written twice
-    PYTHONPATH=$REPO/src "$REPO/.venv/bin/python" -I -c \
-        "import bacpredict.engine.explain.attribution_config as c; print(c.$1)"
+cfg() {  # one threshold from engine/explain/attribution_config.py, so no gate is written twice.
+         # sys.path, not PYTHONPATH: -I implies -E, so the interpreter ignores the environment. The
+         # shared .venv has its own bacpredict installed, and this checkout's must win.
+    "$REPO/.venv/bin/python" -I -c \
+        "import sys; sys.path.insert(0, '$REPO/src')
+import bacpredict.engine.explain.attribution_config as c; print(c.$1)"
 }
 MIN_DONORS=${PA_MIN_DONORS:-$(cfg SUBSTITUTION_GATE_MIN_DONORS)}
 COHORT_DIR=${PA_COHORT_DIR:-$REPO/src/bacpredict/apps/pa/attribution_cohorts}
