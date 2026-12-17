@@ -5931,6 +5931,51 @@ comparison number yet.
         until the division was fixed, and it is now the only thing between *gyrA* and a hit.
       - **Reproduction check**: `--transform none --arm-floor 4 --min-carriers 16` reproduces v0.3 through the
         moved module with all eleven per-node columns byte-identical over 9,405 nodes.
+      - **Figures at the v0.4 gates** (2026-12-17), `results/IG_attribution/psa/node_wt_baseline/figures_v04/`,
+        written by `plot_node_wt_screen_v04.py` in that directory; the v0.3 set in `figures/` is untouched. The
+        gates printed on each figure are read from the run's own summary JSON, so a figure cannot disagree with
+        the run it draws. ARDaP genotype is a **colour only** — the division is unsupervised. The three genotype
+        tables are now in `node_wt_baseline/ardap_groups/`, out of the session scratchpad.
+        - The x axis is symlog with **linthresh 1e-7**, *not* the arcsinh scale `s`: a third to a half of each
+          determinant's carriers fall inside ±s (6.5e-06 arm B, 6.9e-06 k6), so one linear bin that wide flattens
+          the structure. ±s is drawn as a shaded band. Cuts and means are raw units — `divide_nodes` maps the cut
+          back with `sinh`.
+        - They answer both of David's readings of the v0.3 figures directly: at *parC* the v0.4 cut falls in the
+          valley between the ARDaP-none mode (~1e-6) and the hit mode (~2e-5), with the v0.3 cut drawn as a
+          dotted line out at ~5e-4; the ten top-effect nodes are bimodal **across zero** and the v0.4 cut now
+          sits in their trough.
+      - **Where the determinants sit in the effect-size distribution, v0.4**
+        (`node_wt_baseline/determinant_placement_v04.csv`): both are near the **mode** of family D, not its tail,
+        while carrying the two smallest p values in the screen. arm B *gyrA* effect 4.88e-05, 72.7th percentile,
+        floor ÷ effect 8.1×; arm B *parC* 1.75e-05, 39.3, 22.6×; k6 *gyrA* 2.68e-05, 56.0, 16.1×; k6 *parC*
+        3.86e-05, 68.1, 11.1×.
+      - **What the five k6 hits are, beside the two determinants**
+        (`node_wt_baseline/hits_vs_determinants_v04.csv`; cohort base rate 65.3 % R). Nodes 4610, 4330, 4178,
+        3578, 1210 have upper arms of 109–235 of ~300 carriers at **71.5–78.0 % R**; *gyrA* splits off 124 at
+        **93.5 %** and *parC* 111 at **91.9 %**. Descriptive only — no test was run on those two groups and no
+        claim is made that they are different kinds of node.
+      - **Node prevalence, for the gene-presence/absence question** (`k6/ciprofloxacin_per_genome_node_raw.parquet`,
+        300 genomes, 20,354 nodes, 1,855,095 carrier pairs). Only **6,524** nodes clear the carrier floor of 58,
+        so **68 % of the nodes these genomes carry are invisible to the screen on rarity alone**. 6,020 nodes are
+        held at zero for want of 20 susceptible donors, but only **4** of those are above the carrier floor: the
+        two gates barely overlap. Forwards per genome by prevalence band — core > 99 % 3,986; 50–99 % 1,495;
+        10–50 % 441; **< 10 % 261**. ⚠ Those are pass counts, not a measured runtime.
+    - **In flight (2026-12-17) — the thinned-k6 retained holdout, IG then GradientSHAP.** Cohort
+      `src/bacpredict/apps/pa/attribution_cohorts_thinned_k6/ciprofloxacin.csv`: the **758** holdout genomes with
+      `thinned_keep == 1` (290 S / 468 R, 271 STs), because the k6 arm thins train and validate but not the
+      holdout, and the screen's Fisher test counts carriers as independent. Both run from the Codon worktree at
+      `6b97cfe` against `thinned_random_holdout/psaonly/sketchlib_prune_k6/models/censored_interval/ciprofloxacin`
+      with the same node-wt baseline, `--below-gate hold`, fp32, displacement comparator on.
+      - `58484366` **IG**, array 0-50, 3 h a task, ~58 GPU-h, → `attribution_thinned_k6_mic_retained/
+        ciprofloxacin_ig_fp32_node_hold_thinned_k6/`.
+      - `58498795` **GradientSHAP**, 20 draws, `random`, array 0-50, 1 h a task, held on
+        `--dependency=afterok:58484366` → `…/ciprofloxacin_shap20_random_fp32_node_hold_thinned_k6/`. ⚠ Its wall
+        is **arithmetic, not measured**: IG's 278 s/genome ÷ 200 steps × 20 draws ≈ 28 s/genome, ×15 a shard ≈ 20
+        min, ×3. The smoke `58489365` could not inform it — SLURM put its start 15 h out, behind the IG array
+        itself — and is left queued as a free check. A resubmit resumes; finished genomes are skipped.
+      - `PA_DEPENDENCY` was added to `run_pa_attribution.sh` for this (`6b97cfe`): a `--dependency` expression
+        passed through to every job an invocation submits. Scheduling only — no dependent run reads another's
+        output.
     - **A reproducibility defect fixed while checking a flaky test** (2026-12-17): `attribute_genome_gradient_shap`
       seeded its draw with `hash((sample, seed))`, and Python salts `str` hashing per process, so a seeded
       GradientSHAP run did **not** reproduce across processes — contradicting its own docstring. Now
