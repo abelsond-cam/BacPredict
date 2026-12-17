@@ -586,8 +586,9 @@ with show:
         print("\n=== the named genes at the chosen point (rank is by |weight| x train sd of the gene's logit)\n")
         print(pd.DataFrame(rows).to_string(index=False))
 
-    # Paired on the genomes both arms scored: against gyrA alone, and against the two-gene layered arm of
-    # the same penalty. The interval covers the draw of held-out genomes only, never the fit.
+    # Paired on the genomes both arms scored: against gyrA alone, against the two-gene layered arm of the
+    # same penalty, and (lasso arms) against ridge on the same input set. The interval covers the draw of
+    # held-out genomes only, never the fit.
     boot = []
     for arm, c1 in chosen.drop_duplicates("arm")[["arm", "c1"]].itertuples(index=False):
         mine = out_dir / f"{arm}_layered_gene_head_scores_{drug}_c{c1:g}.npz"
@@ -597,6 +598,10 @@ with show:
         if len(two) and arm != f"{penalty}_gyra_gyrb":
             others[f"{penalty}_gyra_gyrb"] = (
                 out_dir / f"{penalty}_gyra_gyrb_layered_gene_head_scores_{drug}_c{two['c1'].iloc[0]:g}.npz")
+        ridge = chosen[chosen["arm"] == arm.replace("lasso_", "ridge_", 1)]
+        if penalty == "lasso" and len(ridge):
+            others[ridge["arm"].iloc[0]] = (
+                out_dir / f"{ridge['arm'].iloc[0]}_layered_gene_head_scores_{drug}_c{ridge['c1'].iloc[0]:g}.npz")
         for label, other in others.items():
             if not other.exists():
                 print(f"(no scores at {other}; bootstrap against {label} skipped)")

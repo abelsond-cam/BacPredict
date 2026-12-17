@@ -705,7 +705,9 @@ from `$AMR/processed/thinned_random_holdout/psaonly/sketchlib_prune_k6/linear_he
 - **Input sets:** *gyrA*+*gyrB*; +*parC*; the 100 nodes of `pool_top100`; every node above the floor.
 - **C₁:** 0.01 first, the value the two-gene fit of record used, then 0.001, 0.1 and 1. 1 is the per-node
   screen's pinned value; 0.01 and 0.1 are what validate chose for the concatenation and mean arms; 0.001 is
-  the low end of the grid those arms used. One C₁ serves every gene.
+  the low end of the grid those arms used. One C₁ serves every gene. **A best C₁ at an end of the grid
+  extends the grid one decade that way** (`PA_LAYER1_C` takes the list; `layer1-scores` writes only the
+  matrices that are missing), and the model is read at the extended grid.
 - **C₁ is swept before the model is judged**, because a fixed C₁ can make a many-gene model fit badly in two
   ways. *Noise:* too weak a penalty lets each head overfit its share of train, and the out-of-fold scores of
   thousands of genes are then mostly noise. *Scale:* C₁ sets how large each gene's logits are, and layer 2
@@ -789,6 +791,13 @@ segment sweep, and `layer2-gate` reads its report and exits 1 on any failed line
    C = 1) within 10⁻⁴: `…/gene_subset_heads/two_gene_decomposition_ciprofloxacin.csv`.
 3. **The split reader** returns the counts of §4, the node count above the floor is the one in §14.3, and no
    layer-1 fit stopped on its iteration cap.
+
+Gates 1 and 2 rebuild two genes. The other columns have one check, and it is not a command: **the C₁ = 1
+matrix against the per-node screen of record, node by node.** That screen (`per_node_lr_<drug>.csv`, written
+through `fit_one_segment` at the pinned C = 1) holds each node's pooled out-of-fold AUROC on train and its
+holdout AUROC from a head fitted on all of train; the C₁ = 1 matrix holds the logits of the same heads,
+written through `cross_fit_segment_logits`. The two share the segment sweep and nothing after it. Their
+agreement is recorded in `PROJECT_STATE.md` §3.11.
 
 **Why the gate is on logits and not on AUROC.** The first design compared AUROCs within 0.001 and it
 failed on a correct matrix. Genomes that carry the same allele get the same score only to floating-point
