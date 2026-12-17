@@ -5962,22 +5962,83 @@ comparison number yet.
         held at zero for want of 20 susceptible donors, but only **4** of those are above the carrier floor: the
         two gates barely overlap. Forwards per genome by prevalence band — core > 99 % 3,986; 50–99 % 1,495;
         10–50 % 441; **< 10 % 261**. ⚠ Those are pass counts, not a measured runtime.
-    - **In flight (2026-12-17) — the thinned-k6 retained holdout, IG then GradientSHAP.** Cohort
+    - **Gene presence/absence as a principled ablation gate (David, 2026-12-17).** He asked for the cut to come
+      from data rather than an arbitrary 10 %: reduce every Nuna node to a 1/0 carriage indicator and regress it
+      on the cipro label. **A single binary feature's logistic head is a monotone transform of the feature, so
+      its AUROC *is* the indicator's AUROC** — one 2×2 table per node, no fit. Run over all 69,512 nodes on three
+      cohorts from `results/IG_attribution/psa/inputs/nuna_assignments_L7n00.parquet` (55,784,461 rows, 9,044
+      genomes, **0 multi-copy pairs**) and the k6 cipro split table. Tables and provenance:
+      `results/IG_attribution/psa/presence_absence/`. Descriptive — no test, no null.
+      - **The envelope is two-sided.** Maximum achievable |AUROC − 0.5| by prevalence, k6 train (n=2,429,
+        1,480 R): `>99.9 %` 0.0011 · `99–99.9 %` 0.0126 · `95–99 %` 0.0638 · `90–95 %` 0.1254 · **`<1 %` 0.0126**.
+        The ceiling under 1 % prevalence equals the ceiling at 99–99.9 %, so a marginal-AUROC criterion excludes
+        the rare accessory genes ablation exists to reach just as firmly as the core ones.
+      - **Highest prevalence reaching a given observed |AUROC − 0.5|**, k6 train (k6 test_thinned in brackets):
+        `≥0.05` **86.95 %** [88.92 %] · `≥0.075` 76.00 % [79.29 %] · `≥0.10` 55.50 % [49.47 %] · `≥0.20` **none
+        anywhere**. Largest observed gain: 0.1587 (node 5707, 36.5 % prevalence) in train, 0.1741 (node 6014)
+        in test. So the empirical *x* is around 90 %, an order of magnitude above the arbitrary 10 %.
+      - **Sanity**: the canonical determinants have no presence/absence signal at all, as core genes must —
+        gyrA 1762 **0.5008**, parC 2204 0.4996, gyrB 3116 0.5003, parE 708 0.4993.
+      - **The five k6 (300-genome) screen hits are not presence/absence phenomena**: 4610, 4330, 4178, 3578, 1210
+        sit at 97.9–99.9 % prevalence with AUROC 0.4919–0.4999.
+      - **mexZ 5315 is the counterexample to a low cut**: 90.33 % prevalence, AUROC **0.4604** — absence predicts
+        resistance, consistent with the known *mexZ*-loss / MexXY mechanism, and it is the one node whose
+        substitution flipped predictions. A 10 % or 50 % cut excludes it.
+      - **Ablation cost**, 758-genome cohort (forwards/genome = carrier pairs; GPU-h estimated at the measured
+        0.52 s/forward from the substitution runs): prevalence ≤ 10 % → 18,978 nodes, 264 fwd, **29 GPU-h**;
+        ≤ 50 % → 21,137, 683, 75; `n_absent ≥ 27` → 21,754, 1,196, 131; `n_absent ≥ 27` **and** `n_carriers ≥ 27`
+        → 5,384, 1,088, 119; every carried node → 26,737, 6,149, 673.
+      - ⚠ **Open — David's call.** Whether the gate is a prevalence cut at all, or an `n_absent` floor: what makes
+        an ablation valid may be that absence is a state the model has seen, not that carriage carries marginal
+        AUROC. `min_arm_for_significance(758, 468, n_tests=26_737) = 27`.
+    - **The thinned-k6 retained holdout (2026-12-17) — IG complete, GradientSHAP running.** Cohort
       `src/bacpredict/apps/pa/attribution_cohorts_thinned_k6/ciprofloxacin.csv`: the **758** holdout genomes with
       `thinned_keep == 1` (290 S / 468 R, 271 STs), because the k6 arm thins train and validate but not the
       holdout, and the screen's Fisher test counts carriers as independent. Both run from the Codon worktree at
       `6b97cfe` against `thinned_random_holdout/psaonly/sketchlib_prune_k6/models/censored_interval/ciprofloxacin`
       with the same node-wt baseline, `--below-gate hold`, fp32, displacement comparator on.
-      - `58484366` **IG**, array 0-50, 3 h a task, ~58 GPU-h, → `attribution_thinned_k6_mic_retained/
-        ciprofloxacin_ig_fp32_node_hold_thinned_k6/`.
-      - `58498795` **GradientSHAP**, 20 draws, `random`, array 0-50, 1 h a task, held on
-        `--dependency=afterok:58484366` → `…/ciprofloxacin_shap20_random_fp32_node_hold_thinned_k6/`. ⚠ Its wall
+      - `58484366` **IG — all 51 tasks COMPLETED**, 1:00:24-1:05:05 each, code `3a986e4`, →
+        `attribution_thinned_k6_mic_retained/ciprofloxacin_ig_fp32_node_hold_thinned_k6/`.
+        `check`: **758/758** done, 0 stale, 0 not done, 0 failed; s/genome median **275** (max 362);
+        ms/protein median 44.5; proteins median 6,167; `f(baseline)` min −4.3025 max +8.1298 sd 2.7536;
+        **|completeness error| max 0.0000**. Copied back at tar md5 `22255653766197692a3f59042b8f7f84`,
+        matching on both sides; aggregation (`build_per_genome_node_raw.py`, unchanged) gave **4,661,032
+        rows over 758 genomes, 0 unmapped proteins**. Provenance:
+        `results/IG_attribution/psa/node_wt_baseline/k6_thinned758/SOURCES.md`.
+      - `58498795` **GradientSHAP**, 20 draws, `random`, array 0-50, 1 h a task — released from
+        `--dependency=afterok:58484366` when the IG array finished and **running** (15 tasks, 84/758 written,
+        0 failures at first look) → `…/ciprofloxacin_shap20_random_fp32_node_hold_thinned_k6/`. ⚠ Its wall
         is **arithmetic, not measured**: IG's 278 s/genome ÷ 200 steps × 20 draws ≈ 28 s/genome, ×15 a shard ≈ 20
         min, ×3. The smoke `58489365` could not inform it — SLURM put its start 15 h out, behind the IG array
         itself — and is left queued as a free check. A resubmit resumes; finished genomes are skipped.
       - `PA_DEPENDENCY` was added to `run_pa_attribution.sh` for this (`6b97cfe`): a `--dependency` expression
         passed through to every job an invocation submits. Scheduling only — no dependent run reads another's
         output.
+      - **Screen v0.4 on the 758, numbers of record** (`k6_thinned758/screen_v04/`, `--transform asinh
+        --asinh-scale global-median`, arm floor **computed not pinned**). Cohort 758 (468 R, 290 S),
+        26,737 nodes carried; **arm floor 27**, carrier pre-filter 54, asinh scale 6.910460177403724e-06;
+        divided 8,539, family (both arms ≥ 27) **7,235**, 1,304 divided but un-passable; **254** padj < 0.05;
+        effect-size floor p95 = 0.001977, above it 362, **10 hits**.
+
+        | node | carriers | upper arm (R/S) | p | padj | rank in family | effect |
+        |---|--:|--:|--:|--:|--:|--:|
+        | **gyrA 1762** | 758 | **270** (245/25) | 2.074e-38 | **1.501e-34** | **1 / 7,235** | 2.608e-05 |
+        | **parC 2204** | 754 | **242** (215/27) | 1.313e-28 | **4.750e-25** | **2 / 7,235** | 3.036e-05 |
+        | gyrB 3116 | 755 | 65 (46/19) | 7.706e-02 | 4.422e-01 | 1,260 / 7,235 | 8.914e-05 |
+
+        Base rate 61.7 % R; the gyrA upper arm is 90.7 % R, parC's 88.8 %. Against the 300-genome run
+        (`../k6/screen_v04/`, same model, baseline and method): gyrA padj 4.330e-16 → **1.501e-34**,
+        parC 1.059e-11 → **4.750e-25**, family 4,948 → 7,235, significant 40 → 254, hits 5 → 10.
+        **gyrB is now inside the family** (arm 65 ≥ 27, where its arm of 20 on 300 was below the floor) and,
+        given that power, does **not** separate. Both determinants still fail the p95 effect-size floor,
+        which is still David's undecided call. The ten hits by upper-cluster mean: 5315 (*mexZ*), 3578, 4519,
+        1459, 6773, 6095, 5006, 4330, 8109, 6043 — two (3578, 4330) were hits on 300, and **mexZ 5315 is a hit
+        for the first time** (padj 2.540e-03).
+      - **The unsupervised division against the ARDaP genotype, same 758 genomes** — upper arm (k-means on the
+        signed-log attribution, no genotype used) vs "carries any CIP-`r` variant in this gene": gyrA
+        **precision 0.922**, recall 0.735 (249 of 270 upper-arm genomes are ARDaP hits; 339 hits in cohort);
+        parC 0.777 / **0.874** (215 hits); gyrB 0.138 / 0.321 (28 hits). ⚠ Descriptive — no test of the
+        concordance itself.
     - **A reproducibility defect fixed while checking a flaky test** (2026-12-17): `attribute_genome_gradient_shap`
       seeded its draw with `hash((sample, seed))`, and Python salts `str` hashing per process, so a seeded
       GradientSHAP run did **not** reproduce across processes — contradicting its own docstring. Now
