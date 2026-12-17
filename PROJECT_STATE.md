@@ -1,5 +1,7 @@
 # BacPredict — project state
 
+> **2026-12-17 @ this commit (`run-on-codon`) — §3.11's sixth C₁, elastic net, two refits and joint group lasso only**: every figure read in session from `all_arms_layered_gene_head_{table,paired_bootstrap}_ciprofloxacin.csv` (306 and 186 rows), the per-arm `*_layered_gene_head_weights_ciprofloxacin.csv`, `all_arms_joint_group_lasso_{table,paired_bootstrap}_ciprofloxacin.csv`, the two `joint_*_joint_group_lasso_{path,weights}_ciprofloxacin.csv` and their manifests, `node_blocks_ciprofloxacin/{manifest,verification}.json`, and `sacct`. Checked: the 120 rows of Checkpoint 1 are reproduced exactly by the refit over six matrices; the block store rebuilds layer 1's logits for six nodes within 5 × 10⁻⁷; every joint path point meets the optimality conditions of the whole problem within 10⁻³ of λ, in float64, from the blocks, over every gene; the joint solver and skglm's dense solver keep the same genes at all three reference points of the 100-gene path. **Not checked: no number here was recomputed independently from fresh code.** The verifier subagent was stopped by the model provider's safeguards earlier in this session and was not retried. Gene names were joined in session from the annotation tables under `results/IG_attribution/psa/annotation/`, which are not in the repository.
+>
 > **2026-12-17 @ this commit (`run-on-codon`) — §3.11's two-layer gene head only**: every AUROC, strength and gene count read in session from `all_arms_layered_gene_head_table_ciprofloxacin.csv`, the bootstraps from `all_arms_layered_gene_head_paired_bootstrap_ciprofloxacin.csv`, the kept genes from the two all-gene `*_weights_ciprofloxacin.csv`, and the run facts from each matrix's manifest and `sacct`. Checked: the three gates of the methods doc §14.7 on the full C₁ = 0.01 matrix; the C₁ = 1 matrix against the per-node screen of record over all 7,729 shared nodes; every lasso point refitted by a second solver. **Not checked: the layer-2 numbers were not recomputed independently from fresh code** — the verifier subagent started for it was stopped by the model provider's safeguards before it ran anything. Gene names were joined in session from the BacAtlas locus-name and PAO1 PA-number tables under `results/IG_attribution/psa/annotation/`, which are not in the repository.
 >
 > **2026-12-17 @ this commit (`run-on-codon`) — §3.11's CARD-hit-against-node-prevalence read-out only**: every figure read in session from the run's own artifacts in `paeruginosa_cabbage_v2/card_node_prevalence/` (`card_calls_by_node_prevalence_band.csv`, `accessory_acquired_floor_summary.csv`, `join_check.json`, `contig_map_check.json`), written by `apps/pa/card_hits_by_node_prevalence` at `0240612` / `aa3c153`. **The join is verified, not assumed**: each genome's GFF3 contig map must rebuild that genome's store bucket for bucket before a call is placed through it (0 of 9,044 failed; 200 of 200 checked again on a sample), and *gyrA* reads back on its independently verified node 1762 in 99.90 % of 3,932 calls. **An earlier run of the same code was wrong and its numbers are withdrawn** — it derived `contig_idx` from the contig number, which is ascending but not contiguous, and so placed calls on the wrong gene in the genomes with a gap (199 of 200); it is recorded in §3.11 beside the corrected figures rather than deleted. The accessory/acquired line (`protein homolog model`, carrier prevalence under a cut) is a choice, so the summary reports four cuts and the headline holds at all of them. **Not independently re-verified by a second agent**, and the two-layer head's own AUROCs beside it are the existing records, not re-measured. Nothing else re-verified.
@@ -8258,7 +8260,8 @@ the two strengths together by AUROC (C₁ for layer 1, C₂ for layer 2); the th
   `<arm>_layered_gene_head{,_path,_weights}_ciprofloxacin.csv`, `…_scores_ciprofloxacin_c<C1>.npz` and
   `…_manifest.json`; and, from `layer2-collect` @ `7bd5c69`,
   `all_arms_layered_gene_head_table_ciprofloxacin.csv` (120 rows: 8 arms × 5 C₁ × 3 read-outs) and
-  `all_arms_layered_gene_head_paired_bootstrap_ciprofloxacin.csv`.
+  `all_arms_layered_gene_head_paired_bootstrap_ciprofloxacin.csv`. ⚠ Both files have since been rewritten
+  with more arms and a sixth C₁ ("After Checkpoint 1", below); the 120 rows are in the new table unchanged.
 - **The C₁ grid was extended once.** On the planned grid (0.001 to 1) validate chose 0.001, the strong end,
   for both all-gene arms, so 0.0001 was added (the rule in methods doc §14.4). On the five values no arm's
   chosen C₁ is at an end, no chosen C₂ is at an end of its path, no path was extended, and all 1,240 path
@@ -8362,7 +8365,8 @@ from `results/IG_attribution/psa/annotation/{pa9k_locus_names,pao1_stover_node_p
   (`ridge_allgenes_layered_gene_head_weights_ciprofloxacin.csv`). Its top 10 are *gyrA*, *parC*, *oprD*,
   *mexZ*, *mexR*, the IS6100 transposase, *gyrB*, *nalD*, *ampD* and node 6014.
 
-**Hypotheses offered to David at the checkpoint — not conclusions, and none has been tested:**
+**Hypotheses offered to David at the checkpoint — not conclusions.** The two refits the first two name were
+run afterwards ("After Checkpoint 1", below); the other two have not been tested:
 
 - The lasso's gain over two genes may sit in a short list of loci with an annotated role in efflux or
   quinolone protection (*mexR*, *nalD*, *mexZ*, *qnrVC1*). A layer-2 refit on the two genes plus those four
@@ -8464,11 +8468,252 @@ the plain values read 0.5155 to 0.5217) (`…_c0.01.verification.csv`).
 `layer1-scores`, `layer1-verify`, `layer2-gate`, `layer2-fit` and `layer2-collect` of
 `apps/pa/scripts/run_pa_gene_subset_heads.sh`.
 
-**Next — David's direction at Checkpoint 1.** Not started, and not to be started without it: the joint group
-lasso (Phase 2: gene-level penalty only, our own GPU solver, 57 GB of present blocks at float32), whose
-specification the plan left to be confirmed here; elastic net at layer 2 (Addendum B), which the plan
-reserved for the case where ridge and lasso disagree materially, as they do at 14,007 genes; a lower
-prevalence floor (Addendum A); other drugs and cohorts (Addendum C).
+**After Checkpoint 1 — a sixth C₁, elastic net at layer 2, two refits, and the joint group lasso (Phase 2).
+Checkpoint 2 reached 2026-12-17: tables and hypotheses are with David, and nothing is queued.** David's
+direction at Checkpoint 1: run the elastic net and the two refits, say what C₁ below 0.001 gives, then
+continue to Phase 2. Mechanics: methods doc §14.9 (elastic net, refits) and §14.10 (the joint fit as built).
+
+- **Runs (Codon).** Layer 1 at C₁ = 10⁻⁵: job 58672701 @ `7bd5c69`, 29m31s on 16 cores, peak 80.0 GiB;
+  84,042 fits, none on the iteration cap, 4,545 genomes read (its `.manifest.json`). Layer 2: 17 arms, each
+  over the six matrices, jobs 58689874–58689893 @ `9c0835b`; 4 s to 4 min an arm, except the 10 %-lasso
+  elastic net over all genes at 21m55s; peak 7.0 GiB. `layer2-collect`: job 58696556 @ `9c0835b`, which
+  rewrote `all_arms_layered_gene_head_table_ciprofloxacin.csv` (306 rows: 17 arms × 6 C₁ × 3 read-outs) and
+  `all_arms_layered_gene_head_paired_bootstrap_ciprofloxacin.csv` (186 rows).
+- **The eight arms of Checkpoint 1 were refitted with the rest, and all 120 of their rows are identical**
+  (AUROC, validate AUROC, C₂ and genes kept; largest difference 0, compared in session against a copy of
+  the earlier table).
+- **Paths.** All 2,910 path points converged; no arm's chosen C₁ is at an end of the six-value grid, no
+  chosen C₂ is at an end of its path, and no path was extended (the table's flag columns).
+- ⚠ **A first submission of the 17 arms died in seconds** (jobs 58687836–58687853 @ `f357338`). Run with
+  `python -m`, the layer-2 module is `__main__`, and joblib ships a function defined there to its workers
+  by value; the optimality check added with the elastic net put scipy's `expit` on that function's path,
+  and a worker cannot find it. Fixed in `9c0835b` (the module runs its importable copy; the layer-1 writer
+  got the same guard). It fails on Linux only: the same command passed on the macOS laptop.
+
+**What C₁ below 0.001 gives.** Holdout AUROC by layer-1 strength, each C₁ at its own best C₂; `*` marks
+validate's choice (`all_arms_layered_gene_head_table_ciprofloxacin.csv`). The holdout took no part in any
+choice:
+
+| arm | C₁ = 10⁻⁵ | 10⁻⁴ | 10⁻³ | 0.01 | 0.1 | 1 |
+|---|--:|--:|--:|--:|--:|--:|
+| lasso, 14,007 genes | 0.8992 | 0.9127 | 0.9164* | 0.9145 | 0.8995 | 0.8817 |
+| ridge, 14,007 genes | 0.8785 | 0.8879 | 0.8860* | 0.8809 | 0.8628 | 0.8304 |
+| lasso, 100 genes | 0.8851 | 0.8854 | 0.8863 | 0.8860* | 0.8830 | 0.8747 |
+| lasso, 2 genes | 0.8803 | 0.8829 | 0.8843 | 0.8865* | 0.8803 | 0.8695 |
+
+- **The all-gene lasso's best C₁ is now bracketed on both sides.** Validate reads 0.9137, 0.9256, 0.9286,
+  0.9285, 0.9193, 0.9023 in the same order: level between 0.001 and 0.01 (they differ by 0.0001) and
+  falling on either side. The holdout has the same shape. On `test_thinned` the six values are 0.8747,
+  0.8997, 0.9046, 0.9017, 0.8835, 0.8553, and on ST155 0.9384, 0.9527, 0.9530, 0.9513, 0.9267, 0.9244.
+- **Genes kept by the all-gene lasso at each C₁'s best C₂:** 227, 81, 97, 60, 240, 146.
+
+**Elastic net at layer 2** (Addendum B of the plan, run because ridge and lasso disagree at 14,007 genes). The
+penalty is `share × lasso + (1 − share) × ridge`, at lasso shares 0.9, 0.5 and 0.1; skglm, the lasso's
+solver. Each arm at the C₁ and C₂ validate chose (same table):
+
+| input set | layer 2 | C₁ | C₂ | genes kept | validate | holdout | `test_thinned` | ST155 |
+|---|---|--:|--:|--:|--:|--:|--:|--:|
+| all nodes (14,007) | ridge (of record) | 0.001 | 0.0069 | 14,007 | 0.9030 | 0.8860 | 0.8592 | 0.9381 |
+| | elastic net, 10 % lasso | 0.01 | 0.0019 | 29 | 0.9217 | 0.9028 | 0.8873 | 0.9560 |
+| | elastic net, 50 % lasso | 0.01 | 0.0096 | 18 | 0.9276 | 0.9086 | 0.8965 | 0.9569 |
+| | elastic net, 90 % lasso | 0.001 | 0.0617 | 95 | 0.9286 | 0.9164 | 0.9045 | 0.9544 |
+| | lasso (of record) | 0.001 | 0.0686 | 97 | 0.9286 | 0.9164 | 0.9046 | 0.9530 |
+| `pool_top100` (100) | elastic net, 10 % lasso | 0.01 | 0.0192 | 56 | 0.9169 | 0.8861 | 0.8706 | 0.9462 |
+| | elastic net, 50 % lasso | 0.01 | 0.0539 | 34 | 0.9184 | 0.8866 | 0.8722 | 0.9462 |
+| | elastic net, 90 % lasso | 0.01 | 0.0970 | 33 | 0.9188 | 0.8861 | 0.8716 | 0.9465 |
+
+Paired bootstrap, 2,000 resamples, 95 % interval (`all_arms_layered_gene_head_paired_bootstrap_ciprofloxacin.csv`):
+
+| difference (all 14,007 genes) | holdout | `test_thinned` | ST155 |
+|---|---|---|---|
+| 90 % lasso − lasso | +0.0000 [−0.0003, +0.0003] | −0.0001 [−0.0005, +0.0003] | +0.0014 [0.0000, +0.0051] |
+| 50 % lasso − lasso | −0.0078 [−0.0130, −0.0026] | −0.0081 [−0.0162, −0.0007] | +0.0039 [−0.0087, +0.0172] |
+| 10 % lasso − lasso | −0.0136 [−0.0200, −0.0073] | −0.0174 [−0.0272, −0.0079] | +0.0031 [−0.0098, +0.0164] |
+| 10 % lasso − ridge | +0.0168 [+0.0069, +0.0274] | +0.0281 [+0.0136, +0.0436] | +0.0179 [−0.0063, +0.0464] |
+
+- **No mix beats the lasso, and every mix beats the ridge.** The 90 % mix is the lasso to the fourth place.
+- **Part of the 50 % and 10 % shortfall is validate's choice of C₁.** Both chose C₁ = 0.01 on a validate
+  margin of 0.0006 and 0.0008 over 0.001; at C₁ = 0.001 they read 0.9157 and 0.9111 on the holdout.
+- **The mixes keep fewer genes at the chosen point, not more:** 18 at 50 % (all among the lasso's 97) and
+  29 at 10 % (24 among the 97). The expectation that an elastic net keeps correlated genes together is
+  not what validate's choice of strength produced here.
+- **On the 100 genes the penalty makes no difference:** every mix is within 0.0006 of the lasso's 0.8860.
+
+**Two refits that question the all-gene lasso** (the first two hypotheses offered at Checkpoint 1). Both
+input sets were chosen from the genes the all-gene lasso keeps, by their annotation; that list is fitted on
+train and its strengths chosen on validate, so the holdout took no part in choosing them.
+
+| input set | layer 2 | C₁ | C₂ | genes kept | validate | holdout | `test_thinned` | ST155 |
+|---|---|--:|--:|--:|--:|--:|--:|--:|
+| *gyrA*, *gyrB* (2; of record) | lasso | 0.01 | 1.078 | 2 | 0.8966 | 0.8865 | 0.8763 | 0.9325 |
+| + *mexR*, *nalD*, *mexZ*, *qnrVC1* (6) | ridge | 0.001 | 2.169 | 6 | 0.9180 | 0.9130 | 0.9005 | 0.9576 |
+| | lasso | 0.01 | 0.606 | 6 | 0.9180 | 0.9144 | 0.9031 | 0.9565 |
+| all nodes without four (14,003) | lasso | 0.0001 | 0.1074 | 92 | 0.9222 | 0.9095 | 0.8943 | 0.9560 |
+| all nodes (14,007; of record) | lasso | 0.001 | 0.0686 | 97 | 0.9286 | 0.9164 | 0.9046 | 0.9530 |
+
+The four left out are nodes 5396 (*oprD*, PA0958), 12215 (*bla*OXA-4), 12578 (*msr(E)*) and 6262 (an IS6100
+transposase).
+
+| difference | holdout | `test_thinned` | ST155 |
+|---|---|---|---|
+| six-gene lasso − two-gene lasso | +0.0279 [+0.0180, +0.0383] | +0.0267 [+0.0129, +0.0414] | +0.0239 [−0.0003, +0.0537] |
+| six-gene lasso − all-gene lasso | −0.0019 [−0.0095, +0.0055] | −0.0016 [−0.0127, +0.0093] | +0.0035 [−0.0217, +0.0288] |
+| six-gene ridge − all-gene lasso | −0.0034 [−0.0112, +0.0037] | −0.0042 [−0.0146, +0.0062] | +0.0046 [−0.0199, +0.0288] |
+| all without four − all-gene lasso | −0.0069 [−0.0139, −0.0007] | −0.0103 [−0.0205, −0.0007] | +0.0031 [−0.0114, +0.0184] |
+| all without four − two-gene lasso | +0.0230 [+0.0118, +0.0348] | +0.0180 [+0.0027, +0.0338] | +0.0235 [−0.0056, +0.0538] |
+
+- **Six genes read as the 97 do.** Adding the four efflux-regulator and *qnr* nodes to *gyrA* + *gyrB*
+  gives +0.028 on the holdout and +0.027 on `test_thinned`, and the six-gene arm is within 0.002 of the
+  all-gene lasso on both, with intervals that span zero. The six-gene lasso's weights at its chosen point:
+  *gyrB* 0.93, *gyrA* 0.91, *qnrVC1* 0.75, *mexR* 0.60, *nalD* 0.28, *mexZ* 0.19
+  (`lasso_gyra_gyrb_efflux_qnr_layered_gene_head_weights_ciprofloxacin.csv`).
+- **The six-gene lasso over the six C₁ values:** holdout 0.8985, 0.9042, 0.9131, 0.9144*, 0.9038, 0.8857.
+- **Leaving out the four other-class genes costs 0.007 on the holdout and 0.010 on `test_thinned`** (both
+  intervals end just short of zero) and keeps +0.023 and +0.018 over two genes. Part of the cost is again
+  the choice of C₁: validate chose 0.0001 by 0.0005, and at 0.001 the arm reads 0.9126 on the holdout.
+- **The removal is not clean, which limits what this refit can say.** The refit keeps 92 genes, 42 of them
+  among the 97. Its sixth-ranked gene is node 6001, absent from the full model, which BacAtlas also names
+  *oprD* (product "OprD family porin", 676 train carriers); node 6645, a third node with that name, is in
+  both models. Whether 6001 and 6645 are *oprD* alleles or other porins of the family has not been checked.
+  *sul1* (node 6031), *bla*VIM-2 (8437) and node 7566 are also among its 50 new genes
+  (`lasso_allgenes_without_other_class_layered_gene_head_weights_ciprofloxacin.csv`).
+
+**A solver-free optimality check, new with these runs** (`optimality_violation` in the table: the largest
+breach of the first-order conditions, as a fraction of the bound).
+
+- At the chosen points it is at most 4.3 × 10⁻⁴ for 15 of the 17 arms. The three-gene lasso reads
+  1.2 × 10⁻² and the six-gene ridge 3.6 × 10⁻³, both at weak layer-2 penalties; liblinear and `saga`
+  agree with skglm on the three-gene lasso's weights to 2.0 × 10⁻⁴.
+- **Away from the chosen points it flags fits the solver called converged.** 24 of the 102 (arm, C₁) cells
+  exceed 10⁻³ and 6 exceed 10⁻². The largest are 1.5 (10 %-lasso elastic net on 100 genes, C₁ = 10⁻⁵,
+  C₂ = 195) and 0.29 (six-gene lasso, C₁ = 1, C₂ = 166). All are at weak layer-2 penalties, where the
+  bound is small beside the loss's gradient. Those cells of the by-C₁ tables are read-outs of fits this
+  check does not certify. No chosen point is among them.
+- Second-solver agreement at the chosen points: the lasso arms against liblinear within 3.4 × 10⁻⁴ in
+  every weight, the small sets and the 100-gene elastic nets against `saga` within 2.7 × 10⁻⁵, and no
+  gene kept by one solver only (`cross_check_*` columns). The all-gene elastic nets have no second solver.
+
+**Phase 2 — the joint group lasso.** One fit of every gene's 960 weights together: mean logistic loss
+`+ λ Σ_g ‖β_g‖₂`, intercept unpenalised, features standardised as layer 1's, so a gene is kept whole or
+dropped whole. λ is chosen on validate by AUROC.
+
+- **The block store.** `…/gene_subset_heads/joint_group_lasso/node_blocks_ciprofloxacin/`: every in-band
+  node's vectors, float32, 14,828,592 train blocks (56.9 GB) and 12,969,037 others (49.8 GB), over the same
+  14,007 nodes and 4,545 genomes as layer 1 (`manifest.json`). Job 58686946 @ `f357338`, 35m58s; its peak
+  sat at its 64 GB request, so the driver now asks for 96 GB. **Gate passed** (`verification.json`): six
+  nodes' layer-1 columns rebuilt from the blocks (1762, 3116, 2204, 5396, 6262, 12578; 2,421 down to 33
+  train carriers) match the C₁ = 0.01 matrix within 4.7 × 10⁻⁷ in every genome's logit, with equal carrier
+  counts and no genome holding a node twice.
+- **Runs (one A100 each).** All 14,007 genes: job 58700259 @ `e68d3ef`, 4m11s in all; 24 s to load the
+  train blocks, 19 path points fitted in 176 s. The 100 genes of `pool_top100`: job 58701349 @ `5f1862c`,
+  25 path points in 42 s. `joint-collect`: job 58702100 @ `5f1862c`. Everything is in
+  `…/gene_subset_heads/joint_group_lasso/`: per arm `<arm>_joint_group_lasso{,_path,_weights}_ciprofloxacin.csv`,
+  `…_scores_…npz`, `…_coefficients_…npz`, `…_manifest.json`; and
+  `all_arms_joint_group_lasso_{table,paired_bootstrap}_ciprofloxacin.csv`.
+- **Gates.** (1) Every gene is zero at the top of both paths. (2) Every path point meets the optimality
+  conditions of the whole problem, computed in float64 from the blocks over all genes: the largest breach
+  is 9.8 × 10⁻⁴ of λ over the 19 all-gene points (1.4 × 10⁻⁴ at the chosen one) and 5.0 × 10⁻⁴ over the
+  25 100-gene points (`…_path_…csv`). (3) Against skglm's dense group prox-Newton on the 100-gene set, at
+  the path points of 2 and 5 genes: the same genes kept, weights within 0.06 % of the largest weight
+  (1.4 × 10⁻⁷ against 2.2 × 10⁻⁴; 5.5 × 10⁻⁶ against 9.1 × 10⁻³), validate logits within 0.004, validate
+  AUROC within 0.0001; skglm took 40 s and 61 s. At the chosen point (35 genes) skglm keeps the same 35, with weights within 1.3 × 10⁻⁵ of a largest weight of 0.020, validate logits within 0.0006 and validate AUROC 0.9076 from both; that one point took skglm 24 min (1,452 s). All three are in the `reference_*` columns of `joint_top100_joint_group_lasso_path_ciprofloxacin.csv` and the manifest's `reference_checks`.
+- ⚠ **In float32 the fit stalls.** The first 100-gene run (job 58696516 @ `9c0835b`, cancelled) held the
+  working matrix in float32: three path points in a row ran to the 100,000-iteration cap with the breach
+  near 10⁻⁴ in absolute terms. In float64 the same three converged in 750 to 1,025 iterations. The fit is
+  float64 from `e68d3ef`; the store stays float32.
+
+Each joint arm at the λ validate chose, beside the two-layer arms on the same input set
+(`all_arms_joint_group_lasso_table_ciprofloxacin.csv`; two-layer rows from the table above):
+
+| input set | model | genes kept | validate | holdout | `test_thinned` | ST155 |
+|---|---|--:|--:|--:|--:|--:|
+| `pool_top100` (100) | **joint group lasso** (λ/λ_max 0.040) | 35 | 0.9076 | 0.8946 | 0.8780 | 0.9513 |
+| | two-layer, lasso | 33 | 0.9189 | 0.8860 | 0.8715 | 0.9465 |
+| | two-layer, ridge | 100 | 0.9117 | 0.8810 | 0.8639 | 0.9474 |
+| all nodes (14,007) | **joint group lasso** (λ/λ_max 0.079) | 169 | 0.9150 | 0.9003 | 0.8757 | 0.9460 |
+| | two-layer, lasso | 97 | 0.9286 | 0.9164 | 0.9046 | 0.9530 |
+| | two-layer, ridge | 14,007 | 0.9030 | 0.8860 | 0.8592 | 0.9381 |
+
+Paired bootstrap, 2,000 resamples, 95 % interval (`all_arms_joint_group_lasso_paired_bootstrap_ciprofloxacin.csv`):
+
+| difference | holdout | `test_thinned` | ST155 |
+|---|---|---|---|
+| joint, all genes − two-layer lasso, all genes | −0.0161 [−0.0266, −0.0055] | −0.0290 [−0.0453, −0.0129] | −0.0070 [−0.0303, +0.0155] |
+| joint, all genes − two-layer ridge, all genes | +0.0143 [+0.0043, +0.0250] | +0.0165 [+0.0014, +0.0323] | +0.0078 [−0.0110, +0.0305] |
+| joint, all genes − two-gene lasso | +0.0138 [−0.0005, +0.0285] | −0.0007 [−0.0221, +0.0197] | +0.0134 [−0.0299, +0.0559] |
+| joint, 100 genes − two-layer lasso, 100 genes | +0.0086 [+0.0011, +0.0163] | +0.0065 [−0.0053, +0.0188] | +0.0048 [−0.0206, +0.0299] |
+| joint, 100 genes − two-layer lasso, all genes | −0.0217 [−0.0314, −0.0126] | −0.0267 [−0.0409, −0.0133] | −0.0017 [−0.0408, +0.0321] |
+
+**What the joint tables show** (descriptive; none of it is a conclusion about mechanism):
+
+1. **Over all genes the joint model is below the two-layer lasso on every read-out:** 0.016 on the holdout
+   and 0.029 on `test_thinned`, intervals clear of zero; ST155 not resolved. It is above the two-layer
+   ridge, and level with two genes on `test_thinned`.
+2. **No λ on its path does better.** Along the all-gene path the holdout peaks at the chosen point (0.9003)
+   and `test_thinned` one point earlier (0.8765, 93 genes); these columns are report only
+   (`joint_allgenes_joint_group_lasso_path_ciprofloxacin.csv`).
+3. **On the same 100 genes the joint model is a little above the two-layer lasso** on the holdout (+0.009,
+   interval just clear of zero) although validate put it lower (0.9076 against 0.9189).
+4. **The all-gene path ended on the working-set cap, not on validate's stopping rule.** The next λ needed
+   more than 800 genes. By then validate had fallen at each of the seven points after its best, from
+   0.9150 (169 genes) to 0.8856 (770 genes).
+5. **The joint model keeps different genes** (`joint_allgenes_joint_group_lasso_weights_ciprofloxacin.csv`;
+   rank is by the train standard deviation of the gene's contribution to the logit):
+   - 169 genes, 16 of them among the two-layer lasso's 97. **Neither *gyrB* nor *parC* is kept**, nor
+     *bla*OXA-4. Kept, with rank: *gyrA* 1, *oprD* (5396) 2, the IS6100 transposase 3, *sul1* 4, *mexR* 5,
+     *mexZ* 6, *ampD* 13, *msr(E)* 15, *qnrVC1* 24, *nalD* 57.
+   - *gyrA* holds 24 % of the summed contribution and the top ten 48 %.
+   - **70 of the 169 are carried by under 5 % of train genomes and 44 by at least 95 %.** The two-layer
+     lasso's 97 split 14 and 71; the 14,007 nodes split 4,645 and 5,119. 55 of the 169 have a PAO1 PA
+     number, against 76 of the 97.
+   - The 100-gene joint fit keeps 35 genes, 10 of them among the two-layer lasso's 33 on that set, and
+     does not keep *parC* (`joint_top100_joint_group_lasso_weights_ciprofloxacin.csv`). `pool_top100`
+     does not contain *gyrB*.
+
+**Hypotheses offered to David at Checkpoint 2 — not conclusions, and none has been tested.** The first two
+are about the estimator, not the biology:
+
+- **One strength where the two-layer head has two.** λ sets both how many genes are kept and how hard each
+  kept gene's 960 weights are shrunk. Validate chose very strong shrinkage inside each gene for the
+  two-layer head (C₁ = 0.001). The joint model cannot shrink that hard inside a gene without dropping most
+  genes. This was stated before the run (methods doc §14.10). A ridge term inside the blocks (a group
+  elastic net) is the estimator that restores the second strength.
+- **Presence may outweigh sequence under this penalty.** Each dimension is standardised on the zero-imputed
+  matrix, so a rare gene's block is close to 960 copies of one presence/absence column, while a core
+  gene's signal lies in a few allele directions. A penalty on the block norm could then admit a rare gene
+  for its presence before a core gene for its sequence. The two-layer head gives every gene one logit on
+  one scale. The count of rare genes kept, and *gyrB* and *parC* dropped, are consistent with this and do
+  not show it. A group lasso on presence/absence alone would be one way to test it.
+- **Most of the all-gene lasso's gain over two genes may sit in four named genes.** The six-gene arm reads
+  as the 97-gene arm does. Whether the other 91 are interchangeable carriers of the same information, or
+  add something the read-outs cannot resolve, is open.
+- **The other-class genes carry a little ciprofloxacin information that the rest does not replace:** 0.007
+  to 0.010, with the caution that the removal was not clean. The Checkpoint-1 hypothesis that this is
+  co-acquisition or co-selection is untouched by the refit.
+
+**Where this stretch departed from the plan, all inside the agreed estimators** (methods doc §14.9, §14.10):
+
+- *The joint fit centres each dimension as well as scaling it.* The plan said scale only. With an
+  unpenalised intercept the two give the same fit; centring is kept because the solver converges faster.
+- *The joint solver uses working sets*, each solved by accelerated proximal gradient, not one proximal
+  gradient over all 13.4 million weights. The optimum is the same and is checked at every point.
+- *Its path stops early* (validate, the 800-gene working-set cap, or a time budget). The two-layer paths
+  ran whole.
+- *The all-gene joint fit was submitted when two of the three reference fits had agreed*, before the third
+  had finished. The third has since agreed (Gates, above).
+- *Elastic-net shares 0.9, 0.5 and 0.1, and the genes of the two refits, are my choices.*
+
+**Code added:** `engine/segment_amr_lr/write_node_block_store.py` and `fit_joint_group_lasso.py` (shared
+engine, new modules); `fit_layered_gene_head.py` gained the elastic net, `--exclude-nodes` and the optimality
+check; `write_per_node_cross_fit_scores.py` had its cohort sweep factored into `sweep_train_band`, outputs
+unchanged. Commands `layer2-elastic-net`, `layer2-refits`, `joint-blocks`, `joint-fit-small`, `joint-fit` and
+`joint-collect` of `apps/pa/scripts/run_pa_gene_subset_heads.sh`.
+
+**Next — David's direction at Checkpoint 2.** Not started, and not to be started without it. Candidates:
+a ridge term inside the joint model's blocks (a group elastic net, a new estimator and so David's decision);
+a presence/absence group lasso as a test of the second hypothesis; the six-gene set on another split or
+drug; a lower prevalence floor (Addendum A); other drugs and cohorts (Addendum C). The block store is
+107 GB on `/nfs/research`, rebuilt in 36 minutes by `joint-blocks`; it is kept until David says otherwise.
 
 **Concatenation does not beat the pooled mean — the gyrA + gyrB gain is fully additive.** Four arms, each
 selecting its L2 penalty on **validate** from `0.001 … 100` so that width and penalty are not confounded
@@ -8576,7 +8821,9 @@ correct.**
 | `$AMR/processed/thinned_random_holdout/psaonly/sketchlib_prune_k6/linear_heads/ciprofloxacin/esm_imputed_zero/per_node_lr_ciprofloxacin.csv` | `apps/pa/scripts/run_pa_gene_subset_heads.sh rank` — the per-node screen fitted on the k6 **train** split, from `esm_with_pseudogenes` and the Nuna assignment parquet | `pool_top100` in Stage A and in Stage C | both `pool_top100` arms |
 | `$AMR/processed/thinned_random_holdout/psaonly/sketchlib_prune_k6/gene_subset_heads/` | `apps/pa/scripts/run_pa_gene_subset_heads.sh` (`heads`, `concat`, `onehot`) and `apps/pa/decompose_two_gene_arm`, from `esm_with_pseudogenes`, the Nuna assignment parquet, the k6 split table and the ARDaP call tables | §3.11's gene-subset Stage A, concatenation, one-hot and decomposition numbers | those numbers |
 | `…/sketchlib_prune_k6/gene_subset_heads/layered_gene_head/per_node_cross_fit_logits_ciprofloxacin_c<C1>.npz` (+ `.manifest.json`) | `run_pa_gene_subset_heads.sh layer1-scores` (`engine/segment_amr_lr/write_per_node_cross_fit_scores`), from `esm_with_pseudogenes`, the Nuna assignment parquet and the k6 split table | `layer1-verify`, `layer2-fit` | every layered number at that C₁ |
-| `…/layered_gene_head/<arm>_layered_gene_head{,_path,_weights}_ciprofloxacin.csv`, `…_scores_ciprofloxacin_c<C1>.npz`, and `all_arms_layered_gene_head_{table,paired_bootstrap}_ciprofloxacin.csv` | `layer2-fit` (`fit_layered_gene_head`) from the matrices; `layer2-collect`, which also reads `pool_gyra_selc_set_mean_scores_ciprofloxacin.npz` | §3.11's two-layer gene head numbers | those numbers |
+| `…/layered_gene_head/<arm>_layered_gene_head{,_path,_weights}_ciprofloxacin.csv`, `…_scores_ciprofloxacin_c<C1>.npz`, and `all_arms_layered_gene_head_{table,paired_bootstrap}_ciprofloxacin.csv` | `layer2-fit`, `layer2-elastic-net` and `layer2-refits` (`fit_layered_gene_head`) from the matrices; `layer2-collect`, which also reads `pool_gyra_selc_set_mean_scores_ciprofloxacin.npz` and rewrites both `all_arms_*` files from every arm table present | §3.11's two-layer gene head numbers; `joint-collect` | those numbers |
+| `…/sketchlib_prune_k6/gene_subset_heads/joint_group_lasso/node_blocks_ciprofloxacin/` (`{train,other}_blocks_NNN.npy`, `index.npz`, `manifest.json`, `verification.json`; 107 GB) | `run_pa_gene_subset_heads.sh joint-blocks` (`engine/segment_amr_lr/write_node_block_store`), from `esm_with_pseudogenes`, the Nuna assignment parquet and the k6 split table; verified against the C₁ = 0.01 layer-1 matrix | `joint-fit-small`, `joint-fit` (which refuse a store whose verification has not passed) | every joint group lasso number |
+| `…/joint_group_lasso/<arm>_joint_group_lasso{,_path,_weights}_ciprofloxacin.csv`, `…_scores_…npz`, `…_coefficients_…npz`, `…_manifest.json`, and `all_arms_joint_group_lasso_{table,paired_bootstrap}_ciprofloxacin.csv` | `joint-fit-small`, `joint-fit` (`fit_joint_group_lasso`) from the block store; `joint-collect`, which also reads the two-layer arms' score files and `pool_gyra_selc_set_mean_scores_ciprofloxacin.npz` | §3.11's joint group lasso numbers | those numbers |
 | `…/psaonly/sketchlib_prune_k6/models_epoch12/binary_pool_{gyra,gyra_gyrb,fq3,top100}/ciprofloxacin/` | `apps/pa/scripts/train_pa_gene_subset_models.sh submit` (`finetune_amr --pool-nodes`) from `esm_with_pseudogenes`, the Nuna assignment parquet, the k6 split table and, for `pool_top100`, the k6 ranking two rows up | `…/psaonly/readout_binary_gene_subset_pools.csv` (`engine.finetune.score_thinned_holdout`) | §3.11's gene-subset Stage C numbers |
 | `$AMR/processed/thinned_random_holdout/pseudomonadales_enterobacterales/{unthinned_balanced, sketchlib_prune_k{4,6}}/splits/` | `engine/splits/balance_species_to_reference_rate` over the source table (null) or over `splits_before_balancing/` (thinned), seed 1 | arm iii (not trained); `genomes_to_embed_per_arm.csv` | arm iii's models and the cost table |
 | FT `results.json` | `engine/finetune/finetune_amr` | every quoted FT number | Every FT AUROC in §3.1 |

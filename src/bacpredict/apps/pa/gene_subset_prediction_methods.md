@@ -901,7 +901,8 @@ from the same sweep as layer 1 (`sweep_train_band`, `collect_core_subset`).
   zero-imputed train matrix (absent genomes counted as zeros, a dimension that never varies left unscaled).
   Centring turns an absent genome's zeros into the constant row `−mean/scale`, which is never stored: the
   gradient on gene *g* is `(Σ_carriers r_i x_ig − mean_g Σ_i r_i) / (n · scale_g)`.
-- **Working sets.** At one λ the fit is solved on a set of genes only, as a dense matrix on the GPU. Then
+- **Working sets.** At one λ the fit is solved on a set of genes only, as a dense float64 matrix on the
+  GPU. Then
   every gene's gradient is computed from the blocks, and any gene outside the set whose gradient norm
   exceeds λ is added and the fit repeated. It ends when no outside gene violates. That is the optimality
   condition of the whole problem, so the answer is the joint optimum over all 14,007 genes, not an
@@ -909,6 +910,13 @@ from the same sweep as layer 1 (`sweep_train_band`, `collect_core_subset`).
 - **The restricted fit** is accelerated proximal gradient (FISTA) with restarts. The penalty's proximal
   step shrinks each gene's block towards zero by its norm. The step size is exact: a quarter of the top
   eigenvalue of the working matrix's Gram matrix, intercept included.
+- **Float64 for the fit, float32 for the store.** The blocks stay at the precision they were written at;
+  the working matrix is built from them in float64 and every iterate is float64. In float32 the fit
+  stalled: on the 100-gene input set three path points in a row ran to the 100,000-iteration cap with the
+  breach held near 10⁻⁴ in absolute terms, and in float64 the same three converged in 750 to 1,025
+  iterations. A fit that stops on the cap logs which gene breaches most and that gene's block norm.
+- **The working set is capped at 800 genes** (15 GB at float64, beside the 57 GB of train blocks on an
+  80 GB GPU). A λ that needs more ends the path, and the tables say so.
 - **Every path point is checked against the optimality conditions of the whole problem**, in float64, from
   the blocks: a kept gene needs `gradient + λ β_g/‖β_g‖ = 0`, a dropped one `‖gradient‖ ≤ λ`, the intercept
   a zero gradient. `optimality_violation` is the largest breach as a fraction of λ; a point is accepted at
@@ -918,14 +926,16 @@ from the same sweep as layer 1 (`sweep_train_band`, `collect_core_subset`).
   a choice.
 - **When it stops.** λ is chosen on validate by AUROC, the first maximum. Unlike the two-layer paths, this
   one does not run whole by default: its weak end is the expensive end, each further point keeping more
-  genes at 9.3 MB a gene. It stops once validate has gone a factor of ten of λ without a new best, or
-  before a working set of more than 1,500 genes, or when a time budget set inside the job's wall time
+  genes at 18.7 MB a gene. It stops once validate has gone a factor of ten of λ without a new best, or
+  before a working set of more than 800 genes, or when a time budget set inside the job's wall time
   runs out. A point being fitted when the budget runs out is discarded. Every table says why the path ended.
 - **Gates for the solver** (`joint-fit-small`, the 100-gene input set): three path points are refitted by
   skglm's dense group prox-Newton, an independent solver given the same standardised matrix; the two must
-  keep the same genes and agree on the weights. Unit tests hold the standardisation against
-  `StandardScaler`, the block gradient against a dense product, and a working set grown one gene at a time
-  against the default.
+  keep the same genes and agree on the weights. The reference fits run after the tables are written and
+  are recorded one at a time, because skglm can take longer on one point than the whole path takes here
+  (measured on the 100-gene set: 24 min for the 35-gene point, against 42 s for the 25-point path). Unit
+  tests hold the standardisation against `StandardScaler`, the block gradient against a dense product, and
+  a working set grown one gene at a time against the default.
 
 **What the joint model can and cannot do that the two-layer head cannot, stated before the run.**
 

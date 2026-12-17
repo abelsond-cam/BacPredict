@@ -149,7 +149,7 @@ JOINT_BLOCKS=$JOINT_OUT/node_blocks_$DRUG
 # reaches early and late shards and both ends of the prevalence band.
 JOINT_VERIFY_NODES=${PA_JOINT_VERIFY_NODES:-$NAMED_NODES 5396 6262 12578}
 BLOCKS_TIME=${BLOCKS_TIME:-01:30:00}
-BLOCKS_MEM=${BLOCKS_MEM:-64G}
+BLOCKS_MEM=${BLOCKS_MEM:-96G}
 JOINT_TIME=${JOINT_TIME:-04:00:00}
 JOINT_SMALL_TIME=${JOINT_SMALL_TIME:-01:00:00}
 JOINT_BUDGET_MIN=${JOINT_BUDGET_MIN:-195}
@@ -637,9 +637,9 @@ stage_joint_blocks() {
             --min-prevalence '$LAYER1_MIN_PREVALENCE' --segment-batch-size 500 \
             --verify-against-scores '$first' --verify-nodes $JOINT_VERIFY_NODES")
     resource_line "$jid" "pa-joint-blocks" "$BLOCKS_MEM" 2 "$BLOCKS_TIME"
-    # mem: one shard is at most 500 nodes x 4,545 genomes x 960 x 4 = 8.7 GB, held twice while it is
-    # stacked; no fitting, so far under layer 1's 53-80 GiB. wall: 29 scans of the store, about a minute
-    # each in layer 1's jobs, plus 107 GB written.
+    # mem: measured. The first build asked for 64 GB and its peak sat at that request (64.0 GiB), so this
+    # asks for half as much again. wall: it took 36 min; 29 scans of the store at about a minute each, plus
+    # 107 GB written.
 }
 
 submit_joint() {  # submit_joint <arm> <wall> <flags...>

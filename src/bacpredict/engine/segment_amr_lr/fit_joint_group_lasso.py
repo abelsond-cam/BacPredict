@@ -17,7 +17,7 @@ How it is fitted, and why each part is there:
   turns an absent gene's zeros into a constant row, but that constant never has to be stored: a product
   with the data is a sum over the present blocks minus the gene's mean times the sum of the residuals.
 * **A working set.** At one ``lambda`` only some genes can be non-zero. The fit is solved on those genes
-  alone, as a dense matrix; then the gradient of *every* gene is computed from the blocks, and any gene
+  alone, as a dense float64 matrix; then the gradient of *every* gene is computed from the blocks, and any gene
   outside the set whose gradient norm exceeds ``lambda`` is added and the fit repeated. It ends when no
   gene outside violates, which is the optimality condition of the whole problem, so the answer is the
   joint optimum and not an approximation to it.
@@ -77,8 +77,8 @@ CHECK_EVERY = 25
 #: The path stops, and says so, before a working set larger than this is built (9.3 MB a gene at 2,429 x 960).
 MAX_WORKING_GROUPS = 800  # 15 GB of working matrix at float64, beside 57 GB of train blocks on an 80 GB GPU
 # The working matrix and every iterate are float64; the blocks stay float32, the precision they were written
-# at. Measured in float32 on the 100-gene set: three path points in a row ran to the iteration cap with the
-# breach held near 1e-4 in absolute terms, and the next converged in a thousand iterations.
+# at. Measured on the 100-gene set: in float32 three path points in a row ran to the 100,000-iteration cap
+# with the breach held near 1e-4 in absolute terms; in float64 the same three converged in 750 to 1,025.
 SOLVE_DTYPE = torch.float64
 MAX_ADDED_PER_ROUND = 200
 #: Blocks handled at once when a product with the data is taken.
