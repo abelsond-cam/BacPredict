@@ -119,11 +119,15 @@ need_baseline() {  # a per-slot run needs the cohort-mean baseline only as the b
     [[ -s $BASELINE && -s ${BASELINE%.*}.json ]] || { echo "no baseline at $BASELINE: run the baseline stage" >&2
                                                      exit 1; }
 }
+cohort_tag() {  # empty for the default cohorts, else what names this one apart (e.g. thinned_k6)
+    local b; b=$(basename "$COHORT_DIR"); b=${b#attribution_cohorts}; b=${b#_}; echo "${b//[^A-Za-z0-9_-]/}"
+}
 job_tag() {  # a short, SLURM-safe suffix so two settings are two jobs, not one refused by live()
     local tag=""
     if [[ $METHOD == gradient_shap ]]; then tag="-shap"; fi
     if [[ -n ${PA_NODE_BASELINE:-} ]]; then tag="$tag-$BELOW_GATE"; fi
     if [[ $METHOD != gradient_shap && $N_STEPS != 200 ]]; then tag="$tag-s$N_STEPS"; fi
+    if [[ -n $(cohort_tag) ]]; then tag="$tag-$(cohort_tag)"; fi
     # The model is not in the tag: it is PA_MODELS, and two models write two PA_ATTR_OUT trees whose run_tag
     # directories have the same name. Name them apart here or live() takes the second for the first.
     if [[ -n ${PA_JOB_SUFFIX:-} ]]; then tag="$tag-${PA_JOB_SUFFIX//[^A-Za-z0-9_-]/}"; fi
@@ -136,6 +140,10 @@ run_tag() {  # one directory per set of scores. Two below-gate rules write the s
     if [[ $METHOD == gradient_shap ]]; then tag="shap${SHAP_SAMPLES}_${PA_SHAP_DRAW:-random}_fp32"; fi
     if [[ -n ${PA_NODE_BASELINE:-} ]]; then tag="${tag}_node_${BELOW_GATE}"; fi
     if [[ $METHOD != gradient_shap && $N_STEPS != 200 ]]; then tag="${tag}_s${N_STEPS}"; fi
+    # A different cohort is a different set of scores, exactly as a different below-gate rule is: the parquets
+    # have the same names and the same columns, so sharing a directory would let one hide the other and leave
+    # `check` comparing a tree against a cohort that did not produce it.
+    if [[ -n $(cohort_tag) ]]; then tag="${tag}_$(cohort_tag)"; fi
     echo "$tag"
 }
 claim() {  # claim <out dir> <sha>: one output directory holds one code version. The resume rule in gene_attribution
