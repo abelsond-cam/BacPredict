@@ -1,5 +1,7 @@
 # BacPredict — project state
 
+> **2026-12-17 @ this commit (`run-on-codon`) — §3.11's within-class permutation null of the two-gene gain only**: every figure read in session from `two_gene_permutation_null_ciprofloxacin.csv` and its manifest (2,000 permutations, seed 0, the penalties of the decomposition of record). The run refits the decomposition before permuting, and **all 14 float columns it shares with `two_gene_decomposition_ciprofloxacin.csv` matched that file exactly** (largest absolute difference 0.0 over six rows), so the null sits on the fits already of record; that file was not overwritten. The null's calibration is a unit test, not an assumption: on cohorts built conditionally independent it is centred on the observed stack and covers at its rate, on a built suppressor it assigns the whole gain to dependence, and on a built rare marker independent of the strong gene it assigns the whole gain to the marker's own distribution. The catalogue 2×2 was counted in session from `ardap_hit_tags.parquet` through `catalogue_call_matrix` over the k6 universe read through `load_splits`, and is **not written to an artifact**; its margins agree with the coverage already of record (2,092 *gyrA*-call and 151 *gyrB*-call carriers, 2,829 resistant, 727 resistant with neither). **Not independently re-verified by a second agent.** Nothing else re-verified.
+>
 > **2026-12-17 @ this commit (`run-on-codon`) — §3.11's Stage C gene-subset fine-tunes, and the naming and split of the two-gene gain, only**: the four arms' holdout and `test_thinned` AUROCs read in session from `readout_binary_gene_subset_pools.csv`, written by `engine.finetune.score_thinned_holdout` at `8df38a8` from each arm's `eval_scores.npz`; ST155, the pooled node ids and the run configuration from each arm's `results.json`; epochs and losses from each `trainer_state.json`; chain states from `sacct`. **All twelve AUROC cells (four arms × holdout, `test_thinned`, ST155) were then recomputed in session with fresh code** straight from the `.npz` files and the k6 split table's `split` and `thinned_keep` columns, and every one matched to four decimals, with the score files' genome sets equal to the table's holdout (1,393) and `holdout_st` (123). The paired bootstrap intervals were computed in session with inline code — 2,000 resamples of the read-out's genomes, seed 0, the same genomes and labels asserted for both arms — and are **not written to an artifact**. The three-way split of the two-gene gain is arithmetic on the decomposition table already of record, re-derived in session with `scipy.stats.norm`; nothing in it is a new measurement. **One seed per arm; not independently re-verified by a second agent**; the Phase 1c whole-genome figures beside the arms were re-read from that model's `eval_scores.npz` by the same scorer, not re-trained. Nothing else re-verified.
 >
 > **2026-12-16 @ this commit (`run-on-codon`) — §3.11's two-gene decomposition only**: every quantity read in session from the decomposition's own CSV, which is written by one run over both representations on one split table, so the per-gene and joint fits share their train set by construction. The identity the decomposition rests on — that the joint logit is the sum of the two per-gene partial scores — is a unit test against a refitted concatenation, and the two discriminators quoted are pinned on synthetic cohorts built to be complementarity and textbook suppression respectively. **Two diagnostics were found wrong and withdrawn rather than reported**: the sign of ρ (it inherits the arbitrary orientation of a near-chance solo fit) and `auroc_a_joint` vs `auroc_a_solo` (a partial score rescaled has the same ROC, so it moved 0.003 on a cohort built to be textbook suppression). **Not independently re-verified by a second agent.** Nothing else re-verified.
@@ -7829,10 +7831,70 @@ measurement.
   combination, so a lower bound on the best one, not an AUROC optimum. It is a third model beside the two heads —
   pooled mean 0.8832 (`pool_gyra_gyrb_selc`), concatenation 0.8846 (`concat_gyra_gyrb`, which is the "joint
   refit" row), two-score stack 0.8857 — and the three agree to within 0.0025.
-- **Not measured:** what the remainder is. A feature that moves a few genomes a long way has the same solo AUROC
-  as one that moves every genome slightly and combines very differently; unequal covariance between the classes
-  would do it too. The assumption-free split — permuting *gyrB*'s score within phenotype class, methods doc
-  §10.1 — **has not been run.**
+- **What the remainder is has now been measured** — next block. The +0.0252 "beyond the binormal model" is
+  **withdrawn as a quantity to quote**: it was two different things added together.
+
+**The assumption-free split — a within-class permutation null** (`apps/pa/decompose_two_gene_arm.py --n-perm`;
+job 58338198 @ `27d767d`, 2 m 25 s, peak 55.4 GB; read from
+`…/gene_subset_heads/two_gene_permutation_null_ciprofloxacin.csv`). *gyrB*'s solo score is permuted **within
+phenotype class**, in the validate genomes the two-score stack is fitted on and in the read-out, the stack is
+refitted, and the AUROC averaged over 2,000 permutations. That keeps each gene's class-conditional distribution
+exactly and destroys every within-class dependence between the two: conditional independence given the
+phenotype, with nothing assumed about shape (methods doc §10.1).
+
+| | ESM holdout | ESM `test_thinned` | ESM ST155 | one-hot holdout | one-hot `test_thinned` | one-hot ST155 |
+|---|--:|--:|--:|--:|--:|--:|
+| *gyrA* alone | 0.8452 | 0.8305 | 0.9054 | 0.8480 | 0.8282 | 0.8971 |
+| stack, *gyrB* permuted within class — mean | 0.8640 | 0.8538 | 0.9089 | 0.8564 | 0.8368 | 0.8973 |
+| …its 2.5th–97.5th percentile | 0.8586–0.8697 | 0.8454–0.8625 | 0.8996–0.9222 | 0.8531–0.8600 | 0.8326–0.8416 | 0.8952–0.9076 |
+| the observed stack | **0.8857** | **0.8756** | 0.9281 | 0.8611 | 0.8395 | 0.9013 |
+| **gain from *gyrB*'s own distribution** | **+0.0188** | +0.0233 | +0.0035 | **+0.0084** | +0.0085 | +0.0002 |
+| **gain from within-class dependence** | **+0.0217** | +0.0218 | +0.0192 | **+0.0047** | +0.0027 | +0.0040 |
+| share of permutations reaching the observed | 0.0005 | 0.0005 | 0.0065 | 0.0065 | 0.151 | 0.331 |
+| ρ within susceptible · within resistant | +0.028 · **−0.212** | −0.033 · −0.203 | −0.020 · −0.403 | −0.013 · −0.062 | −0.013 · −0.013 | −0.022 · −0.101 |
+
+The two gains sum to the stack's gain over *gyrA* alone exactly (+0.0405 on the ESM holdout). 0.0005 is the floor
+of 2,000 permutations: none reached the observed.
+
+**Five things it says, as measurements.**
+
+1. **For ESM the gain is about half *gyrB* by itself and half the two genes' joint structure**: +0.0188 and
+   +0.0217 on the holdout, +0.0233 and +0.0218 on `test_thinned`. The dependence part lies beyond every one of
+   2,000 permutations on both.
+2. **The Gaussian accounting mis-sized both parts.** It gave *gyrB*'s own contribution as +0.0035 where the
+   permutation null gives **+0.0188**, and the dependence as +0.0118 where it gives **+0.0217**. So the
+   "+0.0252 beyond the binormal model" was +0.0153 of *gyrB*'s own signal that the conversion of a solo AUROC to
+   a uniform shift cannot see, and +0.0099 of dependence a single pooled correlation does not capture. A unit
+   test reproduces the first failure on a built cohort: a marker carried by 12 % of the resistant genomes and no
+   susceptible ones, independent of the strong gene, is under-read by quadrature more than threefold.
+3. **The dependence is in the resistant class only.** Within susceptible genomes the two ESM scores are
+   uncorrelated (+0.03, −0.03, −0.02 on the three read-outs); within resistant genomes they are negatively
+   correlated (−0.21, −0.20, −0.40). The binormal yardstick assumes one covariance for both classes, and this is
+   that assumption failing, measured.
+4. **For the one-hot calls the larger part is *gyrB*'s own distribution** (+0.0084 of +0.0131 on the holdout),
+   which the Gaussian accounting put at +0.0006. Its dependence part is +0.0047 and clear of the null on the
+   holdout only (0.0065; 0.15 on `test_thinned`).
+5. **Inside ST155 *gyrB* adds almost nothing by itself** (+0.0035; its solo AUROC there is 0.519) **and the
+   dependence part is about what it is elsewhere** (+0.0192, 0.0065). n = 123.
+
+**The catalogue's own calls show the same sign in the same class** (k6 universe, 4,545 genomes; counted in
+session, any *gyrA* call against any *gyrB* call):
+
+| | *gyrA*+ *gyrB*+ | *gyrA*+ *gyrB*− | *gyrA*− *gyrB*+ | *gyrA*− *gyrB*− | *gyrA*-call rate among *gyrB* carriers · non-carriers |
+|---|--:|--:|--:|--:|--:|
+| resistant (2,829) | 73 | 1,957 | 72 | 727 | **50.3 %** (73/145) · 72.9 % (1,957/2,684) |
+| susceptible (1,716) | 0 | 62 | 6 | 1,648 | 0 % (0/6) · 3.6 % (62/1,710) |
+
+145 of the 151 *gyrB*-call carriers are resistant, and **72 resistant genomes carry a *gyrB* call and no *gyrA*
+call**.
+
+⚠ **Hypothesis, not a finding — for David's read.** A negative dependence between two predictors that appears
+only among the cases is what two **alternative causes of one outcome** produce: conditioning on resistance makes
+its causes compete ("explaining away"; Berkson's bias in epidemiology), so a resistant genome whose *gyrA* looks
+susceptible is more likely to be resistant through *gyrB*. That needs no interaction between the genes — it is
+the opposite structure, substitution — and an additive model uses it in full. It is one reading. It has not been
+separated from *gyrB* sequence marking lineages in which *gyrA*-mediated resistance is rarer, and the ST155
+row, where the dependence persists inside one clone, speaks against that only at n = 123.
 
 **Three findings, and they are measurements.**
 
@@ -7912,6 +7974,13 @@ genomes only — not seed-to-seed or checkpoint-selection variance, which point 
 not comparable between arms (0.91/0.50, 0.70/0.84, 0.81/0.80, 0.57/0.91): AUROC is the comparison, an operating
 point is not the model. **Not interpreted — this is the plan's Checkpoint 3, and it stops here for David's
 read.**
+
+**Next — prepared, not submitted.** A second training seed of `pool_gyra` and `pool_gyra_gyrb`, which is what
+would tell point 2's inversion from run-to-run spread. `train_pa_thinned_models.sh` takes `TRAIN_SEED` (default
+1, at which every path and export is unchanged); `TRAIN_SEED=2 train_pa_gene_subset_models.sh submit pool_gyra
+pool_gyra_gyrb` from the worktree at `27d767d` writes to `…/models_epoch12/binary_pool_{gyra,gyra_gyrb}_seed2/`,
+two A100 chains of about 6 h each. Its `arms` and `status` stages were run and print those paths; nothing is
+queued.
 
 **Concatenation does not beat the pooled mean — the gyrA + gyrB gain is fully additive.** Four arms, each
 selecting its L2 penalty on **validate** from `0.001 … 100` so that width and penalty are not confounded
