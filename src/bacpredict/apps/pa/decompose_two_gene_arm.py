@@ -79,6 +79,26 @@ All on the held-out genomes, from one joint fit and two solo fits on the same tr
                                       between this and ``auroc_joint`` is the value of re-choosing
                                       the direction *inside* each gene, and is not evidence of
                                       anything passing *between* them.
+``auroc_stacked_b_permuted``          the same two-score stack with gene B's score **permuted within
+                                      phenotype class**, in the genomes the stack is fitted on and in
+                                      the read-out, averaged over ``n_perm`` permutations
+                                      (``_lo`` / ``_hi``: their 2.5th and 97.5th percentiles). The
+                                      permutation keeps each gene's class-conditional distribution
+                                      exactly and destroys every within-class dependence between the
+                                      two, so this is **conditional independence given the phenotype
+                                      with nothing assumed about shape** — the assumption-free
+                                      replacement for both binormal yardsticks below.
+``gain_b_own_distribution``           ``auroc_stacked_b_permuted − auroc_a_solo``: what gene B's own
+                                      distribution contributes when it is independent of gene A
+                                      within a class.
+``gain_within_class_dependence``      ``auroc_stacked_solo_scores − auroc_stacked_b_permuted``: what
+                                      the two genes' joint structure within a class adds on top — of
+                                      any form, not only a correlation. ``p_perm`` is the share of
+                                      permutations that reach the observed stack. The two gains sum
+                                      to the stack's gain over gene A alone, exactly.
+``rho_within_class_neg`` / ``_pos``   the within-class correlation of the two solo scores in each
+                                      class separately. The binormal yardsticks assume the two are
+                                      equal; a large difference is one way they fail.
 ``auroc_independent_binormal``        what the joint AUROC would be if the two scores were
                                       **conditionally independent given the label**, under a binormal
                                       model: ``d' = √(d'_A² + d'_B²)``. ⚠ An assumption-laden
@@ -208,6 +228,28 @@ def _pooled_within_class_corr(x: np.ndarray, y: np.ndarray, labels: np.ndarray) 
     return float(np.corrcoef(xc, yc)[0, 1])
 
 
+def _permute_within_class(scores: np.ndarray, labels: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Shuffle ``scores`` among the genomes of each class, leaving every class's own distribution intact.
+
+    What it destroys is the pairing between this score and anything else measured on the same genome —
+    which is exactly the within-class dependence a conditional-independence null has to remove, and nothing
+    more: the score's distribution in each class, and so its own AUROC, are unchanged.
+    """
+    out = np.asarray(scores, dtype=float).copy()
+    for cls in np.unique(labels):
+        idx = np.flatnonzero(labels == cls)
+        out[idx] = out[rng.permutation(idx)]
+    return out
+
+
+def _class_corr(x: np.ndarray, y: np.ndarray, labels: np.ndarray, cls: int) -> float:
+    """Correlation of two scores inside one class; NaN when either is constant there."""
+    m = labels == cls
+    if m.sum() < 3 or np.ptp(x[m]) == 0 or np.ptp(y[m]) == 0:
+        return float("nan")
+    return float(np.corrcoef(x[m], y[m])[0, 1])
+
+
 def _fit(x_train: np.ndarray, y_train: np.ndarray, c: float | None) -> tuple[StandardScaler, LogisticRegression]:
     """Standardise on train, then the pinned logistic head at ``c`` (or the pinned ``C``)."""
     scaler = StandardScaler().fit(x_train)
@@ -225,6 +267,8 @@ def decompose(
     *,
     stack_ids: list[str] | None = None,
     c: float | None = None,
+    n_perm: int = 0,
+    perm_seed: int = 0,
 ) -> dict:
     """Fit gene A alone, gene B alone and the two concatenated; split the joint logit by gene.
 
@@ -242,6 +286,11 @@ def decompose(
     c : float, optional
         Inverse L2 strength for all three fits. ``None`` keeps the pinned value. One value for all
         three, so a difference between them is not a difference in penalty.
+    n_perm : int
+        Within-class permutations of gene B's score for the conditional-independence null. ``0`` (the
+        default) skips it and leaves its fields NaN. Needs ``stack_ids``: the null refits the stack.
+    perm_seed : int
+        Seed of the permutations. They draw from their own generator, so no other output moves with it.
 
     Returns
     -------
@@ -267,6 +316,7 @@ def decompose(
     # what cannot be had by combining two fixed per-gene scores, however cleverly — it is the value of
     # re-choosing the direction inside each gene's own block.
     auroc_stacked = float("nan")
+    perm_aurocs = np.empty(0)
     if stack_ids:
         st = [s for s in stack_ids if s in set(shared)]
         if st and len({label_map[s] for s in st}) == 2:
@@ -278,6 +328,20 @@ def decompose(
             auroc_stacked = float(roc_auc_score(
                 y_ev, sc_st.transform(np.column_stack([s_a_solo, s_b_solo])) @ m_st.coef_.ravel()
             ))
+            # The conditional-independence null. Gene B's score is permuted within class in BOTH places the
+            # stack sees it: where it is fitted, so its weights are the ones independence would give, and
+            # where it is read. Permuting only the read-out would score weights tuned to a dependence the
+            # read-out no longer has.
+            if n_perm > 0:
+                rng = np.random.default_rng(perm_seed)
+                perm_aurocs = np.empty(n_perm)
+                for i in range(n_perm):
+                    b_st = _permute_within_class(stack_tr[:, 1], y_st, rng)
+                    b_ev_perm = _permute_within_class(s_b_solo, y_ev, rng)
+                    sc_p, m_p = _fit(np.column_stack([stack_tr[:, 0], b_st]), y_st, c=None)
+                    perm_aurocs[i] = roc_auc_score(
+                        y_ev, sc_p.transform(np.column_stack([s_a_solo, b_ev_perm])) @ m_p.coef_.ravel()
+                    )
 
     joint_tr = np.hstack([a_tr, b_tr])
     joint_ev = np.hstack([a_ev, b_ev])
@@ -292,7 +356,19 @@ def decompose(
     auroc_a_solo = float(roc_auc_score(y_ev, s_a_solo))
     auroc_b_solo = float(roc_auc_score(y_ev, s_b_solo))
     rho_within = _pooled_within_class_corr(s_a_solo, s_b_solo, y_ev)
+    nan = float("nan")
+    has_perm = perm_aurocs.size > 0
+    perm_mean = float(perm_aurocs.mean()) if has_perm else nan
     return {
+        "auroc_stacked_b_permuted": perm_mean,
+        "auroc_stacked_b_permuted_lo": float(np.percentile(perm_aurocs, 2.5)) if has_perm else nan,
+        "auroc_stacked_b_permuted_hi": float(np.percentile(perm_aurocs, 97.5)) if has_perm else nan,
+        "gain_b_own_distribution": perm_mean - auroc_a_solo,
+        "gain_within_class_dependence": auroc_stacked - perm_mean,
+        "p_perm": float((1 + (perm_aurocs >= auroc_stacked).sum()) / (1 + perm_aurocs.size)) if has_perm else nan,
+        "n_perm": int(perm_aurocs.size),
+        "rho_within_class_neg": _class_corr(s_a_solo, s_b_solo, y_ev, 0),
+        "rho_within_class_pos": _class_corr(s_a_solo, s_b_solo, y_ev, 1),
         "n_train": len(tr), "n_eval": len(ev), "n_eval_pos": int(y_ev.sum()),
         "n_features_a": int(a_tr.shape[1]), "n_features_b": int(b_tr.shape[1]), "c": c,
         "auroc_a_solo": auroc_a_solo,
@@ -336,6 +412,10 @@ def build_parser() -> argparse.ArgumentParser:
                         "pinned C. Pass the value that representation's arms selected on validate.")
     p.add_argument("--c-onehot", type=float, default=None, help="Override --c for the one-hot representation.")
     p.add_argument("--species", default=None)
+    p.add_argument("--n-perm", type=int, default=1000,
+                   help="Within-class permutations of the weak gene's score for the conditional-independence "
+                        "null. 0 skips it.")
+    p.add_argument("--perm-seed", type=int, default=0)
     p.add_argument("--out", type=Path, required=True)
     return p
 
@@ -376,7 +456,8 @@ def main() -> None:
     for representation, fa, fb, c in (("esm", esm_a, esm_b, args.c),
                                       ("onehot", oh_a, oh_b, args.c_onehot if args.c_onehot is not None else args.c)):
         for readout, ids in readouts.items():
-            out = decompose(fa, fb, label_map, train_ids, ids, stack_ids=validate_ids, c=c)
+            out = decompose(fa, fb, label_map, train_ids, ids, stack_ids=validate_ids, c=c,
+                            n_perm=args.n_perm, perm_seed=args.perm_seed)
             rows.append({"representation": representation, "readout": readout,
                          "gene_a": args.gene_a, "gene_b": args.gene_b, **out})
     frame = pd.DataFrame(rows)
@@ -386,12 +467,17 @@ def main() -> None:
         "split_table": str(args.split_table), "embed_dir": str(args.embed_dir),
         "hit_tags": str(args.hit_tags), "nodes": [args.node_a, args.node_b],
         "genes": [args.gene_a, args.gene_b], "c_esm": args.c, "c_onehot": args.c_onehot,
+        "n_perm": args.n_perm, "perm_seed": args.perm_seed,
         "head": "StandardScaler + LogisticRegression(L2, lbfgs) — segment_amr_lr.fit_lr.LOGREG_KW",
     }, indent=2, default=str))
     with pd.option_context("display.width", 250, "display.max_columns", 40):
         print(frame[["representation", "readout", "auroc_a_solo", "auroc_b_solo",
                      "auroc_independent_binormal", "rho_within_class", "auroc_binormal_at_rho",
                      "auroc_stacked_solo_scores", "auroc_joint", "auroc_b_joint"]].to_string(index=False))
+        print(frame[["representation", "readout", "auroc_a_solo", "auroc_stacked_b_permuted",
+                     "auroc_stacked_b_permuted_lo", "auroc_stacked_b_permuted_hi", "auroc_stacked_solo_scores",
+                     "gain_b_own_distribution", "gain_within_class_dependence", "p_perm",
+                     "rho_within_class_neg", "rho_within_class_pos"]].to_string(index=False))
 
 
 if __name__ == "__main__":

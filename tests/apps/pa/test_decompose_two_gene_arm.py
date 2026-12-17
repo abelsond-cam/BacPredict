@@ -197,11 +197,37 @@ def test_at_rho_zero_the_general_formula_is_the_independence_one():
         )
 
 
-def test_a_positive_within_class_correlation_beats_independent_addition():
-    """The arithmetic of suppression: a correlated partner buys more than an independent one."""
-    independent = dec._binormal_auroc_at_rho(0.845, 0.571, 0.0)
-    correlated = dec._binormal_auroc_at_rho(0.845, 0.571, 0.5)
-    assert correlated > independent
+def test_the_four_regions_of_rho_fall_where_the_algebra_puts_them():
+    """Enhancement below zero, redundancy just above it, and enhancement again only past the upper boundary.
+
+    "A correlated partner buys more than an independent one" is false in general, and this pins where it is
+    false: for a weak gene above chance, a small POSITIVE within-class correlation makes the pair worth
+    LESS than independent addition.
+    """
+    from scipy.stats import norm
+
+    a, b = 0.8452, 0.5695
+    d_a, d_b = (np.sqrt(2) * norm.ppf(v) for v in (a, b))
+    quadrature = dec._binormal_auroc_at_rho(a, b, 0.0)
+    redundancy_ends = d_b / d_a
+    enhancement_resumes = 2 * d_a * d_b / (d_a ** 2 + d_b ** 2)
+
+    assert dec._binormal_auroc_at_rho(a, b, -0.19) > quadrature, "region I: enhancement"
+    assert dec._binormal_auroc_at_rho(a, b, 0.5 * redundancy_ends) < quadrature, "region II: redundancy"
+    # at the end of redundancy the weak gene's weight is zero, and the pair is worth the strong gene alone
+    assert dec._binormal_auroc_at_rho(a, b, redundancy_ends) == pytest.approx(a, abs=1e-9)
+    between = 0.5 * (redundancy_ends + enhancement_resumes)
+    assert dec._binormal_auroc_at_rho(a, b, between) < quadrature, "region III: negative weight, still below"
+    assert dec._binormal_auroc_at_rho(a, b, enhancement_resumes) == pytest.approx(quadrature, abs=1e-9)
+    assert dec._binormal_auroc_at_rho(a, b, 0.5) > quadrature, "region IV: above again"
+
+
+def test_the_sign_of_rho_decides_the_answer_for_a_gene_above_chance():
+    """The same |rho| is a gain on one side of zero and nothing on the other — so the sign must be read."""
+    a, b = 0.8452, 0.5695
+    negative, positive = dec._binormal_auroc_at_rho(a, b, -0.19), dec._binormal_auroc_at_rho(a, b, +0.19)
+    assert negative - a > 0.014
+    assert abs(positive - a) < 0.001
 
 
 def test_a_chance_partner_still_helps_when_it_is_correlated_within_class():
@@ -212,8 +238,12 @@ def test_a_chance_partner_still_helps_when_it_is_correlated_within_class():
     assert with_rho > 0.90, "a correlated chance partner is worth a great deal"
 
 
-def test_the_sign_of_rho_does_not_matter_to_the_size_of_the_gain():
-    """Errors that track and errors that oppose are both exploitable, by the same magnitude."""
+def test_flipping_a_score_flips_rho_with_it_and_changes_nothing():
+    """The arithmetic is invariant to a score's orientation — which is NOT the same as ignoring rho's sign.
+
+    Turning gene B's score upside down sends its AUROC to 1 − AUROC and rho to −rho together. What the
+    formula reads is the sign of rho RELATIVE to the two validities, and that is unchanged.
+    """
     assert dec._binormal_auroc_at_rho(0.845, 0.571, 0.5) == pytest.approx(
         dec._binormal_auroc_at_rho(0.845, 1 - 0.571, -0.5), abs=1e-12
     )
@@ -252,3 +282,101 @@ def test_without_stack_ids_the_yardstick_is_nan_rather_than_quietly_fitted_on_tr
     train, hold = _split(ids)
     out = dec.decompose(fa, fb, labels, train, hold, c=1.0)
     assert np.isnan(out["auroc_stacked_solo_scores"])
+
+
+def _thirds(ids):
+    return ([s for i, s in enumerate(ids) if i % 3 == 0], [s for i, s in enumerate(ids) if i % 3 == 1],
+            [s for i, s in enumerate(ids) if i % 3 == 2])
+
+
+def test_within_class_permutation_keeps_each_class_distribution_and_breaks_the_pairing():
+    rng = np.random.default_rng(0)
+    labels = (rng.random(400) < 0.4).astype(int)
+    scores = rng.normal(size=400) + labels
+    permuted = dec._permute_within_class(scores, labels, np.random.default_rng(1))
+    for cls in (0, 1):
+        assert np.array_equal(np.sort(permuted[labels == cls]), np.sort(scores[labels == cls]))
+    assert not np.array_equal(permuted, scores)
+    from sklearn.metrics import roc_auc_score
+    assert roc_auc_score(labels, permuted) == pytest.approx(roc_auc_score(labels, scores), abs=1e-12)
+
+
+def test_the_two_gains_sum_to_the_stack_gain_exactly():
+    ids, labels, a, b = _complementarity(n=1800)
+    fa, fb = _frames(a, b, ids)
+    train, stack, hold = _thirds(ids)
+    out = dec.decompose(fa, fb, labels, train, hold, stack_ids=stack, c=1.0, n_perm=50)
+    total = out["auroc_stacked_solo_scores"] - out["auroc_a_solo"]
+    assert out["gain_b_own_distribution"] + out["gain_within_class_dependence"] == pytest.approx(total, abs=1e-12)
+    assert out["n_perm"] == 50
+
+
+def test_an_independent_weak_gene_owes_nothing_to_within_class_dependence():
+    """Built conditionally independent: over repeated cohorts the null is centred on the observed stack.
+
+    One cohort is not enough to assert this on. A cohort's REALISED within-class correlation is never
+    exactly zero, and the split is sensitive enough to see it — a sample rho of −0.06 reads as +0.005 of
+    dependence gain — so any single cohort lands outside the null's 95 % interval one time in twenty, as
+    it should. What must hold is that the gain averages to nothing and the interval covers at its rate.
+    """
+    gains, outside = [], 0
+    for seed in range(8):
+        ids, labels, a, b = _complementarity(n=1800, seed=seed)
+        fa, fb = _frames(a, b, ids)
+        train, stack, hold = _thirds(ids)
+        out = dec.decompose(fa, fb, labels, train, hold, stack_ids=stack, c=1.0, n_perm=100)
+        gains.append(out["gain_within_class_dependence"])
+        outside += not (out["auroc_stacked_b_permuted_lo"] <= out["auroc_stacked_solo_scores"]
+                        <= out["auroc_stacked_b_permuted_hi"])
+        assert out["gain_b_own_distribution"] > 0, "B's own weak signal is what the null keeps"
+    assert abs(np.mean(gains)) < 0.003
+    assert outside <= 2
+
+
+def test_a_suppressor_owes_everything_to_within_class_dependence():
+    """Built so B predicts nothing alone: under the null it adds nothing, and the whole gain is dependence."""
+    ids, labels, a, b = _suppression(n=3000, seed=3)
+    fa, fb = _frames(a, b, ids)
+    train, stack, hold = _thirds(ids)
+    out = dec.decompose(fa, fb, labels, train, hold, stack_ids=stack, c=1.0, n_perm=200)
+    assert abs(out["gain_b_own_distribution"]) < 0.02
+    assert out["gain_within_class_dependence"] > 0.2
+    assert out["auroc_stacked_solo_scores"] > out["auroc_stacked_b_permuted_hi"]
+    assert out["p_perm"] == pytest.approx(1 / 201)
+
+
+def test_a_rare_specific_marker_gains_through_its_own_distribution_not_through_dependence():
+    """A few genomes moved a long way, independently of gene A.
+
+    This is the case the binormal yardstick misreads: B's solo AUROC is near chance, so quadrature says it
+    adds almost nothing, yet it adds several points — with no dependence on A at all. The permutation
+    null has to put that gain under "B's own distribution", and it does.
+    """
+    rng = np.random.default_rng(5)
+    n = 6000
+    ids = [f"G{i:05d}" for i in range(n)]
+    y = (rng.random(n) < 0.6).astype(int)
+    a = np.column_stack([y * 1.4 + rng.normal(size=n), rng.normal(size=n)])
+    carrier = (y == 1) & (rng.random(n) < 0.12)            # 12 % of resistant, no susceptible, blind to A
+    b = np.column_stack([carrier.astype(float), rng.normal(size=n)])
+    fa, fb = _frames(a, b, ids)
+    train, stack, hold = _thirds(ids)
+    out = dec.decompose(fa, fb, {s: int(v) for s, v in zip(ids, y, strict=True)}, train, hold,
+                        stack_ids=stack, c=1.0, n_perm=200)
+    assert out["auroc_b_solo"] < 0.58
+    binormal_gain = out["auroc_independent_binormal"] - out["auroc_a_solo"]
+    assert out["gain_b_own_distribution"] > 3 * binormal_gain, "the yardstick under-reads a rare marker"
+    assert out["gain_b_own_distribution"] > 0.01
+    assert abs(out["gain_within_class_dependence"]) < 0.005
+
+
+def test_no_permutations_leaves_the_null_fields_nan_and_everything_else_untouched():
+    ids, labels, a, b = _complementarity(n=900)
+    fa, fb = _frames(a, b, ids)
+    train, stack, hold = _thirds(ids)
+    plain = dec.decompose(fa, fb, labels, train, hold, stack_ids=stack, c=1.0)
+    with_null = dec.decompose(fa, fb, labels, train, hold, stack_ids=stack, c=1.0, n_perm=20, perm_seed=7)
+    assert np.isnan(plain["auroc_stacked_b_permuted"]) and plain["n_perm"] == 0
+    for key in ("auroc_a_solo", "auroc_b_solo", "auroc_joint", "auroc_stacked_solo_scores", "rho_within_class",
+                "auroc_binormal_at_rho"):
+        assert plain[key] == with_null[key]

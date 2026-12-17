@@ -21,6 +21,10 @@
 #   submit        Stage C — one chain per arm
 #   status        per arm: finished, newest checkpoint, live jobs
 #
+#   TRAIN_SEED=2 … submit pool_gyra pool_gyra_gyrb     the same arms at another training seed, written beside the
+#                 first (…/binary_<arm>_seed2/). One seed per arm cannot tell an arm effect from run-to-run
+#                 spread, and the validate AUROC of these runs moves by up to 0.06 between epochs.
+#
 # THE ARMS, and why they are these four (Stage A's numbers, PROJECT_STATE §3.11):
 #   pool_gyra     gyrA alone. Frozen ESM 0.8372 holdout. Unlikely to gain from fine-tuning — one token's
 #                 contextualised row — but it is the cleanest test of whether the mechanism helps at all.
@@ -121,7 +125,7 @@ arms)
     echo "ranking $RANKING"
     for a in "${ARMS[@]}"; do
         printf '%-15s nodes %-40s -> %s\n' "$a" "$(nodes_of "$a")" \
-            "$K/models_${STOPPING:-epoch12}/binary_$a/$DRUG"
+            "$K/models_${STOPPING:-epoch12}/binary_$a$([[ ${TRAIN_SEED:-1} == 1 ]] || echo "_seed$TRAIN_SEED")/$DRUG"
     done
     echo
     echo "Nothing submitted. 'smoke' first — the pool-mask path is new code on every batch, and a smoke that"

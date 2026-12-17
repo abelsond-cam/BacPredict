@@ -85,6 +85,7 @@
 # collect; default the four attribution drugs), LINKS (4), LINK_TIME (04:00:00), TRAIN_CORES (8), TRAIN_MEM (64G),
 # SMOKE_DRUG, SMOKE_K, SMOKE_LINK1_TIME, OVERWRITE=1 (let `splits` replace tables whose content differs: every
 # model trained on the old tables is then invalid).
+# TRAIN_SEED (1): the training seed. Another value trains the same run again beside the first, in <arm>_seed<N>.
 set -euo pipefail
 
 # What the array reads from the environment (sbatch --export=ALL) must come from this driver, not a stale login shell
@@ -180,13 +181,20 @@ MEM=${TRAIN_MEM:-64G}
 SMOKE_DRUG=${SMOKE_DRUG:-meropenem}
 SMOKE_K=${SMOKE_K:-4}
 
+# A REPEAT AT ANOTHER SEED IS A DIFFERENT RUN, so the seed is part of the path too. Every run of record was trained
+# at seed 1, and TRAIN_SEED=1 (the default) leaves every path and every export exactly as it was: the suffix and
+# the SEED export appear only for another seed. Without the suffix a second seed would find the first's
+# results.json and be skipped as already done -- or, with it removed, be written over it.
+TRAIN_SEED=${TRAIN_SEED:-1}
+[[ $TRAIN_SEED =~ ^[1-9][0-9]*$ ]] || { echo "TRAIN_SEED must be a positive integer, got '$TRAIN_SEED'" >&2; exit 2; }
+SEED_SUFFIX=; [[ $TRAIN_SEED == 1 ]] || SEED_SUFFIX=_seed$TRAIN_SEED
 arm_dir() {  # the models directory name of a model type
     # Which genes the head pools is part of what defines a run, exactly as the stopping rule is (below), so it is
     # part of the path: without POOL_ARM a gene-subset run would be written over the whole-genome comparator it is
     # meant to be measured against. Set by apps/pa/scripts/train_pa_gene_subset_models.sh; empty everywhere else.
     case $1 in
-    binary) echo "binary${POOL_ARM:+_$POOL_ARM}" ;;
-    mic)    echo "censored_interval${POOL_ARM:+_$POOL_ARM}" ;;
+    binary) echo "binary${POOL_ARM:+_$POOL_ARM}$SEED_SUFFIX" ;;
+    mic)    echo "censored_interval${POOL_ARM:+_$POOL_ARM}$SEED_SUFFIX" ;;
     *) echo "unknown model type $1" >&2; exit 2 ;;
     esac
 }
@@ -313,6 +321,8 @@ sys.exit(0 if w >= h * 1.25 else 1)"; then
     # The gene-subset arm (apps/pa/scripts/train_pa_gene_subset_models.sh). Absent, nothing changes and the head
     # pools the genome mean exactly as before.
     [[ -n ${POOL_NODES:-} ]] && exports+=",NUNA_PARQUET=$NUNA_PARQUET,POOL_NODES=$POOL_NODES"
+    # another seed of the same run (TRAIN_SEED above). At seed 1 nothing is exported and the array's own default holds.
+    [[ $TRAIN_SEED == 1 ]] || exports+=",SEED=$TRAIN_SEED"
     # the smoke: 10 genomes, and patience off (on train = validate the AUROC saturates within a few epochs)
     exports+=",NUM_WORKERS=$CORES,$(recipe "$type" "$s/${drug}_split.csv" "${smoke:+1000}")${smoke:+,N_SAMPLES=10}"
     if [[ $STOPPING == epoch12 && -z $smoke ]]; then
