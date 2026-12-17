@@ -777,15 +777,36 @@ from `$AMR/processed/thinned_random_holdout/psaonly/sketchlib_prune_k6/linear_he
 
 ### 14.7 Gates for the two-layer head
 
-1. **The old configuration reproduces the two-gene fit of record.** Two genes, C₁ = 0.01, layer 2 fitted on
-   validate, standardised, C = 1, must return the values in
-   `…/gene_subset_heads/two_gene_decomposition_ciprofloxacin.csv` within 0.001. The train-fitted two-gene
-   number is then reported beside it.
-2. **Layer-1 columns reproduce the solo heads** in that same table, within 0.001.
-3. **The split reader** returns the counts of §4, and the node count above the floor is the one in §14.3.
+Two commands: `run_pa_gene_subset_heads.sh layer1-verify` (a job of minutes) rebuilds *gyrA*'s and *gyrB*'s
+heads through the pooled arms' feature path (`node_set_mean_lr.build_set_mean_features`) instead of the
+segment sweep, and `layer2-gate` reads its report and exits 1 on any failed line.
 
-All three are one command, `run_pa_gene_subset_heads.sh layer2-gate`, which reads the table of record from
-disk and exits 1 on any line outside tolerance.
+1. **The matrix equals that second build, genome by genome.** For both genes, every scored genome's logit
+   (validate, holdout, ST155) within 10⁻⁴. Measured difference between two correct float32 builds: 5 × 10⁻⁶.
+2. **The second build is the computation of record.** Fitted in float64, as `decompose_two_gene_arm.py`
+   fitted them, it must return that table's solo AUROCs and its two-gene fit (layer 2 on validate,
+   standardised, C = 1) within 10⁻⁴: `…/gene_subset_heads/two_gene_decomposition_ciprofloxacin.csv`.
+3. **The split reader** returns the counts of §4, the node count above the floor is the one in §14.3, and no
+   layer-1 fit stopped on its iteration cap.
+
+**Why the gate is on logits and not on AUROC.** The first design compared AUROCs within 0.001 and it
+failed on a correct matrix. Genomes that carry the same allele get the same score only to floating-point
+precision; the last bit depends on the float width of the fit and on where a genome's row sat in the
+batch. AUROC counts a last-bit difference as a full ordering. On a small clonal read-out that is most of
+the pairs: *gyrA* alone separates the 123 ST155 genomes into five to seven distinct scores, and three
+computations of that one head read **0.9054** (float64, the value of record), **0.9100** and **0.9148**
+(two float32 fits whose logits agree to 5 × 10⁻⁶). The value of record itself reads 0.9100 once its scores
+are rounded to three places. So:
+
+- **An ST155 AUROC of a one- or two-gene head carries about ±0.005 of pure arithmetic.** Differences of
+  that size between such arms on ST155 are not evidence of anything. The 1,393-genome holdout is not
+  affected at the fourth place for *gyrA*; a near-chance gene (*gyrB* alone) moves by up to 0.002.
+- **Every layered read-out is therefore written twice**: the AUROC as computed, and with the final logits
+  rounded to four places so that scores within arithmetic of each other tie (`auroc_ties_at_4_places`).
+  Where the two differ, the plain one is partly arithmetic.
+- ⚠ **Layer 1 treats a genome that carries a node twice as lacking it** (the per-node screen's single-copy
+  rule), where the pooled arms of record average the copies. Neither *gyrA* nor *gyrB* has a multi-copy
+  carrier in this cohort, so the gate is unaffected; a node that has them will differ on those genomes.
 
 ### 14.8 What it leaves open
 

@@ -169,3 +169,44 @@ def test_a_second_cohort_cannot_overwrite_the_first(tmp_path: Path):
     cohort["split_table"].write_text("\n".join(table[:-1]) + "\n")  # a different table at the same path
     with pytest.raises(ValueError, match="Two cohorts cannot share"):
         _run(cohort, tmp_path / "out")
+
+
+# ---------------------------------------------------------------------------------------------------
+# the matrix against a second build of the same heads
+# ---------------------------------------------------------------------------------------------------
+def _verify(cohort: dict, out_dir: Path, nodes: list[int]) -> dict:
+    from bacpredict.engine.segment_amr_lr import verify_per_node_cross_fit_scores as verify
+
+    return verify.run(scores=layer1.scores_path(out_dir, DRUG, 0.1), split_table=cohort["split_table"],
+                      nuna_assignments=cohort["nuna"], embed_dir=cohort["embed_dir"], nodes=nodes)
+
+
+def test_a_second_build_of_the_same_heads_agrees_genome_by_genome(tmp_path: Path):
+    cohort = _build_cohort(tmp_path)
+    _run(cohort, tmp_path / "out")
+    report = _verify(cohort, tmp_path / "out", [SIGNAL_NODE, ACCESSORY_NODE])
+
+    assert report["passed"] and report["faults"] == []
+    assert [n["within_tolerance"] for n in report["nodes"]] == [True, True]
+    assert all(n["max_abs_logit_difference"] < 1e-4 for n in report["nodes"])
+    assert report["nodes"][1]["genomes_lacking_the_node"] > 0, "the absent genomes were compared too"
+    assert report["n_genomes_in_matrix"] == SPLIT_SIZES and report["n_nodes_in_matrix"] == 3
+    table = pd.DataFrame(report["aurocs"])
+    assert set(table["source"]) == {"matrix", "second_build_float32", "second_build_float64"}
+    assert (table["quantity"] == "two-gene fit, layer 2 on validate").sum() == 2, "holdout and holdout_st"
+    assert json.loads(layer1.scores_path(tmp_path / "out", DRUG, 0.1).with_suffix(".verification.json").read_text())["passed"]
+
+
+def test_a_column_moved_to_another_genome_fails_the_check(tmp_path: Path):
+    cohort = _build_cohort(tmp_path)
+    _run(cohort, tmp_path / "out")
+    path = layer1.scores_path(tmp_path / "out", DRUG, 0.1)
+    z = dict(np.load(path))
+    col = list(z["node_ids"]).index(SIGNAL_NODE)
+    scored = np.flatnonzero(z["split"] != "train")
+    z["logit"][scored, col] = np.roll(z["logit"][scored, col], 1)  # every scored genome gets its neighbour's score
+    np.savez(path, **z)
+    report = _verify(cohort, tmp_path / "out", [SIGNAL_NODE, NOISE_NODE])
+    assert not report["passed"]
+    assert [n["within_tolerance"] for n in report["nodes"]] == [False, True]
+    assert f"node {SIGNAL_NODE}" in report["faults"][0]

@@ -21,6 +21,10 @@ What is deliberate here:
   such point; it starts 1,000 times stronger, glmnet's convention for a ridge path.
 * **The read-outs take no part in any choice.** They are reported along the whole path so the shape can be
   seen, but only validate selects.
+* **Each read-out AUROC is written twice**: as computed, and with the final logits rounded to four places
+  (``auroc_ties_at_4_places``). Genomes with the same alleles tie only to float precision, and on a small
+  clonal read-out the tie-breaking alone moves an AUROC by about 0.005; where the two columns differ, the
+  plain one is partly arithmetic.
 * **The lasso is solved by skglm's working-set prox-Newton**, the same objective as scikit-learn's ``saga``
   (an unpenalised intercept). ``saga`` is correct but does not scale to every gene: on a synthetic matrix of
   the real size (2,429 x 14,007) it needed 474 s for the first point of the path. Every lasso result is refitted at
@@ -75,6 +79,10 @@ RIDGE_STRONG_DECADES = 3
 EXTENSION_DECADES = 2
 MAX_EXTENSIONS = 3
 RISING_TOLERANCE = 1e-4
+#: Final logits are rounded to this many places for the tie-robust AUROC reported beside the plain one.
+#: Genomes with the same alleles get the same score only to float precision, and AUROC counts a last-bit
+#: difference as an ordering; on a small clonal read-out that alone moves an AUROC by about 0.005.
+TIE_DECIMALS = 4
 #: Layer-2 solver settings. Tight, because a path point that stopped early would be read as a penalty effect.
 RIDGE_KW = {"solver": "lbfgs", "max_iter": 20000, "tol": 1e-6}
 SAGA_KW = {"solver": "saga", "max_iter": 20000, "tol": 1e-6, "random_state": 0}
@@ -458,7 +466,8 @@ def run(
         scores_out: dict[str, np.ndarray] = {}
         for name, rows in design.readout_rows.items():
             y = matrix.label[rows]
-            prob = expit(design.x[rows] @ point["coef"] + point["intercept"])
+            logit = design.x[rows] @ point["coef"] + point["intercept"]
+            prob = expit(logit)
             metrics = compute_full_metrics(y, prob)
             at_threshold = compute_full_metrics(y, prob, threshold=threshold)
             records.append({
@@ -468,6 +477,8 @@ def run(
                 "readout": name, "n_train": len(design.train_rows), "n_validate": len(va),
                 "n_eval": len(rows), "n_eval_pos": int(y.sum()), "validate_auroc": point["validate_auroc"],
                 "auroc": metrics.get("auroc"), "auprc": metrics.get("auprc"),
+                "auroc_ties_at_4_places": _auroc(y, np.round(logit, TIE_DECIMALS)),
+                "n_distinct_scores": int(len(np.unique(logit))),
                 "balanced_accuracy": at_threshold.get("balanced_accuracy"),
                 "sensitivity": at_threshold.get("sensitivity"), "specificity": at_threshold.get("specificity"),
                 "threshold": threshold, "threshold_selected_on": "validate",

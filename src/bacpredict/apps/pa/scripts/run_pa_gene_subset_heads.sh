@@ -26,8 +26,11 @@
 # The two-layer gene head (methods doc section 14) -- one ridge head per gene, then one weight per gene:
 #   layer1-scores   CPU: every node above the train-prevalence floor gets its own head, cross-fitted on
 #                   train, and writes one logit per genome per node. One job per layer-1 strength C1.
-#   layer2-gate     Seconds, inline: the C1 = 0.01 matrix must reproduce the two-gene fit of record and
-#                   the solo heads of record, and hold the genomes and nodes it should. Exits 1 if not.
+#   layer1-verify   CPU, minutes: rebuild gyrA's and gyrB's heads another way and compare the C1 = 0.01
+#                   matrix with them genome by genome. Writes a report beside the matrix.
+#   layer2-gate     Seconds, inline: reads that report. The matrix must match the second build per genome,
+#                   the second build must return the numbers of record, and the matrix must hold the
+#                   genomes and nodes it should. Exits 1 if not.
 #   layer2-fit      CPU: the gene weights, ridge and lasso, over four input sets of genes; fitted on
 #                   train's out-of-fold logits, with C1 and C2 chosen together on validate.
 #   layer2-collect  One table of every layered arm, the chosen genes' ranks, and paired bootstraps.
@@ -95,6 +98,8 @@ LAYER1_EXPECTED_NODES=${PA_LAYER1_EXPECTED_NODES:-14007}
 LAYER1_TIME=${LAYER1_TIME:-02:00:00}
 LAYER1_MEM=${LAYER1_MEM:-160G}
 LAYER1_CPUS=${LAYER1_CPUS:-16}
+VERIFY_TIME=${VERIFY_TIME:-00:30:00}
+VERIFY_MEM=${VERIFY_MEM:-96G}
 LAYER2_TIME=${LAYER2_TIME:-02:00:00}
 LAYER2_MEM=${LAYER2_MEM:-32G}
 LAYER2_CPUS=${LAYER2_CPUS:-4}
@@ -386,33 +391,44 @@ stage_layer1_scores() {
     # 69.7 GiB and took 24 min for 16 batches of 500 nodes. This is 29 batches over 4,545 genomes.
 }
 
-stage_layer2_gate() {
-    # Three gates, before any new number is trusted. Reads the first C1's matrix; fits one two-feature head.
+stage_layer1_verify() {
+    # A second build of the two named genes' heads, through the pooled arms' feature path instead of the
+    # segment sweep, compared with the first C1's matrix in every scored genome's logit.
     preflight
-    local first record
+    local first jid
     first=$(layer1_matrix "${LAYER1_C%% *}")
-    record=$SUBSET_OUT/two_gene_decomposition_${DRUG}.csv
     [[ -s $first ]] || die "no score matrix at $first -- run layer1-scores first"
+    jid=$(sbatch --parsable "${CPU_FLAGS[@]}" \
+        --job-name="pa-layer1-verify" --time="$VERIFY_TIME" --mem="$VERIFY_MEM" --cpus-per-task=2 \
+        --output="$LOGS/pa-layer1-verify_%J.out" --error="$LOGS/pa-layer1-verify_%J.err" \
+        --wrap="cd '$ARRAY_REPO' && $ONE_THREAD PYTHONPATH='$ARRAY_REPO/src' '$PY' -m \
+            bacpredict.engine.segment_amr_lr.verify_per_node_cross_fit_scores \
+            --scores '$first' --split-table '$SPLIT_TABLE' --nuna-assignments '$NUNA' --embed-dir '$ESM' \
+            --store-kind esm --nodes $GYRA $GYRB")
+    resource_line "$jid" "pa-layer1-verify" "$VERIFY_MEM" 2 "$VERIFY_TIME"
+    # mem/wall: the same two builds as a one-off ran 1 m 56 s and peaked at 55.6 GB (job 58511545); the
+    # Nuna assignment table for the cohort is most of it.
+}
+
+stage_layer2_gate() {
+    # Three gates, before any new number is trusted. Reads the report layer1-verify wrote; fits nothing.
+    preflight
+    local first record report
+    first=$(layer1_matrix "${LAYER1_C%% *}")
+    report=${first%.npz}.verification.json
+    record=$SUBSET_OUT/two_gene_decomposition_${DRUG}.csv
+    [[ -s $report ]] || die "no verification report at $report -- run layer1-verify first"
     [[ -s $record ]] || die "no two-gene decomposition of record at $record"
-    # shellcheck disable=SC2086  # ONE_THREAD is a list of VAR=value words
-    env $ONE_THREAD PYTHONPATH="$ARRAY_REPO/src" "$PY" - "$first" "$SPLIT_TABLE" "$record" \
-        "$GYRA" "$GYRB" "$LAYER1_EXPECTED_NODES" <<'PY'
+    "$PY" - "$report" "$record" "$GYRA" "$GYRB" "$LAYER1_EXPECTED_NODES" <<'PY'
+import json
 import sys
 
 import pandas as pd
 
-from bacpredict.engine.segment_amr_lr import fit_layered_gene_head as layer2
-from bacpredict.engine.segment_amr_lr.node_set_mean_lr import _md5
-from bacpredict.engine.splits.load_splits import load_splits
-
-scores, table, record_csv, gyra, gyrb, expected_nodes = sys.argv[1:]
+report_path, record_csv, gyra, gyrb, expected_nodes = sys.argv[1:]
 gyra, gyrb, expected_nodes = int(gyra), int(gyrb), int(expected_nodes)
-TOLERANCE = 0.001  # the documented float and BLAS-thread spread of an lbfgs fit
-
-label_map, train_ids, validate_ids, _holdout = load_splits(table)
-design = layer2._load_design(scores, [gyra, gyrb], _md5(table), label_map, train_ids=train_ids,
-                             validate_ids=validate_ids, readout_ids=layer2.read_readout_ids(table, None))
-matrix = design.matrix
+report = json.load(open(report_path))
+aurocs = pd.DataFrame(report["aurocs"]).set_index(["quantity", "source", "readout"])
 record = pd.read_csv(record_csv)
 record = record[record["representation"] == "esm"].set_index("readout")
 bad = 0
@@ -422,30 +438,50 @@ def line(name, got, want, tolerance):
     global bad
     ok = abs(got - want) <= tolerance
     bad += not ok
-    places = 0 if tolerance == 0 else 4  # a count is compared exactly and printed whole
-    print(f"  {name:<46}{got:>12.{places}f}{want:>12.{places}f}{got - want:>+10.{places}f}"
+    places = 0 if tolerance == 0 else 5  # a count is compared exactly and printed whole
+    print(f"  {name:<46}{got:>12.{places}f}{want:>12.{places}f}{got - want:>+11.{places}f}"
           f"{'' if ok else '   <-- FAIL'}")
 
 
-print(f"matrix {scores}\n  C1 = {matrix.c1:g}, written at {str(matrix.manifest.get('git_sha', '?'))[:7]}\n")
-print(f"  {'':<46}{'new':>12}{'of record':>12}{'diff':>10}")
-print("gate 1 -- the old configuration (layer 2 fitted on validate, standardised, C = 1)")
-for readout, got in layer2.reproduce_validate_fitted_layer2(design).items():
-    line(f"two-gene fit, {readout}", got, record.loc[readout, "auroc_stacked_solo_scores"], TOLERANCE)
-print("gate 2 -- each gene's own full-fit head")
-col = {int(n): i for i, n in enumerate(matrix.node_ids)}
-for readout, rows in design.readout_rows.items():
-    for node, column in ((gyra, "auroc_a_solo"), (gyrb, "auroc_b_solo")):
-        got = layer2._auroc(matrix.label[rows], matrix.logit[rows, col[node]])
-        line(f"node {node} alone, {readout}", got, record.loc[readout, column], TOLERANCE)
-print("gate 3 -- the genomes and nodes the matrix holds")
-counts = {"train": len(design.train_rows), "validate": len(design.validate_rows),
-          **{k: len(v) for k, v in design.readout_rows.items()}}
-expected = {"train": 2429, "validate": 600, "holdout": 1393, "test_thinned": 758, "holdout_st": 123}
-for name, want in expected.items():
+print(f"matrix {report['scores']}\n  C1 = {report['c1']:g}\n")
+print("gate 1 -- the matrix equals a second build of the same heads, genome by genome")
+print(f"  {'':<46}{'max |diff|':>12}{'tolerance':>12}")
+for node in report["nodes"]:
+    ok = node["within_tolerance"]
+    bad += not ok
+    print(f"  logit, node {node['node_id']}, {node['n_scored_genomes_compared']} scored genomes".ljust(48)
+          + f"{node['max_abs_logit_difference']:>12.2e}{report['logit_tolerance']:>12.0e}"
+          + ("" if ok else "   <-- FAIL")
+          + f"   ({node['genomes_lacking_the_node']} lack it, {node['multi_copy_genomes']} carry it twice)")
+for fault in report["faults"]:
+    print(f"  FAULT: {fault}")
+
+print("\ngate 2 -- that second build, fitted in float64 as the record was, returns the numbers of record")
+print(f"  {'':<46}{'second build':>12}{'of record':>12}{'diff':>11}")
+for readout in record.index:
+    for name, quantity, column in ((f"node {gyra} alone", f"node {gyra} alone", "auroc_a_solo"),
+                                   (f"node {gyrb} alone", f"node {gyrb} alone", "auroc_b_solo"),
+                                   ("two-gene fit", "two-gene fit, layer 2 on validate", "auroc_stacked_solo_scores")):
+        got = aurocs.loc[(quantity, "second_build_float64", readout), "auroc"]
+        line(f"{name}, {readout}", got, record.loc[readout, column], 1e-4)
+
+print("\ngate 3 -- the genomes and nodes the matrix holds")
+print(f"  {'':<46}{'matrix':>12}{'expected':>12}{'diff':>11}")
+counts = {**report["n_genomes_in_matrix"], **{k: v for k, v in report["n_readout_genomes"].items()
+                                              if k not in report["n_genomes_in_matrix"]}}
+for name, want in {"train": 2429, "validate": 600, "holdout": 1393, "test_thinned": 758, "holdout_st": 123}.items():
     line(f"genomes, {name}", counts.get(name, 0), want, 0)
-line("nodes above the train-prevalence floor", len(matrix.node_ids), expected_nodes, 0)
-line("layer-1 fits that hit the iteration cap", matrix.manifest["n_fits_hit_iteration_cap"], 0, 0)
+line("nodes above the train-prevalence floor", report["n_nodes_in_matrix"], expected_nodes, 0)
+line("layer-1 fits that hit the iteration cap", report["n_fits_hit_iteration_cap"], 0, 0)
+
+print("\nfor information, not a gate -- the same heads' AUROC from each computation. Where they differ the")
+print("logits do not: genomes with one allele tie only to float precision, and AUROC counts the last bit.")
+show = aurocs.reset_index()
+show = show[show["quantity"].str.startswith("node")]
+wide = show.pivot_table(index=["quantity", "readout"], columns="source",
+                        values=["auroc", "auroc_ties_at_4_places", "n_distinct_scores"], sort=False)
+with pd.option_context("display.width", 220, "display.max_columns", 20, "display.float_format", "{:.4f}".format):
+    print(wide.to_string())
 if bad:
     sys.exit(f"\n{bad} gate line(s) failed. No layered number is to be trusted until they pass.")
 print("\nall three gates pass")
@@ -523,7 +559,8 @@ show = pd.option_context("display.width", 220, "display.max_columns", 40, "displ
 with show:
     print("=== each arm at the C1 and C2 validate chose\n")
     print(chosen[["arm", "n_nodes", "c1", "c2", "n_genes_kept", "readout", "n_eval", "validate_auroc", "auroc",
-                  "auprc", "balanced_accuracy", "sensitivity", "specificity"]].to_string(index=False))
+                  "auroc_ties_at_4_places", "n_distinct_scores", "auprc", "balanced_accuracy", "sensitivity",
+                  "specificity"]].to_string(index=False))
     print("\n=== holdout AUROC by layer-1 strength (each C1 at its own best C2; * = the C1 validate chose)\n")
     by_c1 = frame[frame["readout"] == "holdout"].assign(
         cell=lambda d: d["auroc"].map("{:.4f}".format) + d["c1_chosen"].map({True: "*", False: " "}))
@@ -584,9 +621,10 @@ case ${1:-} in
     onehot) stage_onehot ;;
     collect) stage_collect ;;
     layer1-scores) stage_layer1_scores ;;
+    layer1-verify) stage_layer1_verify ;;
     layer2-gate) stage_layer2_gate ;;
     layer2-fit) stage_layer2_fit ;;
     layer2-collect) stage_layer2_collect ;;
-    *) echo "usage: $0 {gate|rank|heads|concat|onehot|collect|layer1-scores|layer2-gate|layer2-fit|layer2-collect}" >&2
+    *) echo "usage: $0 {gate|rank|heads|concat|onehot|collect|layer1-scores|layer1-verify|layer2-gate|layer2-fit|layer2-collect}" >&2
        exit 2 ;;
 esac
