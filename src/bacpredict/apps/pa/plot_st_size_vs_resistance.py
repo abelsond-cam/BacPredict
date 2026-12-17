@@ -131,6 +131,14 @@ _SPOTS = (
     (5, -5, "left", "top"),
     (-5, 5, "right", "bottom"),
     (-5, -5, "right", "top"),
+    (16, 0, "left", "center"),
+    (-16, 0, "right", "center"),
+    (0, 15, "center", "bottom"),
+    (0, -15, "center", "top"),
+    (13, 11, "left", "bottom"),
+    (13, -11, "left", "top"),
+    (-13, 11, "right", "bottom"),
+    (-13, -11, "right", "top"),
 )
 _MARKER_RADIUS_PX = 11.0  # a 46 pt^2 marker at 200 dpi, plus its ring
 
@@ -139,26 +147,37 @@ def _overlaps(box, others) -> bool:
     return any(box.overlaps(o) for o in others)
 
 
-def _name_the_big_sts(ax, fig, sts: pd.DataFrame, obstacles: list, *, label_top: int) -> None:
-    """Write ``ST <n>`` beside each of the ``label_top`` largest STs, clear of every mark and name.
+def name_the_big_sts(
+    ax, fig, sts: pd.DataFrame, obstacles: list, *, label_top: int,
+    x: str = "n_scoreable", y: str = "pct_R", rank: str = "n_scoreable", sizes=None,
+) -> None:  # fmt: skip
+    """Write ``ST <n>`` beside each of the ``label_top`` STs largest by ``rank``, clear of every mark and name.
 
+    ``x`` and ``y`` name the columns the points are drawn at, so a figure with different axes can reuse this.
+    ``sizes`` is the marker areas in points², one per row, where the figure scales them; left out, every
+    marker is taken to be the fixed size this module's own figures draw.
     Each name tries the spots of ``_SPOTS`` in turn and keeps the first whose box touches no marker, no name
     already placed and no ``obstacles``; if none is clear it keeps the first spot rather than dropping the name.
     """
+    import numpy as np
     from matplotlib.transforms import Bbox
 
     renderer = fig.canvas.get_renderer()
-    pts_px = ax.transData.transform(sts[["n_scoreable", "pct_R"]].to_numpy(dtype=float))
+    pts_px = ax.transData.transform(sts[[x, y]].to_numpy(dtype=float))
+    if sizes is None:
+        radii = np.full(len(pts_px), _MARKER_RADIUS_PX)
+    else:
+        radii = np.sqrt(np.asarray(sizes, dtype=float) / np.pi) * fig.dpi / 72.0 + 2.0
     marker_boxes = [
-        Bbox.from_extents(x - _MARKER_RADIUS_PX, y - _MARKER_RADIUS_PX, x + _MARKER_RADIUS_PX, y + _MARKER_RADIUS_PX)
-        for x, y in pts_px
+        Bbox.from_extents(px - r, py - r, px + r, py + r) for (px, py), r in zip(pts_px, radii, strict=True)
     ]
     placed: list = []
-    for r in sts.nlargest(label_top, "n_scoreable").itertuples():
+    for r in sts.nlargest(label_top, rank).itertuples():
         text = "ST " + r.st_key.split(":")[-1]
+        at = (getattr(r, x), getattr(r, y))
         chosen = None
         for dx, dy, ha, va in _SPOTS:
-            ann = ax.annotate(text, (r.n_scoreable, r.pct_R), xytext=(dx, dy), textcoords="offset points",
+            ann = ax.annotate(text, at, xytext=(dx, dy), textcoords="offset points",
                               ha=ha, va=va, fontsize=8, color=INK_SOFT, zorder=5)  # fmt: skip
             box = ann.get_window_extent(renderer)
             if not _overlaps(box, marker_boxes + placed + obstacles):
@@ -167,7 +186,7 @@ def _name_the_big_sts(ax, fig, sts: pd.DataFrame, obstacles: list, *, label_top:
             ann.remove()
         if chosen is None:
             dx, dy, ha, va = _SPOTS[0]
-            ann = ax.annotate(text, (r.n_scoreable, r.pct_R), xytext=(dx, dy), textcoords="offset points",
+            ann = ax.annotate(text, at, xytext=(dx, dy), textcoords="offset points",
                               ha=ha, va=va, fontsize=8, color=INK_SOFT, zorder=5)  # fmt: skip
             chosen = ann.get_window_extent(renderer)
         placed.append(chosen)
@@ -256,7 +275,7 @@ def draw_figure(
     fig.canvas.draw()
     renderer = fig.canvas.get_renderer()
     for ax, sts, fixed in panels:
-        _name_the_big_sts(ax, fig, sts, [t.get_window_extent(renderer) for t in fixed], label_top=label_top)
+        name_the_big_sts(ax, fig, sts, [t.get_window_extent(renderer) for t in fixed], label_top=label_top)
     fig.savefig(out_png, dpi=200, facecolor=SURFACE)
     plt.close(fig)
 
