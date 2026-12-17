@@ -2,7 +2,9 @@
 
 > **2026-12-17 @ this commit (`run-on-codon`) — §3.11's two-layer gene head only**: every AUROC, strength and gene count read in session from `all_arms_layered_gene_head_table_ciprofloxacin.csv`, the bootstraps from `all_arms_layered_gene_head_paired_bootstrap_ciprofloxacin.csv`, the kept genes from the two all-gene `*_weights_ciprofloxacin.csv`, and the run facts from each matrix's manifest and `sacct`. Checked: the three gates of the methods doc §14.7 on the full C₁ = 0.01 matrix; the C₁ = 1 matrix against the per-node screen of record over all 7,729 shared nodes; every lasso point refitted by a second solver. **Not checked: the layer-2 numbers were not recomputed independently from fresh code** — the verifier subagent started for it was stopped by the model provider's safeguards before it ran anything. Gene names were joined in session from the BacAtlas locus-name and PAO1 PA-number tables under `results/IG_attribution/psa/annotation/`, which are not in the repository.
 >
-> **2026-12-17 @ this commit (`run-on-codon`) — §3.11's within-class permutation null of the two-gene gain only**: every figure read in session from `two_gene_permutation_null_ciprofloxacin.csv` and its manifest (2,000 permutations, seed 0, the penalties of the decomposition of record). The run refits the decomposition before permuting, and **all 14 float columns it shares with `two_gene_decomposition_ciprofloxacin.csv` matched that file exactly** (largest absolute difference 0.0 over six rows), so the null sits on the fits already of record; that file was not overwritten. The null's calibration is a unit test, not an assumption: on cohorts built conditionally independent it is centred on the observed stack and covers at its rate, on a built suppressor it assigns the whole gain to dependence, and on a built rare marker independent of the strong gene it assigns the whole gain to the marker's own distribution. The catalogue 2×2 was counted in session from `ardap_hit_tags.parquet` through `catalogue_call_matrix` over the k6 universe read through `load_splits`, and is **not written to an artifact**; its margins agree with the coverage already of record (2,092 *gyrA*-call and 151 *gyrB*-call carriers, 2,829 resistant, 727 resistant with neither). **Not independently re-verified by a second agent.** Nothing else re-verified.
+> **2026-12-17 @ this commit (`run-on-codon`) — §3.11's CARD-hit-against-node-prevalence read-out only**: every figure read in session from the run's own artifacts in `paeruginosa_cabbage_v2/card_node_prevalence/` (`card_calls_by_node_prevalence_band.csv`, `accessory_acquired_floor_summary.csv`, `join_check.json`, `contig_map_check.json`), written by `apps/pa/card_hits_by_node_prevalence` at `0240612` / `aa3c153`. **The join is verified, not assumed**: each genome's GFF3 contig map must rebuild that genome's store bucket for bucket before a call is placed through it (0 of 9,044 failed; 200 of 200 checked again on a sample), and *gyrA* reads back on its independently verified node 1762 in 99.90 % of 3,932 calls. **An earlier run of the same code was wrong and its numbers are withdrawn** — it derived `contig_idx` from the contig number, which is ascending but not contiguous, and so placed calls on the wrong gene in the genomes with a gap (199 of 200); it is recorded in §3.11 beside the corrected figures rather than deleted. The accessory/acquired line (`protein homolog model`, carrier prevalence under a cut) is a choice, so the summary reports four cuts and the headline holds at all of them. **Not independently re-verified by a second agent**, and the two-layer head's own AUROCs beside it are the existing records, not re-measured. Nothing else re-verified.
+>
+> > **2026-12-17 @ this commit (`run-on-codon`) — §3.11's within-class permutation null of the two-gene gain only**: every figure read in session from `two_gene_permutation_null_ciprofloxacin.csv` and its manifest (2,000 permutations, seed 0, the penalties of the decomposition of record). The run refits the decomposition before permuting, and **all 14 float columns it shares with `two_gene_decomposition_ciprofloxacin.csv` matched that file exactly** (largest absolute difference 0.0 over six rows), so the null sits on the fits already of record; that file was not overwritten. The null's calibration is a unit test, not an assumption: on cohorts built conditionally independent it is centred on the observed stack and covers at its rate, on a built suppressor it assigns the whole gain to dependence, and on a built rare marker independent of the strong gene it assigns the whole gain to the marker's own distribution. The catalogue 2×2 was counted in session from `ardap_hit_tags.parquet` through `catalogue_call_matrix` over the k6 universe read through `load_splits`, and is **not written to an artifact**; its margins agree with the coverage already of record (2,092 *gyrA*-call and 151 *gyrB*-call carriers, 2,829 resistant, 727 resistant with neither). **Not independently re-verified by a second agent.** Nothing else re-verified.
 >
 > **2026-12-17 @ this commit (`run-on-codon`) — §3.11's Stage C gene-subset fine-tunes, and the naming and split of the two-gene gain, only**: the four arms' holdout and `test_thinned` AUROCs read in session from `readout_binary_gene_subset_pools.csv`, written by `engine.finetune.score_thinned_holdout` at `8df38a8` from each arm's `eval_scores.npz`; ST155, the pooled node ids and the run configuration from each arm's `results.json`; epochs and losses from each `trainer_state.json`; chain states from `sacct`. **All twelve AUROC cells (four arms × holdout, `test_thinned`, ST155) were then recomputed in session with fresh code** straight from the `.npz` files and the k6 split table's `split` and `thinned_keep` columns, and every one matched to four decimals, with the score files' genome sets equal to the table's holdout (1,393) and `holdout_st` (123). The paired bootstrap intervals were computed in session with inline code — 2,000 resamples of the read-out's genomes, seed 0, the same genomes and labels asserted for both arms — and are **not written to an artifact**. The three-way split of the two-gene gain is arithmetic on the decomposition table already of record, re-derived in session with `scipy.stats.norm`; nothing in it is a new measurement. **One seed per arm; not independently re-verified by a second agent**; the Phase 1c whole-genome figures beside the arms were re-read from that model's `eval_scores.npz` by the same scorer, not re-trained. Nothing else re-verified.
 >
@@ -8195,6 +8197,45 @@ the parC version is enough for now. The second-stage estimator is clearly what w
 fine-tuned arms stand at one seed each and are read with that caveat, and nothing more is trained through the
 pooled mean for now. (`train_pa_thinned_models.sh` does take `TRAIN_SEED`, default 1, writing another seed to
 `<arm>_seed<N>/`; it was added for a repeat that was not run, and nothing is queued or written under it.)
+
+**Numbers of record — what the 1 % node floor drops, measured against CARD.** Asked by David (2026-12-17):
+if the catalogue splits a transferred gene into subvariants and Nuna puts them back together, does a
+prevalence floor on nodes still cost us a determinant? Every RGI call in the PsA cohort located on its Bakta
+CDS by contig + coordinate overlap, read through to its Nuna node and that node's **train** prevalence:
+`apps/pa/card_hits_by_node_prevalence` (job `58685285` @ `0240612`, 76 s; tabulated @ `aa3c153`), from
+`paeruginosa_cabbage_v2/card_rgi/rgi_calls.parquet` (553,707 calls, 9,044 genomes),
+`protein_sequences_with_pseudogenes`, `nuna/nuna_assignments_L7n00.parquet` and the k6 split tables. Outputs
+in `paeruginosa_cabbage_v2/card_node_prevalence/`.
+
+- **The join: 97.97 % of calls land on a CDS**, 0 genomes with an unusable contig map, and *gyrA* reads back
+  on its verified node **1762 in 99.90 % of 3,932 calls** (`join_check.json`). CARD 4.0.2 has no PsA *parC*
+  or *gyrB* variant model, so those two verified ids emit 0 calls and cannot be read back here.
+- **Calls by node train prevalence** (`card_calls_by_node_prevalence_band.csv`): **≥ 1 % holds 94.6–98.8 %**
+  of each drug's calls; the two bands below it hold **0.05–0.27 %**. The remaining 2.5–5.4 % is *unassigned*
+  — a call with no CDS under it at all, which the floor does not touch. It is dominated by two things Bakta
+  does not give a protein row: `ArmR` (6,801 calls) and `qacEdelta1` (2,175).
+- **The grouping is what makes this true.** *PDC* β-lactamase: **219 CARD alleles → 2 nodes**, 99.99 % of
+  calls in one. *OXA-50-like*: 77 alleles → 9 nodes, 99.86 % in one. Over the accessory acquired
+  determinants one node holds **130 distinct AROs** and the next 66.
+- ⭐ **No determinant the cohort carries is lost to fragmentation, at any accessory cut**
+  (`accessory_acquired_floor_summary.csv`): over all 10 drugs × 4 cuts (< 95/50/20/5 % of train genomes),
+  `n_common_alleles_losing_most` is **0 of 40 rows** — not one allele carried by ≥ 1 % of train genomes loses
+  most of its calls to the floor. Accessory acquired calls kept: **92.0–99.8 %** per drug and cut.
+- **What does fall below the floor is rare, not split**: at the < 20 % cut, 194 of 7,618 accessory calls,
+  and they are `mphE` (20 genomes), `SPM-1` (13), `tet(A)` (13), `tet(C)` (7), `VIM-2` (4) — each under 1 %
+  of 2,429 train genomes on its own. **1 train genome of 2,429** has every accessory acquired call below the
+  floor. Splitting does happen (`aadA6` spans 27 nodes, 36 % in its top one) and still costs nothing: 84 %
+  of its calls stay above the floor.
+- ⚠ **PsA is a weak test of this, and the question was asked about Kp for the right reason.** Only
+  **16,156 of 145,162** located train calls are accessory acquired — CARD's PsA landscape is intrinsic
+  efflux and *PDC*. The HGT-dominated case is Kp, and its two inputs are **CSD3-only** (§5): the Kp CARD
+  sidecar store (`bp_train_ast`) and the kp-71k assignment (`kleb_comparison_results`), both `pending` in
+  Codon's `DATA_MAP.md`.
+- ⛔ **The first run of this was wrong and is superseded**: it computed `contig_idx` as `<contig number> − 1`.
+  Contig numbering is ascending but **not contiguous** — a contig with no CDS is in neither the GFF3's
+  features nor the store — so 199 of 200 sampled genomes have a gap, and a shifted contig puts a call on the
+  **wrong gene** silently. It read 87.16 % located and *gyrA* 91.4 % on node 1762. The map is now read per
+  genome from its own GFF3 and must rebuild that genome's store buckets before any call is placed through it.
 
 **The two-layer gene head — Phase 1 is run (ridge and lasso at layer 2, each with its initial run and its
 C₁ sweep). Checkpoint 1 reached 2026-12-17: tables and hypotheses are with David, and nothing is queued.**
