@@ -38,6 +38,7 @@ import argparse
 import json
 import logging
 import math
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -59,6 +60,71 @@ SCORED_SPLITS = ("validate", "holdout", "holdout_st")
 def scores_path(out_dir: Path, drug: str, c: float) -> Path:
     """Where the score matrix for one layer-1 penalty is written."""
     return Path(out_dir) / f"per_node_cross_fit_logits_{drug}_c{c:g}.npz"
+
+
+@dataclass
+class SweptBand:
+    """One split table's genomes, and the nodes its train genomes carry in a prevalence band."""
+
+    label_map: dict[str, int]
+    split_of: dict[str, str]
+    sweep_ids: list[str]
+    locator: NunaNodeLocator
+    nuna_summary: dict
+    nodes: list[str]
+    carriers: dict[str, int]
+    n_nodes_seen_in_train: int
+
+
+def sweep_train_band(
+    *,
+    split_table: Path,
+    nuna_assignments: Path,
+    embed_dir: Path,
+    min_prevalence: float,
+    max_prevalence: float = 1.0,
+    store_kind: str = "esm",
+    species: str | None = None,
+    nodes: list[int] | None = None,
+) -> SweptBand:
+    """Read the splits through the one reader and find the nodes in the train-prevalence band.
+
+    ``sweep_ids`` is train first, then the scored splits in :data:`SCORED_SPLITS` order. ``nodes`` is the
+    band's node keys in ascending order, or exactly the named ``nodes`` when given (each must be carried
+    single-copy by some train genome). Shared by layer 1 and by the node block store, so both admit the
+    same nodes over the same genomes.
+    """
+    label_map, train_ids, validate_ids, holdout_ids = load_splits(split_table, species=species)
+    by_split = {"train": train_ids, "validate": validate_ids, "holdout": holdout_ids,
+                "holdout_st": load_split_ids(split_table, "holdout_st", species=species)}
+    split_of: dict[str, str] = {}
+    for name, ids in by_split.items():
+        for s in ids:
+            if s in split_of:
+                raise ValueError(f"{s} is in both {split_of[s]!r} and {name!r} of {split_table}")
+            split_of[s] = name
+    scored_ids = [s for name in SCORED_SPLITS for s in by_split[name]]
+    sweep_ids = [*train_ids, *scored_ids]
+
+    assignments = load_nuna_assignments(nuna_assignments, genomes=sweep_ids)
+    locator = NunaNodeLocator(embed_dir=Path(embed_dir), assignments=assignments, store_kind=store_kind)
+    core, prevalence = sweep_core_prevalence(
+        locator, sweep_ids, eval_ids=set(scored_ids), min_prevalence=min_prevalence,
+        max_prevalence=max_prevalence, id_column="node_id",
+    )
+    carriers = dict(zip(prevalence["node_id"].astype(str), prevalence["n_single_copy"].astype(int), strict=True))
+    if nodes is not None:
+        requested = {str(n) for n in nodes}
+        missing = sorted(requested - set(carriers), key=int)
+        if missing:
+            raise ValueError(f"nodes carried single-copy by no train genome: {missing[:10]}")
+        core = requested
+    core_sorted = sorted(core, key=int)
+    if not core_sorted:
+        raise ValueError(f"no node in the train-prevalence band ({min_prevalence}, {max_prevalence}]")
+    return SweptBand(label_map=label_map, split_of=split_of, sweep_ids=sweep_ids, locator=locator,
+                     nuna_summary=assignments.summary(), nodes=core_sorted, carriers=carriers,
+                     n_nodes_seen_in_train=int(len(prevalence)))
 
 
 def _cross_fit_one_node(
@@ -133,19 +199,6 @@ def run(
     dict
         The manifest, also written beside the matrix.
     """
-    label_map, train_ids, validate_ids, holdout_ids = load_splits(split_table, species=species)
-    by_split = {"train": train_ids, "validate": validate_ids, "holdout": holdout_ids,
-                "holdout_st": load_split_ids(split_table, "holdout_st", species=species)}
-    split_of: dict[str, str] = {}
-    for name, ids in by_split.items():
-        for s in ids:
-            if s in split_of:
-                raise ValueError(f"{s} is in both {split_of[s]!r} and {name!r} of {split_table}")
-            split_of[s] = name
-    scored_ids = [s for name in SCORED_SPLITS for s in by_split[name]]
-    sweep_ids = [*train_ids, *scored_ids]
-    eval_ids = set(scored_ids)
-
     out_dir = Path(out_dir)
     dest = scores_path(out_dir, drug, c)
     manifest_path = dest.with_suffix(".manifest.json")
@@ -158,22 +211,13 @@ def run(
                 "Two cohorts cannot share an output directory: give this one its own."
             )
 
-    assignments = load_nuna_assignments(nuna_assignments, genomes=sweep_ids)
-    locator = NunaNodeLocator(embed_dir=Path(embed_dir), assignments=assignments, store_kind=store_kind)
-    core, prevalence = sweep_core_prevalence(
-        locator, sweep_ids, eval_ids=eval_ids, min_prevalence=min_prevalence,
-        max_prevalence=max_prevalence, id_column="node_id",
+    band = sweep_train_band(
+        split_table=split_table, nuna_assignments=nuna_assignments, embed_dir=embed_dir,
+        min_prevalence=min_prevalence, max_prevalence=max_prevalence, store_kind=store_kind, species=species,
+        nodes=nodes,
     )
-    carriers = dict(zip(prevalence["node_id"].astype(str), prevalence["n_single_copy"].astype(int), strict=True))
-    if nodes is not None:
-        requested = {str(n) for n in nodes}
-        missing = sorted(requested - set(carriers), key=int)
-        if missing:
-            raise ValueError(f"nodes carried single-copy by no train genome: {missing[:10]}")
-        core = requested
-    core_sorted = sorted(core, key=int)
-    if not core_sorted:
-        raise ValueError(f"no node in the train-prevalence band ({min_prevalence}, {max_prevalence}]")
+    label_map, split_of, sweep_ids, locator = band.label_map, band.split_of, band.sweep_ids, band.locator
+    core_sorted, carriers = band.nodes, band.carriers
     logger.info("layer 1: %d nodes to fit (band (%s, %s] over train, or named), C=%s, %d folds, seed %d",
                 len(core_sorted), min_prevalence, max_prevalence, c, n_folds, seed)
 
@@ -232,7 +276,7 @@ def run(
         "split_table": str(split_table),
         "split_table_md5": split_md5,
         "species": species,
-        "nuna": assignments.summary(),
+        "nuna": band.nuna_summary,
         "embed_dir": str(embed_dir),
         "store_kind": store_kind,
         "store_dtype": store_dtype,
@@ -245,7 +289,7 @@ def run(
         "max_prevalence": max_prevalence,
         "prevalence_measured_on": "train",
         "named_nodes": sorted(int(n) for n in nodes) if nodes is not None else None,
-        "n_nodes_seen_in_train": int(len(prevalence)),
+        "n_nodes_seen_in_train": band.n_nodes_seen_in_train,
         "n_nodes_fitted": len(node_order),
         "n_genomes_swept": len(sweep_ids),
         "n_genomes_read": len(read_ids),

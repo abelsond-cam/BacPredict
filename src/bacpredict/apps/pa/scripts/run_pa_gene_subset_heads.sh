@@ -41,6 +41,15 @@
 #                   to other drug classes: does the model need them, or do other genes stand in?
 #   layer2-collect  One table of every layered arm, the chosen genes' ranks, and paired bootstraps.
 #
+# The joint group lasso (methods doc section 14.10) -- every gene's 960 weights fitted together:
+#   joint-blocks    CPU: write every in-band node's embedding blocks once (the store the fit reads), then
+#                   rebuild six nodes' layer-1 columns from it and compare them with the C1 = 0.01 matrix.
+#                   The job fails if they differ: the two models must read the same numbers.
+#   joint-fit-small GPU, minutes: the 100-gene input set, with three path points refitted by skglm's dense
+#                   solver. The gate for the solver, and the measurement of its cost.
+#   joint-fit       GPU: every gene.
+#   joint-collect   One table of the joint arms beside the two-layer arms, and paired bootstraps.
+#
 # ⛔ WHY THIS DRIVER SETS PA_HEADS_OUT, AND WHY THAT MATTERS
 # run_pa_node_linear_heads.sh writes to $PA_HEADS_OUT/<drug>/<store><_imputed_zero>. That path encodes the
 # drug, the store and the absence mode — but NOT the split table. Two cohorts' screens therefore collide at
@@ -59,7 +68,9 @@
 # Overrides: PA_SPLITS, PA_ESM_DIR, PA_NUNA, PA_DRUG, PA_SUBSET_OUT, PA_TOP_N, PA_SUBSET_LOGS,
 # HEADS_TIME, HEADS_MEM, SUBSET_TIME, SUBSET_MEM; for the two-layer head PA_LAYERED_OUT, PA_LAYER1_C,
 # PA_LAYER1_MIN_PREVALENCE, LAYER1_{TIME,MEM,CPUS}, LAYER2_{TIME,MEM,CPUS}, PA_LAYER2_EXTRA,
-# PA_LASSO_SHARES, PA_EFFLUX_QNR_NODES, PA_OTHER_CLASS_NODES.
+# PA_LASSO_SHARES, PA_EFFLUX_QNR_NODES, PA_OTHER_CLASS_NODES; for the joint group lasso PA_JOINT_OUT,
+# PA_JOINT_VERIFY_NODES, PA_JOINT_EXTRA, BLOCKS_{TIME,MEM}, JOINT_{TIME,MEM,CPUS}, JOINT_SMALL_TIME,
+# JOINT_BUDGET_MIN, JOINT_SMALL_BUDGET_MIN.
 # Cluster: BACPREDICT_{CPU_ACCOUNT,CPU_PARTITION,LOGS} — CSD3's when unset, Codon's from its profile. On
 # Codon `-t` and `--mem` are mandatory (a job without either is refused) and anything over 4 h leaves the
 # `short` partition, which is the difference between starting now and starting in days.
@@ -129,6 +140,25 @@ FQ3=$(IFS=,; echo "${NAMED_ARR[*]}")
 # so at a FIXED C the two differ in regularisation as well as in representation and the comparison is
 # unattributable. Both sides of that stage therefore select C on validate — never on a read-out.
 PENALTY_GRID=${PA_PENALTY_GRID:-0.001 0.01 0.1 1 10 100}
+
+# The joint group lasso. Its block store is float32, the precision layer 1 read, so that both models are
+# fitted on the same numbers; that is 57 GB of train blocks and 50 GB for the other genomes.
+JOINT_OUT=${PA_JOINT_OUT:-$SUBSET_OUT/joint_group_lasso}
+JOINT_BLOCKS=$JOINT_OUT/node_blocks_$DRUG
+# gyrA, gyrB, parC, then a 76 %, a 21 % and a 1.4 % node (oprD, an IS6100 transposase, msr(E)): the check
+# reaches early and late shards and both ends of the prevalence band.
+JOINT_VERIFY_NODES=${PA_JOINT_VERIFY_NODES:-$NAMED_NODES 5396 6262 12578}
+BLOCKS_TIME=${BLOCKS_TIME:-01:30:00}
+BLOCKS_MEM=${BLOCKS_MEM:-64G}
+JOINT_TIME=${JOINT_TIME:-04:00:00}
+JOINT_SMALL_TIME=${JOINT_SMALL_TIME:-01:00:00}
+JOINT_BUDGET_MIN=${JOINT_BUDGET_MIN:-195}
+JOINT_SMALL_BUDGET_MIN=${JOINT_SMALL_BUDGET_MIN:-30}
+JOINT_MEM=${JOINT_MEM:-64G}
+JOINT_CPUS=${JOINT_CPUS:-8}
+GPU_PARTITION=${BACPREDICT_GPU_PARTITION-ampere}
+GPU_FLAGS=(--account="${BACPREDICT_GPU_ACCOUNT:-FLOTO-SL2-GPU}" ${GPU_PARTITION:+--partition="$GPU_PARTITION"}
+           --gres="${BACPREDICT_GPU_GRES:-gpu:1}" --nodes=1 --ntasks=1)
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
@@ -589,6 +619,126 @@ stage_layer2_refits() {
         --cross-check-solvers liblinear
 }
 
+stage_joint_blocks() {
+    preflight
+    local first jid
+    first=$(layer1_matrix "${LAYER1_C%% *}")
+    [[ -s $first ]] || die "no score matrix at $first -- the block store is verified against it"
+    mkdir -p "$JOINT_OUT"
+    echo "=== joint group lasso: node blocks, train prevalence > $LAYER1_MIN_PREVALENCE -> $JOINT_BLOCKS"
+    # shellcheck disable=SC2086
+    jid=$(sbatch --parsable "${CPU_FLAGS[@]}" \
+        --job-name="pa-joint-blocks" --time="$BLOCKS_TIME" --mem="$BLOCKS_MEM" --cpus-per-task=2 \
+        --output="$LOGS/pa-joint-blocks_%J.out" --error="$LOGS/pa-joint-blocks_%J.err" \
+        --wrap="cd '$ARRAY_REPO' && $ONE_THREAD PYTHONPATH='$ARRAY_REPO/src' '$PY' -m \
+            bacpredict.engine.segment_amr_lr.write_node_block_store \
+            --split-table '$SPLIT_TABLE' --nuna-assignments '$NUNA' --embed-dir '$ESM' --store-kind esm \
+            --store-dtype float32 --out-dir '$JOINT_OUT' --drug '$DRUG' \
+            --min-prevalence '$LAYER1_MIN_PREVALENCE' --segment-batch-size 500 \
+            --verify-against-scores '$first' --verify-nodes $JOINT_VERIFY_NODES")
+    resource_line "$jid" "pa-joint-blocks" "$BLOCKS_MEM" 2 "$BLOCKS_TIME"
+    # mem: one shard is at most 500 nodes x 4,545 genomes x 960 x 4 = 8.7 GB, held twice while it is
+    # stacked; no fitting, so far under layer 1's 53-80 GiB. wall: 29 scans of the store, about a minute
+    # each in layer 1's jobs, plus 107 GB written.
+}
+
+submit_joint() {  # submit_joint <arm> <wall> <flags...>
+    local arm=$1 wall=$2; shift 2
+    local jid flags job
+    [[ -s $JOINT_BLOCKS/manifest.json ]] || die "no block store at $JOINT_BLOCKS -- run joint-blocks first"
+    "$PY" - "$JOINT_BLOCKS/verification.json" <<'PY' || die "the block store has not passed its check against layer 1"
+import json, sys
+sys.exit(0 if json.load(open(sys.argv[1]))["passed"] else 1)
+PY
+    flags=$(printf '%q ' "$@")
+    jid=$(sbatch --parsable "${GPU_FLAGS[@]}" \
+        --job-name="pa-$arm" --time="$wall" --mem="$JOINT_MEM" --cpus-per-task="$JOINT_CPUS" \
+        --output="$LOGS/pa-${arm}_%J.out" --error="$LOGS/pa-${arm}_%J.err" \
+        --wrap="cd '$ARRAY_REPO' && PYTHONPATH='$ARRAY_REPO/src' '$PY' -m \
+            bacpredict.engine.segment_amr_lr.fit_joint_group_lasso \
+            --block-store '$JOINT_BLOCKS' --split-table '$SPLIT_TABLE' --out-dir '$JOINT_OUT' --drug '$DRUG' \
+            --arm '$arm' --report-nodes $NAMED_NODES ${PA_JOINT_EXTRA:-} $flags")
+    jid=${jid%%;*}
+    job=$(scontrol show job "$jid")
+    echo "JOB $jid pa-$arm | GPU x1 | $(grep -m1 -oE 'ReqTRES=[^ ]+' <<<"$job") | wall=$wall" \
+         "| $(grep -m1 -oE 'Partition=[^ ]+' <<<"$job")"
+}
+
+stage_joint_fit_small() {
+    preflight
+    [[ -s $RANKING ]] || die "no per-node ranking at $RANKING -- the top-$TOP_N input set is taken from it"
+    echo "=== joint group lasso, the $TOP_N-gene input set, with skglm's dense solver as reference -> $JOINT_OUT"
+    submit_joint "joint_top$TOP_N" "$JOINT_SMALL_TIME" --ranking-csv "$RANKING" --top-n "$TOP_N" \
+        --reference-points 3 --time-budget-minutes "$JOINT_SMALL_BUDGET_MIN"
+    # mem: 100 genes are 0.9 GB of blocks; the reference fit holds the dense matrix in float64, 1.9 GB.
+}
+
+stage_joint_fit() {
+    preflight
+    echo "=== joint group lasso, every gene -> $JOINT_OUT"
+    submit_joint joint_allgenes "$JOINT_TIME" --all-nodes --time-budget-minutes "$JOINT_BUDGET_MIN"
+    # mem: the 57 GB of train blocks go to the GPU a shard at a time (2 GB each), so the host holds one
+    # shard and, per kept gene, 8 MB of the other genomes' blocks. wall: 4 h is the most that still
+    # routes to short_gpu. The path stops on validate; if it has not by JOINT_BUDGET_MIN minutes of
+    # fitting it ends there with the points it has, which leaves the rest of the wall to write them.
+}
+
+stage_joint_collect() {
+    preflight
+    env PYTHONPATH="$ARRAY_REPO/src" "$PY" - "$JOINT_OUT" "$LAYERED_OUT" "$SUBSET_OUT" "$DRUG" <<'PY'
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+from bacpredict.engine.segment_amr_lr.paired_arm_bootstrap import paired_auroc_difference
+
+joint_dir, layered_dir, subset_dir, drug = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4]
+tables = sorted(joint_dir.glob(f"*_joint_group_lasso_{drug}.csv"))
+if not tables:
+    sys.exit(f"no joint arm tables in {joint_dir}")
+frame = pd.concat([pd.read_csv(t) for t in tables], ignore_index=True)
+frame.to_csv(joint_dir / f"all_arms_joint_group_lasso_table_{drug}.csv", index=False)
+show = pd.option_context("display.width", 220, "display.max_columns", 40, "display.float_format", "{:.4f}".format)
+with show:
+    print("=== each joint arm at the lambda validate chose\n")
+    print(frame[["arm", "n_nodes", "lam_over_lam_max", "n_genes_kept", "readout", "n_eval", "validate_auroc",
+                 "auroc", "auroc_ties_at_4_places", "auprc", "balanced_accuracy", "sensitivity", "specificity",
+                 "converged", "optimality_violation", "n_path_points", "path_stopped_because"]].to_string(index=False))
+    for arm in frame["arm"].unique():
+        path = pd.read_csv(joint_dir / f"{arm}_joint_group_lasso_path_{drug}.csv")
+        print(f"\n=== {arm}: the path (validate chooses; the read-outs are report only)\n")
+        print(path.drop(columns=["arm"]).to_string(index=False))
+
+    # Paired on the genomes both arms scored. The two-layer arm on the same input set is the comparison
+    # of record; gyrA alone and the two-gene and all-gene two-layer lassos place it on the same ladder.
+    layered = pd.read_csv(layered_dir / f"all_arms_layered_gene_head_table_{drug}.csv")
+    c1_of = dict(layered[layered["c1_chosen"]].drop_duplicates("arm")[["arm", "c1"]].itertuples(index=False))
+    boot = []
+    for arm in frame["arm"].unique():
+        mine = joint_dir / f"{arm}_joint_group_lasso_scores_{drug}.npz"
+        input_set = arm.split("_", 1)[1]
+        others = {"gyrA alone (pool_gyra_selc)": subset_dir / f"pool_gyra_selc_set_mean_scores_{drug}.npz"}
+        for other in dict.fromkeys([f"lasso_{input_set}", f"ridge_{input_set}", "lasso_gyra_gyrb", "lasso_allgenes"]):
+            if other in c1_of:
+                others[other] = layered_dir / f"{other}_layered_gene_head_scores_{drug}_c{c1_of[other]:g}.npz"
+        for label, other in others.items():
+            if not other.exists():
+                print(f"(no scores at {other}; bootstrap against {label} skipped)")
+                continue
+            for readout in ("holdout", "test_thinned", "holdout_st"):
+                try:
+                    boot.append({"arm": arm, "minus": label, **paired_auroc_difference(mine, other, readout)})
+                except (KeyError, ValueError) as exc:
+                    print(f"(bootstrap of {arm} against {label} on {readout} skipped: {exc})")
+    if boot:
+        boot = pd.DataFrame(boot)
+        boot.to_csv(joint_dir / f"all_arms_joint_group_lasso_paired_bootstrap_{drug}.csv", index=False)
+        print("\n=== paired bootstrap of the AUROC difference (joint arm minus comparator)\n")
+        print(boot.to_string(index=False))
+PY
+}
+
 stage_layer2_collect() {
     preflight
     # shellcheck disable=SC2086
@@ -699,6 +849,10 @@ case ${1:-} in
     layer2-elastic-net) stage_layer2_elastic_net ;;
     layer2-refits) stage_layer2_refits ;;
     layer2-collect) stage_layer2_collect ;;
-    *) echo "usage: $0 {gate|rank|heads|concat|onehot|collect|layer1-scores|layer1-verify|layer2-gate|layer2-fit|layer2-elastic-net|layer2-refits|layer2-collect}" >&2
+    joint-blocks) stage_joint_blocks ;;
+    joint-fit-small) stage_joint_fit_small ;;
+    joint-fit) stage_joint_fit ;;
+    joint-collect) stage_joint_collect ;;
+    *) echo "usage: $0 {gate|rank|heads|concat|onehot|collect|layer1-scores|layer1-verify|layer2-gate|layer2-fit|layer2-elastic-net|layer2-refits|layer2-collect|joint-blocks|joint-fit-small|joint-fit|joint-collect}" >&2
        exit 2 ;;
 esac

@@ -758,9 +758,9 @@ from `$AMR/processed/thinned_random_holdout/psaonly/sketchlib_prune_k6/linear_he
 | objective | per gene: logistic loss + ridge (C₁); then logistic loss + ridge or lasso on the gene weights (C₂) | logistic loss + `λ · Σ_g ‖β_g‖₂`, gene-level penalty only |
 | a gene's block | `β_g = a_g · w_g`, direction fixed by the gene alone | `β_g` free |
 | weights fitted jointly | one per gene (14,007) | 960 per gene (13.4 million) |
-| features | each ESM dimension standardised on train; absent gene = zero vector; layer 2 takes raw logits | each ESM dimension scaled by its train standard deviation; absent gene = zero block. Centring is unnecessary with an unpenalised intercept, so zero blocks stay zero |
-| how the zero blocks are handled | the wide matrix is never built: each gene is fitted on its own genomes × 960 matrix, 500 genes loaded at a time | only present blocks are stored; every product with the data is a gather over them |
-| solver | scikit-learn, no estimator code of our own | our own accelerated proximal gradient (PyTorch, GPU); the group update is a reshape and a norm |
+| features | each ESM dimension standardised on train; absent gene = zero vector; layer 2 takes raw logits | the same standardised features as layer 1 (centre and scale from train, absent gene = zero vector before standardising). Centring changes only the unpenalised intercept, so the fit is the same with or without it; it is kept because the solver converges far faster on centred columns (§14.10) |
+| how the zero blocks are handled | the wide matrix is never built: each gene is fitted on its own genomes × 960 matrix, 500 genes loaded at a time | only present blocks are stored; a product with the data is a sum over them, less the gene's mean times the sum of the residuals |
+| solver | scikit-learn, no estimator code of our own | our own (PyTorch, GPU): working sets, each solved by accelerated proximal gradient; the group update is a reshape and a norm (§14.10) |
 | what it cannot do | adapt a gene's direction to the other genes | nothing in this family; it is the costly end |
 
 - **Why our own solver.** The pinned skglm 0.5 refuses sparse input for a logistic group fit: `GroupBCD`
@@ -775,7 +775,7 @@ from `$AMR/processed/thinned_random_holdout/psaonly/sketchlib_prune_k6/linear_he
 - **Gates:** optimality conditions checked at every solution, which needs no library; agreement with a
   reference fit on a small dense problem; every gene zero at the top of the path.
 - **It is built only after the two-layer head has been read**, and is compared with it on the same nodes and
-  read-outs.
+  read-outs. As built: §14.10.
 
 ### 14.7 Gates for the two-layer head
 
@@ -876,3 +876,65 @@ settings of the driver (`PA_EFFLUX_QNR_NODES`, `PA_OTHER_CLASS_NODES`).
 - **A node to leave out must be in the input set** (`--exclude-nodes` refuses one that is not), so a
   mistyped node id cannot turn the refit into a silent copy of the model it questions.
 - **Neither is a new estimator.** Same layer-1 matrices, same layer 2, same choice of C₁ and C₂ on validate.
+
+### 14.10 The joint group lasso as built
+
+Three modules and four driver commands (`run_pa_gene_subset_heads.sh joint-blocks`, `joint-fit-small`,
+`joint-fit`, `joint-collect`). The estimator is §14.6's and nothing else:
+
+    minimise over b and β:   mean_i loss(y_i, b + Σ_g x_ig · β_g)  +  λ Σ_g ‖β_g‖₂
+
+**The block store** ([`write_node_block_store.py`](../../engine/segment_amr_lr/write_node_block_store.py)).
+Every in-band node's vectors, written once, node by node: a row per (node, genome that carries it), train
+genomes and the other genomes in separate files. Float32, the precision layer 1 read, so the two models are
+fitted on the same numbers; 57 GB for train and 50 GB for the rest. It takes its nodes, genomes and vectors
+from the same sweep as layer 1 (`sweep_train_band`, `collect_core_subset`).
+
+- **Gate: the store is layer 1's numbers.** `joint-blocks` rebuilds six nodes' layer-1 columns from the
+  blocks — *gyrA*, *gyrB*, *parC*, and a 76 %, a 21 % and a 1.4 % node — with layer 1's own fitting function,
+  and compares every genome's logit with the C₁ = 0.01 matrix, within 10⁻⁴. A block on the wrong genome or
+  node moves a logit. The fit refuses a store that has not passed.
+
+**The fit** ([`fit_joint_group_lasso.py`](../../engine/segment_amr_lr/fit_joint_group_lasso.py)).
+
+- **Standardising without storing the zeros.** A gene's centre and scale are `StandardScaler`'s on its
+  zero-imputed train matrix (absent genomes counted as zeros, a dimension that never varies left unscaled).
+  Centring turns an absent genome's zeros into the constant row `−mean/scale`, which is never stored: the
+  gradient on gene *g* is `(Σ_carriers r_i x_ig − mean_g Σ_i r_i) / (n · scale_g)`.
+- **Working sets.** At one λ the fit is solved on a set of genes only, as a dense matrix on the GPU. Then
+  every gene's gradient is computed from the blocks, and any gene outside the set whose gradient norm
+  exceeds λ is added and the fit repeated. It ends when no outside gene violates. That is the optimality
+  condition of the whole problem, so the answer is the joint optimum over all 14,007 genes, not an
+  approximation to it.
+- **The restricted fit** is accelerated proximal gradient (FISTA) with restarts. The penalty's proximal
+  step shrinks each gene's block towards zero by its norm. The step size is exact: a quarter of the top
+  eigenvalue of the working matrix's Gram matrix, intercept included.
+- **Every path point is checked against the optimality conditions of the whole problem**, in float64, from
+  the blocks: a kept gene needs `gradient + λ β_g/‖β_g‖ = 0`, a dropped one `‖gradient‖ ≤ λ`, the intercept
+  a zero gradient. `optimality_violation` is the largest breach as a fraction of λ; a point is accepted at
+  10⁻³.
+- **The path** starts at `λ_max`, the largest gene gradient norm at the intercept-only fit, where every
+  gene is exactly zero, and weakens by ten values per factor of ten for three factors of ten. The grid is
+  a choice.
+- **When it stops.** λ is chosen on validate by AUROC, the first maximum. Unlike the two-layer paths, this
+  one does not run whole by default: its weak end is the expensive end, each further point keeping more
+  genes at 9.3 MB a gene. It stops once validate has gone a factor of ten of λ without a new best, or
+  before a working set of more than 1,500 genes, or when a time budget set inside the job's wall time
+  runs out. A point being fitted when the budget runs out is discarded. Every table says why the path ended.
+- **Gates for the solver** (`joint-fit-small`, the 100-gene input set): three path points are refitted by
+  skglm's dense group prox-Newton, an independent solver given the same standardised matrix; the two must
+  keep the same genes and agree on the weights. Unit tests hold the standardisation against
+  `StandardScaler`, the block gradient against a dense product, and a working set grown one gene at a time
+  against the default.
+
+**What the joint model can and cannot do that the two-layer head cannot, stated before the run.**
+
+- It can turn a gene's direction to suit the other genes. The two-layer head fixes each direction alone.
+- **It has one strength, λ, where the two-layer head has two.** λ decides both how many genes are kept and
+  how hard each kept gene's 960 weights are shrunk. In the two-layer head those are C₂ and C₁, and
+  validate chose a very strong C₁ (0.001) for every gene. A group lasso cannot shrink a kept gene's block
+  that hard without also dropping most genes. If the joint model falls short of the two-layer lasso, this
+  is the first thing to test: a ridge term inside the blocks (a group elastic net) is the estimator that
+  restores the second strength. It is not in this plan and is not run.
+- **Comparison of record:** `joint_allgenes` against `lasso_allgenes`, same 14,007 nodes, same read-outs,
+  paired bootstrap (`joint-collect`).
