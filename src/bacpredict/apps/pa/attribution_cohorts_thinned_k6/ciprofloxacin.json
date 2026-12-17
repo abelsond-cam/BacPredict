@@ -1,0 +1,19 @@
+{
+  "organism": "pa",
+  "drug": "ciprofloxacin",
+  "what": "every holdout genome the k6 thinning retains as its cluster's representative — not a sample",
+  "why": "the k6 model is trained on a thinned train/validate but scored on the WHOLE 1,393-genome holdout (its split manifest: 'holdout and holdout_st rows are all kept'). Attributing all 1,393 would hand the screen's Fisher test clonal near-duplicates as independent carriers. thinned_keep == 1 is the representative of each sketchlib k6 g0.7 cluster, so the attributed cohort carries each cluster once.",
+  "rule": "split == 'holdout' and thinned_keep == 1",
+  "split_table": "/nfs/research/jlees/abelson/amr_prediction/processed/thinned_random_holdout/psaonly/sketchlib_prune_k6/splits/ciprofloxacin_split.csv",
+  "split_table_md5": "648b8ce62097d5462d85929520519e83",
+  "species": "paeruginosa",
+  "lineage_column": "st_key",
+  "n_genomes": 758,
+  "n_resistant": 468,
+  "n_susceptible": 290,
+  "n_distinct_st": 271,
+  "holdout_total": 1393,
+  "holdout_not_retained": 635,
+  "selection": "deterministic — every retained genome, sorted by Sample. No seed, nothing sampled.",
+  "coverage_checked_2026-12-17": "758/758 have an ESM .pt in esm_with_pseudogenes, a protein parquet in protein_sequences_with_pseudogenes, and a row in nuna_assignments_L7n00.parquet"
+}

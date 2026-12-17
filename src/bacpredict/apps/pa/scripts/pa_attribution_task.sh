@@ -30,7 +30,8 @@
 #                      so raise it only when completeness fails for want of resolution, not to paper over a
 #                      baseline the architecture cannot integrate towards.
 #
-# The cohorts are read from the checkout itself (apps/pa/attribution_cohorts/<drug>.csv), so what ran is what is
+# The cohorts are read from the checkout itself (COHORT_DIR, default apps/pa/attribution_cohorts/<drug>.csv),
+# so what ran is what is
 # committed at EXPECT_SHA. The checkout's .venv is the shared one; bacpredict is imported from $REPO/src, and the log
 # prints the path it was imported from.
 #
@@ -47,7 +48,7 @@ set -euo pipefail
 unset LD_LIBRARY_PATH LIBRARY_PATH LD_PRELOAD
 if [[ -d /local && -w /local ]]; then export TMPDIR=/local; fi
 PY=("$REPO/.venv/bin/python" -X faulthandler)
-COHORTS=$REPO/src/bacpredict/apps/pa/attribution_cohorts
+COHORTS=${COHORT_DIR:-$REPO/src/bacpredict/apps/pa/attribution_cohorts}
 export PYTHONPATH=$REPO/src PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 imported=$("${PY[@]}" -c 'import bacpredict, os; print(os.path.dirname(os.path.realpath(bacpredict.__file__)))')
 [[ $imported == "$(realpath "$REPO/src/bacpredict")" ]] || {

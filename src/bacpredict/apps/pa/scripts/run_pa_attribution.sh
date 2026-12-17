@@ -34,7 +34,7 @@
 # Overrides: PA_ESM_DIR, PA_PARQUET_DIR, PA_MODELS, PA_ATTR_OUT, PA_ATTR_LOGS, PA_ATTR_SHARDS, PA_ATTR_TIME, PA_SMOKE_N.
 # Per-slot baseline: PA_NUNA (assignment parquet), PA_SPLIT_DIR (<drug>_split.csv lives here), PA_NODE_BASELINE (set on
 # `smoke`/`submit` to use it; node-baseline writes it to OUT/baseline/node_susceptible_<drug>.pt by default),
-# PA_MIN_DONORS, PA_BELOW_GATE (zero|hold|cohort_mean), PA_BANK_SIZE (0), PA_DISPLACEMENT (1 to also write
+# PA_COHORT_DIR (the cohort CSVs to attribute; default apps/pa/attribution_cohorts), PA_MIN_DONORS, PA_BELOW_GATE (zero|hold|cohort_mean), PA_BANK_SIZE (0), PA_DISPLACEMENT (1 to also write
 # one-step IG), PA_METHOD (integrated_gradients | gradient_shap), PA_SHAP_{SAMPLES,DRAW,SEED} (random, 0; the
 # sample count and the donor gate default to engine/explain/attribution_config.py),
 # PA_N_STEPS (200; a value other than 200 gets its own directory and job name), PA_JOB_SUFFIX (appended to the
@@ -72,6 +72,7 @@ cfg() {  # one threshold from engine/explain/attribution_config.py, so no gate i
         "import bacpredict.engine.explain.attribution_config as c; print(c.$1)"
 }
 MIN_DONORS=${PA_MIN_DONORS:-$(cfg SUBSTITUTION_GATE_MIN_DONORS)}
+COHORT_DIR=${PA_COHORT_DIR:-$REPO/src/bacpredict/apps/pa/attribution_cohorts}
 SHAP_SAMPLES=${PA_SHAP_SAMPLES:-$(cfg DONOR_BANK_SIZE)}
 
 pinned() {  # the checkout a task runs from: ARRAY_REPO, clean, with this driver's task script
@@ -106,7 +107,7 @@ common() {  # the exports every task gets: the checkout, its SHA, the store, the
             # unless the stage sets them, so nothing exported in the login shell leaks into a run
     printf 'ALL,REPO=%s,EXPECT_SHA=%s,ESM=%s,PARQ=%s,BASELINE=%s,LIMIT=,N_SHARDS=,NUNA=%s,MIN_DONORS=%s,%s' \
         "$1" "$(git -C "$1" rev-parse HEAD)" "$ESM" "$PARQ" "$BASELINE" "$NUNA" "$MIN_DONORS" \
-        "BELOW_GATE=$BELOW_GATE,BANK_SIZE=$BANK_SIZE,NODE_BASELINE=${PA_NODE_BASELINE:-},DISPLACEMENT=${PA_DISPLACEMENT:-0},METHOD=$METHOD,N_STEPS=$N_STEPS,SHAP_SAMPLES=$SHAP_SAMPLES,SHAP_DRAW=${PA_SHAP_DRAW:-random},SHAP_SEED=${PA_SHAP_SEED:-0}"
+        "COHORT_DIR=$COHORT_DIR,BELOW_GATE=$BELOW_GATE,BANK_SIZE=$BANK_SIZE,NODE_BASELINE=${PA_NODE_BASELINE:-},DISPLACEMENT=${PA_DISPLACEMENT:-0},METHOD=$METHOD,N_STEPS=$N_STEPS,SHAP_SAMPLES=$SHAP_SAMPLES,SHAP_DRAW=${PA_SHAP_DRAW:-random},SHAP_SEED=${PA_SHAP_SEED:-0}"
 }
 need_baseline() {  # a per-slot run needs the cohort-mean baseline only as the below-gate fallback
     if [[ -n ${PA_NODE_BASELINE:-} ]]; then
@@ -224,7 +225,7 @@ check | check-smoke)
         out=$OUT/${d}_$(run_tag) expect_all=1
         [[ $stage == check ]] || { out=$OUT/smoke/ciprofloxacin_$(run_tag); expect_all=0; }
         [[ -d $out ]] || { echo "$d: no output directory $out"; rc=1; continue; }
-        "$REPO/.venv/bin/python" -I - "$REPO/src/bacpredict/apps/pa/attribution_cohorts/$d.csv" "$out" "$expect_all" \
+        "$REPO/.venv/bin/python" -I - "$COHORT_DIR/$d.csv" "$out" "$expect_all" \
             "$BASELINE" "$MODELS/$d" "$ESM" "$PARQ" "${PA_NODE_BASELINE:-}" "$MIN_DONORS" "$BELOW_GATE" \
             "$METHOD" "$N_STEPS" <<'EOF' || rc=1
 # A genome is done only if its parquet was attributed from the inputs this run would use: the same store, baseline
