@@ -6030,6 +6030,33 @@ comparison number yet.
         is **arithmetic, not measured**: IG's 278 s/genome ÷ 200 steps × 20 draws ≈ 28 s/genome, ×15 a shard ≈ 20
         min, ×3. The smoke `58489365` could not inform it — SLURM put its start 15 h out, behind the IG array
         itself — and is left queued as a free check. A resubmit resumes; finished genomes are skipped.
+      - ⚠ **Annotated hit lists — the one ARDaP ciprofloxacin determinant among any hit is found by IG and
+        missed by GradientSHAP** (`results/IG_attribution/psa/node_wt_baseline/figures_shap_vs_ig/`, built by
+        `annotate_and_plot_shap_vs_ig_hits.py`; `known_cipro_determinant` is true only where ARDaP tags that
+        node `CIP*` — 49 catalogue rows over 19 nodes). **IG hits: 1 of 10** — **3578 *mexR* / PA0424**, the
+        MarR-family repressor of MexAB-OprM, ARDaP tag `CIPi`, rank **5**, padj **2.058e-06**, effect 0.0852,
+        upper arm 313 (74.4 % R); under GradientSHAP the same node is padj **0.531**, rank 1,429, **not
+        significant**. IG also finds 4330 *mexS* / PA2491 (padj 0.0197; SHAP 0.563) and 5006 *ampD* / PA4522
+        (0.0402; SHAP 0.927). **SHAP hits: 0 of 10** — its own exclusives are 5396 *oprD* / PA0958 (padj
+        0.0392, rank 206; **IG padj 1.000, rank 3,438**), 2081 *cirA* / PA3790 (9.868e-05, rank 16; **IG padj
+        1.000, rank 3,628**), 7213 *hemK*, 6372 *hsdM*, 1095 *malT*, 3868 *wspF* (not in IG's family D).
+        Shared hits: 5315 *mexZ*, 4519, 1459 *dusA*, 6773 *hisF*. ⚠ Descriptive — no test compares the two
+        methods, and nothing here establishes that either exclusive is real.
+      - **Top 20 significant under both methods** (of 80; ordered by the worse of the two padj) —
+        `top20_significant_in_both_annotated.csv`. gyrA and parC are 1 and 2 in both and are the **only two
+        ARDaP CIP determinants in the list**; the next eighteen are 4988 *pbpC*, 3395 *ycjU*, 2622 *rhaT*,
+        5355 *pchF*, 2664 *speE*, 2693 *lysR*, 1228 (PA0940), 3567 *ftsE*, 5226 (PA2075), 2324 *menH*,
+        6773 *hisF*, 1052 *feoC*, 4832 (PA0631), 3170 *tpx*, 4559 *dksA*, 2467 *amiE*, 5533 (phage tail),
+        5108 *pvcB*. Most divide a large arm at a base rate near the cohort's (64–72 % R upper); 3567 *ftsE*
+        splits off 30 genomes at **96.7 % R** and 6773 *hisF* 44 at 93.2 %.
+      - **The division's shape, per node** (`top10_{shap,ig}_hit_histograms.png`,
+        `determinant_histograms_{shap,ig}.png`). Under the susceptible baseline a node's per-genome
+        attribution is **bimodal across zero** — a negative mode and a positive mode — and the k-means cut
+        falls between them for the determinants and for the large-arm hits (gyrA upper 270 at 92 % R against
+        a lower arm at 45 %; parC 236 at 90 % against 49 %). Three SHAP hits are instead a **right-tail
+        capture**: 1095 *malT* upper n=**27**, exactly the arm floor; 3868 *wspF* 32; 6773 *hisF* 44. The
+        three determinants appear in neither hit figure — they fail the p95 effect-size floor — so they have
+        their own panel.
       - `PA_DEPENDENCY` was added to `run_pa_attribution.sh` for this (`6b97cfe`): a `--dependency` expression
         passed through to every job an invocation submits. Scheduling only — no dependent run reads another's
         output.
