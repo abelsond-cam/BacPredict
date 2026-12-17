@@ -146,7 +146,8 @@ def paired_auroc_difference(
         "readout": readout, "n": n, "n_resamples_used": len(deltas),
         "auroc_a": float(auroc_a), "auroc_b": float(auroc_b), "delta": float(auroc_a - auroc_b),
         "ci_low": float(low), "ci_high": float(high),
-        # how often the resampled difference lands on the other side of zero, doubled: a descriptive
-        # two-sided bootstrap p, not a controlled error rate across several comparisons
-        "p_two_sided": float(2 * min((deltas <= 0).mean(), (deltas >= 0).mean())),
+        # how often the resampled difference lands on the other side of zero, doubled and capped at 1 (two
+        # arms that rank the genomes identically put every resample on zero, and both tails are then 1): a
+        # descriptive two-sided bootstrap p, not a controlled error rate across several comparisons
+        "p_two_sided": float(min(1.0, 2 * min((deltas <= 0).mean(), (deltas >= 0).mean()))),
     }

@@ -75,7 +75,7 @@ def test_two_arms_that_are_the_same_model_give_a_zero_difference(tmp_path: Path)
     out = pab.paired_auroc_difference(a, b, "holdout", n_boot=200)
     assert out["delta"] == 0.0
     assert out["ci_low"] == 0.0 and out["ci_high"] == 0.0
-    assert out["p_two_sided"] == pytest.approx(2.0)  # every resample sits on zero, both tails are 1
+    assert out["p_two_sided"] == pytest.approx(1.0)  # every resample sits on zero: both tails are 1, capped
 
 
 def test_arms_that_scored_different_genomes_are_refused_not_intersected(tmp_path: Path):
