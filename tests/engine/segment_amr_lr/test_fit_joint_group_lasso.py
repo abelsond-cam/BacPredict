@@ -241,3 +241,24 @@ def test_a_spent_time_budget_ends_the_path_with_whole_points_only():
     points, summary = joint.fit_path(problem["data"], values_per_decade=4, decades=2.0, time_budget_seconds=0.0)
     assert "the time budget ran out" in summary["stopped_because"]
     assert all(p["converged"] for p in points) and len(points) < 9
+
+
+def test_the_worst_breach_names_the_gene_and_agrees_with_the_overall_check():
+    problem = _problem()
+    data = problem["data"]
+    points, _summary = joint.fit_path(data, values_per_decade=4, decades=1.0)
+    point = points[-1]
+    full = torch.zeros((data.n_groups, data.dim), dtype=torch.float64)
+    full[torch.from_numpy(point["cols"])] = torch.from_numpy(point["beta"]).double()
+    x = joint.dense_groups(data, np.arange(data.n_groups)).reshape(data.n, -1)
+    residual = torch.sigmoid(x @ full.reshape(-1) + point["intercept"]) - data.y.double()
+    gradient = joint.group_gradient(data, residual)
+    row, breach, norm = joint.worst_breach(gradient, full, point["lam"])
+    assert breach == pytest.approx(
+        joint.breach_of_optimality(gradient, 0.0, full, point["lam"]), rel=1e-9, abs=1e-12)
+    assert norm == pytest.approx(float(torch.linalg.vector_norm(full[row])))
+    # A block turned to point the other way breaches by twice lambda, and it is the one named.
+    turned = full.clone()
+    turned[int(point["cols"][0])] *= -1.0
+    row, breach, _norm = joint.worst_breach(gradient, turned, point["lam"])
+    assert row == int(point["cols"][0]) and breach == pytest.approx(2.0, abs=0.01)

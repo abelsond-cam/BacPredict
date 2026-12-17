@@ -75,7 +75,11 @@ MAX_ITERATIONS = 100_000
 #: The restricted fit is checked for convergence every this many iterations.
 CHECK_EVERY = 25
 #: The path stops, and says so, before a working set larger than this is built (9.3 MB a gene at 2,429 x 960).
-MAX_WORKING_GROUPS = 1500
+MAX_WORKING_GROUPS = 800  # 15 GB of working matrix at float64, beside 57 GB of train blocks on an 80 GB GPU
+# The working matrix and every iterate are float64; the blocks stay float32, the precision they were written
+# at. Measured in float32 on the 100-gene set: three path points in a row ran to the iteration cap with the
+# breach held near 1e-4 in absolute terms, and the next converged in a thousand iterations.
+SOLVE_DTYPE = torch.float64
 MAX_ADDED_PER_ROUND = 200
 #: Blocks handled at once when a product with the data is taken.
 PAIR_CHUNK = 100_000
@@ -181,21 +185,21 @@ def group_gradient(data: TrainData, residual: torch.Tensor) -> torch.Tensor:
 
 
 def dense_groups(data: TrainData, cols: np.ndarray, group_chunk: int = 32) -> torch.Tensor:
-    """The standardised matrix of the genes ``cols``, ``[n, len(cols), dim]`` float32, absent genomes filled in."""
+    """The standardised matrix of the genes ``cols``, ``[n, len(cols), dim]`` float64, absent genomes filled in."""
     cols = np.asarray(cols, dtype=int)
     device = data.blocks.device
-    x = torch.empty((data.n, len(cols), data.dim), dtype=torch.float32, device=device)
+    x = torch.empty((data.n, len(cols), data.dim), dtype=SOLVE_DTYPE, device=device)
     for start in range(0, len(cols), group_chunk):
         part = cols[start : start + group_chunk]
         index = torch.from_numpy(part).to(device)
         mean, scale = data.mean[index], data.scale[index]
-        x[:, start : start + len(part)] = (-(mean / scale)).float().unsqueeze(0)
+        x[:, start : start + len(part)] = (-(mean / scale)).to(SOLVE_DTYPE).unsqueeze(0)
         counts = data.first[part + 1] - data.first[part]
         if counts.sum() == 0:
             continue
         pairs = torch.from_numpy(np.concatenate([np.arange(data.first[c], data.first[c + 1]) for c in part])).to(device)
         slot = torch.repeat_interleave(torch.arange(len(part), device=device), torch.from_numpy(counts).to(device))
-        values = ((data.blocks[pairs].double() - mean[slot]) / scale[slot]).float()
+        values = ((data.blocks[pairs].double() - mean[slot]) / scale[slot]).to(SOLVE_DTYPE)
         x[data.pair_row[pairs], start + slot] = values
     return x
 
@@ -224,11 +228,21 @@ def breach_of_optimality(gradient: torch.Tensor, intercept_gradient: float, beta
     return worst / lam
 
 
+def worst_breach(gradient: torch.Tensor, beta: torch.Tensor, lam: float) -> tuple[int, float, float]:
+    """Which gene breaches the first-order conditions most: its row, its breach over ``lam``, its block's norm."""
+    norms = torch.linalg.vector_norm(beta, dim=1)
+    kept = norms > 0
+    pull = torch.where(kept.unsqueeze(1), gradient + lam * beta / norms.clamp_min(1e-300).unsqueeze(1), gradient)
+    breach = torch.where(kept, torch.linalg.vector_norm(pull, dim=1),
+                         (torch.linalg.vector_norm(gradient, dim=1) - lam).clamp_min(0)) / lam
+    row = int(breach.argmax())
+    return row, float(breach[row]), float(norms[row])
+
+
 def lipschitz_constant(x: torch.Tensor) -> float:
     """The largest curvature of the mean logistic loss over the weights of ``x`` and the intercept together.
 
-    A quarter of the top eigenvalue of ``[x, 1][x, 1]' / n``, exact, with one per cent of headroom for
-    float32 rounding.
+    A quarter of the top eigenvalue of ``[x, 1][x, 1]' / n``, exact, with one per cent of headroom.
     """
     gram = x @ x.T
     gram += 1.0
@@ -307,7 +321,7 @@ def fit_path(
     budget runs out is discarded, never reported half-fitted.
     """
     deadline = None if time_budget_seconds is None else time.perf_counter() + time_budget_seconds
-    device, y = data.blocks.device, data.y
+    device, y = data.blocks.device, data.y.to(SOLVE_DTYPE)
     prior = float(y.mean())
     intercept = math.log(prior / (1.0 - prior))
     residual = torch.full_like(y, prior) - y
@@ -338,7 +352,8 @@ def fit_path(
             n_working = max(n_working, len(working))
             if working:
                 x = dense_groups(data, np.array(working)).reshape(data.n, -1)
-                start = torch.stack([beta.get(c, torch.zeros(data.dim, device=device)) for c in working])
+                start = torch.stack([beta.get(c, torch.zeros(data.dim, dtype=SOLVE_DTYPE, device=device))
+                                     for c in working])
                 fitted, intercept, used, ok = solve_restricted(
                     x, y, lam, start, intercept, lipschitz=lipschitz_constant(x), tol=tol / 2.0, max_iter=max_iter,
                     deadline=deadline)
@@ -348,6 +363,14 @@ def fit_path(
                 residual = torch.sigmoid(x @ fitted.reshape(-1) + intercept) - y
                 n_iter += used
                 converged = converged and ok
+                if not ok:  # say where it stuck: a block on the edge of zero is the usual place
+                    inside = (x.T @ residual).reshape(len(working), data.dim) / data.n
+                    row, breach, norm = worst_breach(inside, fitted, lam)
+                    logger.warning(
+                        "lambda %.5g: the fit on %d genes stopped at %d iterations; the worst breach, %.2g of "
+                        "lambda, is on gene %d, whose block has norm %.3g (the largest block: %.3g); intercept "
+                        "gradient %.2g", lam, len(working), used, breach, working[row], norm,
+                        float(torch.linalg.vector_norm(fitted, dim=1).max()), float(residual.mean()))
                 kept = torch.linalg.vector_norm(fitted, dim=1) > 0
                 beta = {c: fitted[j] for j, c in enumerate(working) if bool(kept[j])}
                 del x
@@ -369,7 +392,7 @@ def fit_path(
             break
         cols = np.array(sorted(beta), dtype=int)
         blocks = (torch.stack([beta[c] for c in cols]) if len(cols)
-                  else torch.zeros((0, data.dim), dtype=torch.float32, device=device))
+                  else torch.zeros((0, data.dim), dtype=SOLVE_DTYPE, device=device))
         full = torch.zeros((data.n_groups, data.dim), dtype=torch.float64, device=device)
         if len(cols):
             full[torch.from_numpy(cols).to(device)] = blocks.double()
