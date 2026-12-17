@@ -1,0 +1,303 @@
+"""Layer 1 of the two-layer gene head: one ridge head per Nuna node, written out as a score matrix.
+
+For every node carried by more than ``--min-prevalence`` of the **train** genomes, fit that gene's own
+logistic head on its zero-imputed embedding and write one logit per genome:
+
+* a **train** genome's logit is *out-of-fold* — from a head fitted on the other folds of train, so no head
+  has seen the genome it scores;
+* every other genome's (validate, holdout, ``holdout_st``) is from the head fitted on all of train.
+
+The result is ``logit[genome, node]``, the only input the second layer needs
+(:mod:`bacpredict.engine.segment_amr_lr.fit_layered_gene_head`). The per-node screen
+(:mod:`.per_segment_lr`) fits the same heads on the same folds and keeps only their AUROCs; this keeps the
+scores, at a penalty the caller names. Design and argument:
+``apps/pa/gene_subset_prediction_methods.md`` §14.
+
+Three things this module is careful about:
+
+* **The floor is measured on train only.** ``sweep_core_prevalence`` counts carriers over the fit genomes
+  and never over a scored one, so validate and the holdouts take no part in choosing which genes enter.
+* **Every node gets the same folds.** All nodes are fitted over the same genomes in the same order, and
+  the folds depend only on the labels, that order and the seed — so row *i* is held out of every column's
+  head at once, which is what makes the columns usable side by side.
+* **The splits come from the one reader.** ``load_splits`` / ``load_split_ids``, never a filter by hand.
+
+Output (``<out_dir>/per_node_cross_fit_logits_<drug>_c<C>.npz`` and a ``.manifest.json`` beside it)::
+
+    logit             float32 [n_genomes, n_nodes]
+    node_ids          int64   [n_nodes]      ascending
+    sample_ids        str     [n_genomes]    train first, in split-table order
+    split             str     [n_genomes]    train | validate | holdout | holdout_st
+    label             int8    [n_genomes]
+    n_train_carriers  int32   [n_nodes]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import math
+from pathlib import Path
+
+import numpy as np
+from joblib import Parallel, delayed
+
+from bacpredict.engine.embedding.nuna_assignments import load_nuna_assignments
+from bacpredict.engine.embedding.segment_embedding_extractor import collect_core_subset, sweep_core_prevalence
+from bacpredict.engine.embedding.segment_locator import NunaNodeLocator
+from bacpredict.engine.segment_amr_lr.fit_lr import LOGREG_KW, cross_fit_segment_logits, zero_imputed_matrix
+from bacpredict.engine.segment_amr_lr.node_set_mean_lr import _git_sha, _md5
+from bacpredict.engine.splits.load_splits import load_split_ids, load_splits
+
+logger = logging.getLogger(__name__)
+
+#: The splits whose genomes are scored by the full-fit head and never fitted on, in output order.
+SCORED_SPLITS = ("validate", "holdout", "holdout_st")
+
+
+def scores_path(out_dir: Path, drug: str, c: float) -> Path:
+    """Where the score matrix for one layer-1 penalty is written."""
+    return Path(out_dir) / f"per_node_cross_fit_logits_{drug}_c{c:g}.npz"
+
+
+def _cross_fit_one_node(
+    present_ids: list[str],
+    x_present: np.ndarray,
+    read_ids: list[str],
+    y_fit: np.ndarray,
+    is_fit: np.ndarray,
+    *,
+    c: float,
+    n_folds: int,
+    seed: int,
+) -> tuple[np.ndarray, int, int] | None:
+    """One node's logit for every read genome: out-of-fold where fitted, full-fit elsewhere."""
+    x = zero_imputed_matrix(present_ids, x_present, read_ids, x_present.shape[1])
+    out = cross_fit_segment_logits(x[is_fit], y_fit, x[~is_fit], c=c, n_folds=n_folds, seed=seed)
+    if out is None:
+        return None
+    logit = np.empty(len(read_ids), dtype=np.float32)
+    logit[is_fit] = out["oof_logit"]
+    logit[~is_fit] = out["score_logit"]
+    return logit, out["n_fits"], out["n_hit_iteration_cap"]
+
+
+def run(
+    *,
+    split_table: Path,
+    nuna_assignments: Path,
+    embed_dir: Path,
+    out_dir: Path,
+    drug: str,
+    c: float,
+    min_prevalence: float,
+    n_folds: int,
+    seed: int,
+    max_prevalence: float = 1.0,
+    store_kind: str = "esm",
+    store_dtype: str = "float32",
+    segment_batch_size: int = 500,
+    n_jobs: int = 1,
+    species: str | None = None,
+    nodes: list[int] | None = None,
+) -> dict:
+    """Cross-fit every in-band node's head and write the score matrix.
+
+    Parameters
+    ----------
+    split_table, nuna_assignments, embed_dir
+        The drug's split table, the Nuna assignment parquet, and the per-protein store it indexes.
+    out_dir, drug
+        Where the matrix goes and the drug that names it.
+    c
+        Inverse ridge strength of every node's head (layer 1's C).
+    min_prevalence, max_prevalence
+        The single-copy prevalence band ``(min, max]`` over the **train** genomes.
+    n_folds, seed
+        Cross-fit folds and the fold-assignment seed.
+    store_kind, store_dtype
+        Which per-protein store the vectors come from, and the precision they are held at.
+    segment_batch_size
+        Nodes materialised at once: one scan of the genomes per batch, only that batch's matrices held.
+    n_jobs
+        Worker processes for the per-node fits.
+    species
+        Keep only this species' rows of the split table, as :func:`load_splits` does.
+    nodes
+        Fit exactly these nodes instead of the band (a small run or a test); they must still be carried
+        single-copy by some train genome.
+
+    Returns
+    -------
+    dict
+        The manifest, also written beside the matrix.
+    """
+    label_map, train_ids, validate_ids, holdout_ids = load_splits(split_table, species=species)
+    by_split = {"train": train_ids, "validate": validate_ids, "holdout": holdout_ids,
+                "holdout_st": load_split_ids(split_table, "holdout_st", species=species)}
+    split_of: dict[str, str] = {}
+    for name, ids in by_split.items():
+        for s in ids:
+            if s in split_of:
+                raise ValueError(f"{s} is in both {split_of[s]!r} and {name!r} of {split_table}")
+            split_of[s] = name
+    scored_ids = [s for name in SCORED_SPLITS for s in by_split[name]]
+    sweep_ids = [*train_ids, *scored_ids]
+    eval_ids = set(scored_ids)
+
+    out_dir = Path(out_dir)
+    dest = scores_path(out_dir, drug, c)
+    manifest_path = dest.with_suffix(".manifest.json")
+    split_md5 = _md5(Path(split_table))
+    if manifest_path.exists():
+        seen = json.loads(manifest_path.read_text()).get("split_table_md5")
+        if seen != split_md5:
+            raise ValueError(
+                f"{dest} was written from a split table with md5 {seen}, not {split_md5} ({split_table}). "
+                "Two cohorts cannot share an output directory: give this one its own."
+            )
+
+    assignments = load_nuna_assignments(nuna_assignments, genomes=sweep_ids)
+    locator = NunaNodeLocator(embed_dir=Path(embed_dir), assignments=assignments, store_kind=store_kind)
+    core, prevalence = sweep_core_prevalence(
+        locator, sweep_ids, eval_ids=eval_ids, min_prevalence=min_prevalence,
+        max_prevalence=max_prevalence, id_column="node_id",
+    )
+    carriers = dict(zip(prevalence["node_id"].astype(str), prevalence["n_single_copy"].astype(int), strict=True))
+    if nodes is not None:
+        requested = {str(n) for n in nodes}
+        missing = sorted(requested - set(carriers), key=int)
+        if missing:
+            raise ValueError(f"nodes carried single-copy by no train genome: {missing[:10]}")
+        core = requested
+    core_sorted = sorted(core, key=int)
+    if not core_sorted:
+        raise ValueError(f"no node in the train-prevalence band ({min_prevalence}, {max_prevalence}]")
+    logger.info("layer 1: %d nodes to fit (band (%s, %s] over train, or named), C=%s, %d folds, seed %d",
+                len(core_sorted), min_prevalence, max_prevalence, c, n_folds, seed)
+
+    n_batches = math.ceil(len(core_sorted) / segment_batch_size)
+    read_ids: list[str] = []
+    is_fit = np.empty(0, dtype=bool)
+    y_fit = np.empty(0, dtype=int)
+    columns: dict[str, np.ndarray] = {}
+    n_fits = n_capped = 0
+    for bi in range(n_batches):
+        subset = set(core_sorted[bi * segment_batch_size : (bi + 1) * segment_batch_size])
+        matrices, batch_read_ids = collect_core_subset(locator, sweep_ids, subset, store_dtype=store_dtype)
+        if not read_ids:  # identical across batches: every readable swept genome, in sweep order
+            read_ids = batch_read_ids
+            is_fit = np.array([split_of[s] == "train" for s in read_ids], dtype=bool)
+            y_fit = np.array([label_map[s] for s in read_ids], dtype=int)[is_fit]
+        elif batch_read_ids != read_ids:
+            raise RuntimeError("the readable genomes changed between two scans of the same store")
+        keys = sorted(matrices, key=int)
+        results = Parallel(n_jobs=n_jobs)(
+            delayed(_cross_fit_one_node)(
+                matrices[k][0], matrices[k][1], read_ids, y_fit, is_fit, c=c, n_folds=n_folds, seed=seed)
+            for k in keys
+        )
+        for k, res in zip(keys, results, strict=True):
+            if res is None:
+                continue
+            columns[k], fits, capped = res
+            n_fits += fits
+            n_capped += capped
+        logger.info("layer 1 batch %d/%d: %d nodes fitted (%d/%d cumulative)",
+                    bi + 1, n_batches, len(keys), len(columns), len(core_sorted))
+        del matrices, results
+
+    node_order = sorted(columns, key=int)
+    if not node_order:
+        raise RuntimeError("no node could be fitted: the train labels are single-class or too few to fold")
+    logit = np.column_stack([columns[k] for k in node_order]).astype(np.float32)
+    if not np.isfinite(logit).all():
+        raise RuntimeError("non-finite logits in the score matrix")
+    splits = np.array([split_of[s] for s in read_ids])
+    out_dir.mkdir(parents=True, exist_ok=True)
+    np.savez(
+        dest,
+        logit=logit,
+        node_ids=np.array([int(k) for k in node_order], dtype=np.int64),
+        sample_ids=np.array(read_ids, dtype=str),
+        split=splits.astype(str),
+        label=np.array([label_map[s] for s in read_ids], dtype=np.int8),
+        n_train_carriers=np.array([carriers[k] for k in node_order], dtype=np.int32),
+    )
+    manifest = {
+        "analysis": "write_per_node_cross_fit_scores",
+        "drug": drug,
+        "scores": str(dest),
+        "split_table": str(split_table),
+        "split_table_md5": split_md5,
+        "species": species,
+        "nuna": assignments.summary(),
+        "embed_dir": str(embed_dir),
+        "store_kind": store_kind,
+        "store_dtype": store_dtype,
+        "c": c,
+        "head": f"StandardScaler + LogisticRegression(ridge, {LOGREG_KW['solver']}, "
+                f"max_iter={LOGREG_KW['max_iter']}), logit incl. intercept",
+        "n_folds": n_folds,
+        "seed": seed,
+        "min_prevalence": min_prevalence,
+        "max_prevalence": max_prevalence,
+        "prevalence_measured_on": "train",
+        "named_nodes": sorted(int(n) for n in nodes) if nodes is not None else None,
+        "n_nodes_seen_in_train": int(len(prevalence)),
+        "n_nodes_fitted": len(node_order),
+        "n_genomes_swept": len(sweep_ids),
+        "n_genomes_read": len(read_ids),
+        "n_genomes_unreadable": len(sweep_ids) - len(read_ids),
+        "n_by_split": {name: int((splits == name).sum()) for name in ("train", *SCORED_SPLITS)},
+        "out_of_fold_rows": "train",
+        "n_fits": n_fits,
+        "n_fits_hit_iteration_cap": n_capped,
+        "git_sha": _git_sha(),
+    }
+    manifest_path.write_text(json.dumps(manifest, indent=2, default=str))
+    logger.info("wrote %s: %d genomes x %d nodes; %d of %d fits hit the iteration cap",
+                dest, logit.shape[0], logit.shape[1], n_capped, n_fits)
+    return manifest
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """CLI. The statistical settings have no defaults: an unset one would make two runs incomparable."""
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p.add_argument("--split-table", type=Path, required=True)
+    p.add_argument("--nuna-assignments", type=Path, required=True)
+    p.add_argument("--embed-dir", type=Path, required=True)
+    p.add_argument("--out-dir", type=Path, required=True)
+    p.add_argument("--drug", required=True)
+    p.add_argument("--c", type=float, required=True, help="Inverse ridge strength of every node's head.")
+    p.add_argument("--min-prevalence", type=float, required=True,
+                   help="Fit nodes carried single-copy by MORE than this share of the train genomes.")
+    p.add_argument("--max-prevalence", type=float, default=1.0)
+    p.add_argument("--n-folds", type=int, required=True)
+    p.add_argument("--seed", type=int, required=True)
+    p.add_argument("--store-kind", choices=["esm", "baclm", "bacformer"], default="esm")
+    p.add_argument("--store-dtype", default="float32")
+    p.add_argument("--segment-batch-size", type=int, default=500)
+    p.add_argument("--n-jobs", type=int, default=1)
+    p.add_argument("--species", default=None)
+    p.add_argument("--nodes", type=int, nargs="*", default=None,
+                   help="Fit exactly these node ids instead of the prevalence band.")
+    return p
+
+
+def main() -> None:
+    """CLI entry point."""
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    args = build_parser().parse_args()
+    run(
+        split_table=args.split_table, nuna_assignments=args.nuna_assignments, embed_dir=args.embed_dir,
+        out_dir=args.out_dir, drug=args.drug, c=args.c, min_prevalence=args.min_prevalence,
+        max_prevalence=args.max_prevalence, n_folds=args.n_folds, seed=args.seed, store_kind=args.store_kind,
+        store_dtype=args.store_dtype, segment_batch_size=args.segment_batch_size, n_jobs=args.n_jobs,
+        species=args.species, nodes=args.nodes or None,
+    )
+
+
+if __name__ == "__main__":
+    main()

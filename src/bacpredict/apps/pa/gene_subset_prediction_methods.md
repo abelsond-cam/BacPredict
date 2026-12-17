@@ -699,7 +699,9 @@ from `$AMR/processed/thinned_random_holdout/psaonly/sketchlib_prune_k6/linear_he
   stratified folds, seed 1: the per-node screen's settings with C₁ set by the run
   (`engine/segment_amr_lr/fit_lr.cross_fit_segment_logits`). Scores are logits, intercept included.
 - **Layer 2:** logistic regression on the raw logits, not standardised, so a near-chance gene's small scores
-  are not inflated to unit variance.
+  are not inflated to unit variance (`engine/segment_amr_lr/fit_layered_gene_head.py`). Each column is
+  centred on its train mean. That is a shift, not a rescaling: with an unpenalised intercept it changes the
+  intercept and nothing else — no gene weight, no prediction — and it is what lets the solvers converge.
 - **Input sets:** *gyrA*+*gyrB*; +*parC*; the 100 nodes of `pool_top100`; every node above the floor.
 - **C₁:** 0.01 first, the value the two-gene fit of record used, then 0.001, 0.1 and 1. 1 is the per-node
   screen's pinned value; 0.01 and 0.1 are what validate chose for the concatenation and mean arms; 0.001 is
@@ -715,18 +717,36 @@ from `$AMR/processed/thinned_random_holdout/psaonly/sketchlib_prune_k6/linear_he
 | | ridge at layer 2 | lasso at layer 2 |
 |---|---|---|
 | objective | logistic loss + `(1/C₂) × ½ Σ a_g²` | logistic loss + `(1/C₂) × Σ \|a_g\|` |
-| solver | scikit-learn `lbfgs` | scikit-learn `saga` |
-| where the path starts | 1,000 times stronger than the lasso's start | the exact point below which every gene weight is zero, `sklearn.svm.l1_min_c` |
+| solver | scikit-learn `lbfgs` | skglm `SparseLogisticRegression` (the same objective as scikit-learn's `saga`) |
+| where the path starts | 1,000 times stronger than the lasso's start | the exact point below which every gene weight is zero |
 | where it ends | 1,000,000 times weaker than the lasso's start | the same |
 | reports beyond the read-out table | where *gyrA*, *parC* and *gyrB* rank by weight | genes kept, and whether those three are among them |
 
-- **The starting points are derived from the data, not fixed numbers.** The lasso's is exact. Ridge has no
-  such point; starting it 1,000 times stronger is glmnet's convention, which builds a ridge path from the
-  largest penalty of an elastic net with mixing 0.001 ([glmnet reference](https://glmnet.stanford.edu/reference/glmnet.html)).
+- **The starting points are derived from the data, not fixed numbers.** The lasso's is exact: with every
+  gene weight at zero the fitted probability is the resistant fraction `p`, so no gene enters while
+  `C₂ × max_g |Σ_i s_ig (y_i − p)| ≤ 1`. (`sklearn.svm.l1_min_c` answers the same question for a *penalised*
+  intercept and is not this value: it came out 17 % lower on a synthetic test matrix.) Ridge has no such point;
+  starting it 1,000 times stronger is glmnet's convention, which builds a ridge path from the largest
+  penalty of an elastic net with mixing 0.001 ([glmnet reference](https://glmnet.stanford.edu/reference/glmnet.html)).
 - **The span (a factor of 10⁶) and the spacing (4 values per factor of ten) are a choice.** A guard extends
-  the path, and logs it, if the chosen C₂ is at the strong end or at the weak end with validate AUROC still
-  rising.
+  the path by a factor of 100, up to three times, while the best point sits on an end *and* validate AUROC
+  is still climbing towards that end. The second condition matters at ridge's strong end: as the penalty
+  grows a ridge fit's direction converges, so the curve goes flat and a best point there is a tie the
+  strongest penalty wins, not a path cut short. Every table records the extensions and whether the chosen
+  point is at an end.
+- **Why the lasso is not solved by `saga`.** It is the same objective, and `saga` is correct, but it does
+  not scale to every gene: on a synthetic matrix of the real size (2,429 × 14,007) it needed 474 s for the
+  first point of the path, where skglm's working-set solver fits the whole path in about five minutes.
+  skglm is therefore the lasso solver for every input set, and each chosen point is refitted by a second
+  solver with the difference written beside the result: `saga` and `liblinear` on the three small input
+  sets, `liblinear` on every gene. (`liblinear` penalises the intercept; it is run with the intercept
+  scaled so that penalty is negligible, and it agrees with skglm to about 10⁻³ in the weights.)
 - **Lasso reuses ridge's layer-1 scores**, so it costs no layer-1 run.
+- **What is written per arm** (an input set and a penalty), under `gene_subset_heads/layered_gene_head/`:
+  the read-out table, one row per C₁ at that C₁'s validate-best C₂ with the pair validate prefers overall
+  flagged; the whole (C₁, C₂) path with validate AUROC and, for the record only, each read-out's; every
+  gene's weight, ranked by `|weight| ×` the train standard deviation of its logit; and per-genome
+  probabilities in the layout `paired_arm_bootstrap` reads.
 
 ### 14.6 The joint group lasso — the same model, fitted jointly
 
@@ -763,6 +783,9 @@ from `$AMR/processed/thinned_random_holdout/psaonly/sketchlib_prune_k6/linear_he
    number is then reported beside it.
 2. **Layer-1 columns reproduce the solo heads** in that same table, within 0.001.
 3. **The split reader** returns the counts of §4, and the node count above the floor is the one in §14.3.
+
+All three are one command, `run_pa_gene_subset_heads.sh layer2-gate`, which reads the table of record from
+disk and exits 1 on any line outside tolerance.
 
 ### 14.8 What it leaves open
 

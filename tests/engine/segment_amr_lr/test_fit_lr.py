@@ -9,10 +9,12 @@ pytest.importorskip("sklearn")
 import pandas as pd
 
 from bacpredict.engine.segment_amr_lr.fit_lr import (
+    cross_fit_segment_logits,
     fit_one_segment,
     fit_one_segment_imputed,
     fit_per_segment,
     fit_score_step,
+    zero_imputed_matrix,
 )
 
 DIM = 6
@@ -197,3 +199,90 @@ def test_fit_one_segment_accepts_float16_storage() -> None:
 
     f = fit_one_segment(ids, x, y, n_folds=5, seed=1)
     assert f is not None and f["auroc"] > 0.9
+
+
+# --------------------------------------------------------------- layer 1 of the two-layer gene head
+
+
+def _sigmoid(z: np.ndarray) -> np.ndarray:
+    return 1.0 / (1.0 + np.exp(-z))
+
+
+def test_cross_fit_logits_are_the_screens_out_of_fold_scores_at_the_pinned_penalty() -> None:
+    """Same head, same folds: a sigmoid of the new logits is `fit_one_segment`'s `oof_prob`."""
+    ids, x, y = _separable(n=80, seed=3)
+    screen = fit_one_segment(ids, x, y, n_folds=5, seed=1)
+    cross = cross_fit_segment_logits(x, y, np.empty((0, x.shape[1])), n_folds=5, seed=1)
+    assert cross is not None and screen is not None
+    np.testing.assert_allclose(_sigmoid(cross["oof_logit"]), [screen["oof_prob"][s] for s in ids], atol=1e-9)
+    assert cross["n_fits"] == 6 and cross["n_hit_iteration_cap"] == 0
+    assert cross["score_logit"].shape == (0,)
+
+
+def test_cross_fit_full_fit_logits_are_the_screens_held_out_scores() -> None:
+    """The scored genomes get the head fitted on ALL of the fit set, as the screen's eval genomes do."""
+    ids, x, y = _separable(n=90, seed=4)
+    held = set(ids[60:])
+    screen = fit_one_segment(ids, x, y, n_folds=5, seed=1, eval_ids=held)
+    cross = cross_fit_segment_logits(x[:60], y[:60], x[60:], n_folds=5, seed=1)
+    np.testing.assert_allclose(_sigmoid(cross["score_logit"]), [screen["eval_prob"][s] for s in ids[60:]], atol=1e-9)
+
+
+def test_a_feature_that_memorises_each_genome_scores_at_chance_out_of_fold() -> None:
+    """Why layer 2 is trained on these and not on in-sample scores: memory does not survive the fold."""
+    rng = np.random.default_rng(0)
+    n = 120
+    y = rng.integers(0, 2, size=n)
+    x = np.eye(n, dtype=np.float32)  # one private feature per genome: enough to memorise every label
+    from sklearn.metrics import roc_auc_score
+
+    cross = cross_fit_segment_logits(x, y, np.empty((0, n)), c=100.0, n_folds=5, seed=1)
+    in_sample = cross_fit_segment_logits(x, y, x, c=100.0, n_folds=5, seed=1)["score_logit"]
+    assert roc_auc_score(y, in_sample) == 1.0, "in-sample, the head recites its training labels"
+    assert roc_auc_score(y, cross["oof_logit"]) < 0.65, "out-of-fold, it knows nothing"
+
+
+def test_every_segment_gets_the_same_folds(monkeypatch) -> None:
+    """Folds depend on the labels, their order and the seed only — never on the segment's features.
+
+    That is what lets layer 2 read the out-of-fold columns side by side: a row was held out of every
+    column's head at once.
+    """
+    import bacpredict.engine.segment_amr_lr.fit_lr as fit_lr
+
+    seen: list[list[frozenset[int]]] = []
+    real = fit_lr.StratifiedKFold
+
+    class Spy(real):
+        def split(self, x, y, groups=None):
+            folds = list(super().split(x, y, groups))
+            seen.append([frozenset(int(i) for i in te) for _tr, te in folds])
+            return iter(folds)
+
+    monkeypatch.setattr(fit_lr, "StratifiedKFold", Spy)
+    rng = np.random.default_rng(1)
+    y = np.array([i % 2 for i in range(60)])
+    for x in (rng.normal(size=(60, 7)), rng.normal(size=(60, 3)) * 50.0, np.zeros((60, 2))):
+        assert cross_fit_segment_logits(x.astype(np.float32), y, np.empty((0, x.shape[1])), n_folds=5, seed=1)
+    assert len(seen) == 3 and seen[0] == seen[1] == seen[2]
+    assert sorted(i for fold in seen[0] for i in fold) == list(range(60)), "every row is held out exactly once"
+
+
+def test_cross_fit_names_the_penalty_and_a_stronger_one_shrinks_the_logits() -> None:
+    ids, x, y = _separable(n=80, seed=5)
+    weak = cross_fit_segment_logits(x, y, x, c=1.0, n_folds=5, seed=1)
+    strong = cross_fit_segment_logits(x, y, x, c=0.001, n_folds=5, seed=1)
+    assert np.std(strong["score_logit"]) < 0.5 * np.std(weak["score_logit"])
+
+
+def test_cross_fit_returns_none_where_the_fit_labels_cannot_be_folded() -> None:
+    x = np.zeros((10, 3), dtype=np.float32)
+    assert cross_fit_segment_logits(x, np.ones(10, dtype=int), x, n_folds=5, seed=1) is None
+    one_positive = np.array([1] + [0] * 9)
+    assert cross_fit_segment_logits(x, one_positive, x, n_folds=5, seed=1) is None
+
+
+def test_zero_imputed_matrix_places_each_carrier_and_leaves_the_rest_zero() -> None:
+    all_ids = ["a", "b", "c", "d"]
+    x = zero_imputed_matrix(["c", "a"], np.array([[3.0, 3.0], [1.0, 1.0]], dtype=np.float32), all_ids, 2)
+    np.testing.assert_array_equal(x, [[1, 1], [0, 0], [3, 3], [0, 0]])

@@ -1,0 +1,171 @@
+"""End-to-end tests for layer 1 of the two-layer gene head — a real store, a real table, the real sweep.
+
+Nothing is monkeypatched: a small cohort is written to disk as an ESM store and a Nuna assignment parquet,
+with all four splits, and ``run`` is driven through the whole chain. What these hold is the property the
+second layer depends on and cannot check for itself: that a train genome's score came from a head that
+never saw it, that every other genome's came from the head fitted on all of train, and that row *i* of the
+matrix is genome *i*.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+pytest.importorskip("sklearn")
+torch = pytest.importorskip("torch")
+pytest.importorskip("pyarrow")
+pd = pytest.importorskip("pandas")
+
+from sklearn.metrics import roc_auc_score  # noqa: E402
+
+from bacpredict.engine.segment_amr_lr import write_per_node_cross_fit_scores as layer1  # noqa: E402
+from bacpredict.engine.segment_amr_lr.fit_lr import cross_fit_segment_logits  # noqa: E402
+
+DIM = 6
+DRUG = "ciprofloxacin"
+NOISE_NODE, SIGNAL_NODE, ACCESSORY_NODE, HOLDOUT_ONLY_NODE, RARE_BASE = 2204, 1762, 500, 777, 90000
+SPLIT_SIZES = {"train": 40, "validate": 12, "holdout": 20, "holdout_st": 8}
+PREFIX = {"train": "TR", "validate": "VA", "holdout": "HO", "holdout_st": "ST"}
+
+
+def _build_cohort(tmp_path: Path, *, seed: int = 0) -> dict:
+    """Four splits; one node carries the label, one is noise, one is accessory, one exists only in holdout.
+
+    Per genome, in flat order: ``NOISE_NODE``, ``SIGNAL_NODE`` (shifted by class), then ``ACCESSORY_NODE``
+    in every second genome, ``HOLDOUT_ONLY_NODE`` in holdout genomes only, and a private node last.
+    """
+    rng = np.random.default_rng(seed)
+    embed_dir = tmp_path / "esm"
+    embed_dir.mkdir(parents=True, exist_ok=True)
+    ids, split_of, label_map, vectors, rows = [], {}, {}, {}, []
+    for split, n in SPLIT_SIZES.items():
+        for i in range(n):
+            g = f"{PREFIX[split]}{i:02d}"
+            ids.append(g)
+            split_of[g], label_map[g] = split, i % 2
+    for gi, g in enumerate(ids):
+        nodes = [NOISE_NODE, SIGNAL_NODE]
+        if gi % 2 == 0 or gi % 3 == 0:
+            nodes.append(ACCESSORY_NODE)
+        if split_of[g] == "holdout":
+            nodes.append(HOLDOUT_ONLY_NODE)
+        nodes.append(RARE_BASE + gi)
+        vecs = rng.normal(size=(len(nodes), DIM)).astype(np.float32)
+        vecs[1, 0] += 3.0 if label_map[g] else -3.0  # the signal lives on the SIGNAL_NODE row only
+        torch.save({"protein_embeddings": torch.from_numpy(vecs).unsqueeze(0),
+                    "attention_mask": torch.ones(1, len(nodes)), "contig_ids": torch.zeros(1, len(nodes))},
+                   embed_dir / f"{g}_esm_embeddings.pt")
+        vectors[g] = dict(zip(nodes, vecs, strict=True))
+        rows += [(g, flat, node) for flat, node in enumerate(nodes)]
+    nuna = tmp_path / "nuna.parquet"
+    pd.DataFrame(rows, columns=["genome_id", "flat_index", "node_id"]).to_parquet(nuna)
+    split_table = tmp_path / f"{DRUG}_split.csv"
+    split_table.write_text("Sample,ast_label,split\n" + "".join(f"{g},{label_map[g]},{split_of[g]}\n" for g in ids))
+    return {"ids": ids, "split_of": split_of, "label_map": label_map, "vectors": vectors,
+            "embed_dir": embed_dir, "nuna": nuna, "split_table": split_table}
+
+
+def _run(cohort: dict, out_dir: Path, **kw) -> dict:
+    settings = {"c": 0.1, "min_prevalence": 0.10, "n_folds": 5, "seed": 1, "segment_batch_size": 2}
+    settings.update(kw)
+    return layer1.run(split_table=cohort["split_table"], nuna_assignments=cohort["nuna"],
+                      embed_dir=cohort["embed_dir"], out_dir=out_dir, drug=DRUG, **settings)
+
+
+def _load(out_dir: Path, c: float = 0.1) -> dict:
+    return dict(np.load(layer1.scores_path(out_dir, DRUG, c)))
+
+
+def test_the_matrix_holds_every_genome_once_train_first_and_the_in_band_nodes(tmp_path: Path):
+    cohort = _build_cohort(tmp_path)
+    manifest = _run(cohort, tmp_path / "out")
+    z = _load(tmp_path / "out")
+
+    assert list(z["node_ids"]) == sorted([NOISE_NODE, SIGNAL_NODE, ACCESSORY_NODE])
+    assert z["logit"].shape == (sum(SPLIT_SIZES.values()), 3) and z["logit"].dtype == np.float32
+    assert list(z["sample_ids"]) == cohort["ids"], "train, validate, holdout, holdout_st, in table order"
+    assert list(z["split"]) == [cohort["split_of"][g] for g in cohort["ids"]]
+    assert list(z["label"]) == [cohort["label_map"][g] for g in cohort["ids"]]
+    assert manifest["n_by_split"] == SPLIT_SIZES
+    assert manifest["prevalence_measured_on"] == "train" and manifest["out_of_fold_rows"] == "train"
+    assert manifest["n_fits"] == 3 * 6 and manifest["n_fits_hit_iteration_cap"] == 0
+    assert json.loads(layer1.scores_path(tmp_path / "out", DRUG, 0.1).with_suffix(".manifest.json").read_text())["c"] == 0.1
+
+
+def test_the_signal_node_separates_out_of_fold_and_held_out_and_the_noise_node_does_not(tmp_path: Path):
+    cohort = _build_cohort(tmp_path)
+    _run(cohort, tmp_path / "out")
+    z = _load(tmp_path / "out")
+    col = {int(n): i for i, n in enumerate(z["node_ids"])}
+    train, holdout = z["split"] == "train", z["split"] == "holdout"
+    assert roc_auc_score(z["label"][train], z["logit"][train, col[SIGNAL_NODE]]) > 0.9
+    assert roc_auc_score(z["label"][holdout], z["logit"][holdout, col[SIGNAL_NODE]]) > 0.9
+    assert roc_auc_score(z["label"][train], z["logit"][train, col[NOISE_NODE]]) < 0.75
+
+
+def test_each_row_is_its_own_genomes_score_from_the_right_head(tmp_path: Path):
+    """Recompute one column from the vectors the test wrote: train rows out-of-fold, the rest full-fit."""
+    cohort = _build_cohort(tmp_path)
+    _run(cohort, tmp_path / "out")
+    z = _load(tmp_path / "out")
+    col = {int(n): i for i, n in enumerate(z["node_ids"])}
+
+    for node in (SIGNAL_NODE, ACCESSORY_NODE):
+        x = np.stack([cohort["vectors"][g].get(node, np.zeros(DIM, dtype=np.float32)) for g in cohort["ids"]])
+        y = np.array([cohort["label_map"][g] for g in cohort["ids"]])
+        is_train = np.array([cohort["split_of"][g] == "train" for g in cohort["ids"]])
+        want = cross_fit_segment_logits(x[is_train], y[is_train], x[~is_train], c=0.1, n_folds=5, seed=1)
+        np.testing.assert_allclose(z["logit"][is_train, col[node]], want["oof_logit"], rtol=1e-5, atol=1e-6)
+        np.testing.assert_allclose(z["logit"][~is_train, col[node]], want["score_logit"], rtol=1e-5, atol=1e-6)
+
+
+def test_a_genome_lacking_the_gene_gets_the_heads_constant(tmp_path: Path):
+    cohort = _build_cohort(tmp_path)
+    _run(cohort, tmp_path / "out")
+    z = _load(tmp_path / "out")
+    column = z["logit"][:, list(z["node_ids"]).index(ACCESSORY_NODE)]
+    absent = np.array([ACCESSORY_NODE not in cohort["vectors"][g] for g in cohort["ids"]])
+    is_train = z["split"] == "train"
+    assert absent[is_train].any() and absent[~is_train].any()
+    assert np.unique(column[absent & ~is_train]).size == 1, "one full-fit head, one value for a zero vector"
+    assert np.unique(column[absent & is_train]).size <= 5, "one value per fold's head"
+    assert np.unique(column[~absent]).size > 5, "carriers are scored on their own vectors"
+
+
+def test_the_floor_is_measured_on_train_and_a_node_only_holdout_carries_never_enters(tmp_path: Path):
+    cohort = _build_cohort(tmp_path)
+    _run(cohort, tmp_path / "out", min_prevalence=0.0)  # the widest band: every node a train genome carries
+    nodes = set(_load(tmp_path / "out")["node_ids"].tolist())
+    assert HOLDOUT_ONLY_NODE not in nodes, "every holdout genome carries it; no train genome does"
+    assert {RARE_BASE + i for i in range(SPLIT_SIZES["train"])} <= nodes, "train's private nodes are in the band"
+    assert not any(RARE_BASE + i in nodes for i in range(SPLIT_SIZES["train"], len(cohort["ids"])))
+
+
+def test_named_nodes_replace_the_band_and_an_unknown_one_is_refused(tmp_path: Path):
+    cohort = _build_cohort(tmp_path)
+    _run(cohort, tmp_path / "out", min_prevalence=0.99, nodes=[SIGNAL_NODE])
+    assert list(_load(tmp_path / "out")["node_ids"]) == [SIGNAL_NODE]
+    with pytest.raises(ValueError, match="no train genome"):
+        _run(cohort, tmp_path / "other", nodes=[HOLDOUT_ONLY_NODE])
+
+
+def test_each_penalty_has_its_own_file_and_a_stronger_one_shrinks_the_scores(tmp_path: Path):
+    cohort = _build_cohort(tmp_path)
+    _run(cohort, tmp_path / "out", c=1.0)
+    _run(cohort, tmp_path / "out", c=0.001)
+    weak, strong = _load(tmp_path / "out", 1.0), _load(tmp_path / "out", 0.001)
+    assert layer1.scores_path(tmp_path / "out", DRUG, 0.001).name == f"per_node_cross_fit_logits_{DRUG}_c0.001.npz"
+    assert strong["logit"].std() < 0.5 * weak["logit"].std()
+
+
+def test_a_second_cohort_cannot_overwrite_the_first(tmp_path: Path):
+    cohort = _build_cohort(tmp_path)
+    _run(cohort, tmp_path / "out")
+    table = cohort["split_table"].read_text().splitlines()
+    cohort["split_table"].write_text("\n".join(table[:-1]) + "\n")  # a different table at the same path
+    with pytest.raises(ValueError, match="Two cohorts cannot share"):
+        _run(cohort, tmp_path / "out")

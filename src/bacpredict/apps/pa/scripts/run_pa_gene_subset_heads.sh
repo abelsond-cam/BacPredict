@@ -23,6 +23,15 @@
 #                 train and scored on holdout, test_thinned and holdout_st.
 #   collect       Concatenate the arms' tables into one, beside a provenance list.
 #
+# The two-layer gene head (methods doc section 14) -- one ridge head per gene, then one weight per gene:
+#   layer1-scores   CPU: every node above the train-prevalence floor gets its own head, cross-fitted on
+#                   train, and writes one logit per genome per node. One job per layer-1 strength C1.
+#   layer2-gate     Seconds, inline: the C1 = 0.01 matrix must reproduce the two-gene fit of record and
+#                   the solo heads of record, and hold the genomes and nodes it should. Exits 1 if not.
+#   layer2-fit      CPU: the gene weights, ridge and lasso, over four input sets of genes; fitted on
+#                   train's out-of-fold logits, with C1 and C2 chosen together on validate.
+#   layer2-collect  One table of every layered arm, the chosen genes' ranks, and paired bootstraps.
+#
 # ⛔ WHY THIS DRIVER SETS PA_HEADS_OUT, AND WHY THAT MATTERS
 # run_pa_node_linear_heads.sh writes to $PA_HEADS_OUT/<drug>/<store><_imputed_zero>. That path encodes the
 # drug, the store and the absence mode — but NOT the split table. Two cohorts' screens therefore collide at
@@ -39,7 +48,8 @@
 # table was built on — esm_with_pseudogenes for PsA — or every node picks up a neighbouring gene's vector.
 #
 # Overrides: PA_SPLITS, PA_ESM_DIR, PA_NUNA, PA_DRUG, PA_SUBSET_OUT, PA_TOP_N, PA_SUBSET_LOGS,
-# HEADS_TIME, HEADS_MEM, SUBSET_TIME, SUBSET_MEM.
+# HEADS_TIME, HEADS_MEM, SUBSET_TIME, SUBSET_MEM; for the two-layer head PA_LAYERED_OUT, PA_LAYER1_C,
+# PA_LAYER1_MIN_PREVALENCE, LAYER1_{TIME,MEM,CPUS}, LAYER2_{TIME,MEM,CPUS}, PA_LAYER2_EXTRA.
 # Cluster: BACPREDICT_{CPU_ACCOUNT,CPU_PARTITION,LOGS} — CSD3's when unset, Codon's from its profile. On
 # Codon `-t` and `--mem` are mandatory (a job without either is refused) and anything over 4 h leaves the
 # `short` partition, which is the difference between starting now and starting in days.
@@ -74,6 +84,22 @@ ONEHOT_TIME=${ONEHOT_TIME:-00:30:00}
 ONEHOT_MEM=${ONEHOT_MEM:-16G}
 SUBSET_MEM=${SUBSET_MEM:-64G}
 SUBSET_CPUS=${SUBSET_CPUS:-8}
+
+# The two-layer gene head. One score matrix per layer-1 strength; the first value is the initial run's,
+# and it is the one the gate reads because it is the strength the two-gene fit of record used.
+LAYERED_OUT=${PA_LAYERED_OUT:-$SUBSET_OUT/layered_gene_head}
+LAYER1_C=${PA_LAYER1_C:-0.01 0.001 0.1 1}
+# The floor is measured on TRAIN only. 1 % leaves at least 25 train carriers, about 20 in each fold's fit.
+LAYER1_MIN_PREVALENCE=${PA_LAYER1_MIN_PREVALENCE:-0.01}
+LAYER1_EXPECTED_NODES=${PA_LAYER1_EXPECTED_NODES:-14007}
+LAYER1_TIME=${LAYER1_TIME:-02:00:00}
+LAYER1_MEM=${LAYER1_MEM:-160G}
+LAYER1_CPUS=${LAYER1_CPUS:-16}
+LAYER2_TIME=${LAYER2_TIME:-02:00:00}
+LAYER2_MEM=${LAYER2_MEM:-32G}
+LAYER2_CPUS=${LAYER2_CPUS:-4}
+# Every fit that is compared shares one BLAS thread count: an lbfgs fit's AUROC moves with it.
+ONE_THREAD="OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMBA_NUM_THREADS=1"
 
 read -r -a NAMED_ARR <<<"$NAMED_NODES"
 GYRA=${NAMED_ARR[0]}
@@ -328,6 +354,228 @@ with pd.option_context("display.width", 200, "display.max_columns", 40):
 PY
 }
 
+# ------------------------------------------------------------------- the two-layer gene head
+
+layer1_matrix() { echo "$LAYERED_OUT/per_node_cross_fit_logits_${DRUG}_c$1.npz"; }
+
+stage_layer1_scores() {
+    # One job per layer-1 strength. Each cross-fits every node's head on train (five folds, the same folds
+    # for every node) and scores validate, holdout and ST155 with the head fitted on all of train.
+    preflight
+    mkdir -p "$LAYERED_OUT"
+    echo "=== layer 1: per-node cross-fitted logits, train prevalence > $LAYER1_MIN_PREVALENCE -> $LAYERED_OUT"
+    local c jid
+    for c in $LAYER1_C; do
+        if [[ -s $(layer1_matrix "$c") ]]; then
+            echo "    C1=$c: $(layer1_matrix "$c") exists; not resubmitted"
+            continue
+        fi
+        jid=$(sbatch --parsable "${CPU_FLAGS[@]}" \
+            --job-name="pa-layer1-c$c" --time="$LAYER1_TIME" --mem="$LAYER1_MEM" \
+            --cpus-per-task="$LAYER1_CPUS" \
+            --output="$LOGS/pa-layer1-c${c}_%J.out" --error="$LOGS/pa-layer1-c${c}_%J.err" \
+            --wrap="cd '$ARRAY_REPO' && $ONE_THREAD PYTHONPATH='$ARRAY_REPO/src' '$PY' -m \
+                bacpredict.engine.segment_amr_lr.write_per_node_cross_fit_scores \
+                --split-table '$SPLIT_TABLE' --nuna-assignments '$NUNA' --embed-dir '$ESM' --store-kind esm \
+                --store-dtype float32 --out-dir '$LAYERED_OUT' --drug '$DRUG' --c '$c' \
+                --min-prevalence '$LAYER1_MIN_PREVALENCE' --n-folds 5 --seed 1 \
+                --segment-batch-size 500 --n-jobs '$LAYER1_CPUS'")
+        resource_line "$jid" "pa-layer1-c$c" "$LAYER1_MEM" "$LAYER1_CPUS" "$LAYER1_TIME"
+    done
+    # mem/wall: the 10 %-floor screen on this cohort (7,729 nodes, 3,822 genomes read, 16 cores) peaked at
+    # 69.7 GiB and took 24 min for 16 batches of 500 nodes. This is 29 batches over 4,545 genomes.
+}
+
+stage_layer2_gate() {
+    # Three gates, before any new number is trusted. Reads the first C1's matrix; fits one two-feature head.
+    preflight
+    local first record
+    first=$(layer1_matrix "${LAYER1_C%% *}")
+    record=$SUBSET_OUT/two_gene_decomposition_${DRUG}.csv
+    [[ -s $first ]] || die "no score matrix at $first -- run layer1-scores first"
+    [[ -s $record ]] || die "no two-gene decomposition of record at $record"
+    # shellcheck disable=SC2086  # ONE_THREAD is a list of VAR=value words
+    env $ONE_THREAD PYTHONPATH="$ARRAY_REPO/src" "$PY" - "$first" "$SPLIT_TABLE" "$record" \
+        "$GYRA" "$GYRB" "$LAYER1_EXPECTED_NODES" <<'PY'
+import sys
+
+import pandas as pd
+
+from bacpredict.engine.segment_amr_lr import fit_layered_gene_head as layer2
+from bacpredict.engine.segment_amr_lr.node_set_mean_lr import _md5
+from bacpredict.engine.splits.load_splits import load_splits
+
+scores, table, record_csv, gyra, gyrb, expected_nodes = sys.argv[1:]
+gyra, gyrb, expected_nodes = int(gyra), int(gyrb), int(expected_nodes)
+TOLERANCE = 0.001  # the documented float and BLAS-thread spread of an lbfgs fit
+
+label_map, train_ids, validate_ids, _holdout = load_splits(table)
+design = layer2._load_design(scores, [gyra, gyrb], _md5(table), label_map, train_ids=train_ids,
+                             validate_ids=validate_ids, readout_ids=layer2.read_readout_ids(table, None))
+matrix = design.matrix
+record = pd.read_csv(record_csv)
+record = record[record["representation"] == "esm"].set_index("readout")
+bad = 0
+
+
+def line(name, got, want, tolerance):
+    global bad
+    ok = abs(got - want) <= tolerance
+    bad += not ok
+    places = 0 if tolerance == 0 else 4  # a count is compared exactly and printed whole
+    print(f"  {name:<46}{got:>12.{places}f}{want:>12.{places}f}{got - want:>+10.{places}f}"
+          f"{'' if ok else '   <-- FAIL'}")
+
+
+print(f"matrix {scores}\n  C1 = {matrix.c1:g}, written at {str(matrix.manifest.get('git_sha', '?'))[:7]}\n")
+print(f"  {'':<46}{'new':>12}{'of record':>12}{'diff':>10}")
+print("gate 1 -- the old configuration (layer 2 fitted on validate, standardised, C = 1)")
+for readout, got in layer2.reproduce_validate_fitted_layer2(design).items():
+    line(f"two-gene fit, {readout}", got, record.loc[readout, "auroc_stacked_solo_scores"], TOLERANCE)
+print("gate 2 -- each gene's own full-fit head")
+col = {int(n): i for i, n in enumerate(matrix.node_ids)}
+for readout, rows in design.readout_rows.items():
+    for node, column in ((gyra, "auroc_a_solo"), (gyrb, "auroc_b_solo")):
+        got = layer2._auroc(matrix.label[rows], matrix.logit[rows, col[node]])
+        line(f"node {node} alone, {readout}", got, record.loc[readout, column], TOLERANCE)
+print("gate 3 -- the genomes and nodes the matrix holds")
+counts = {"train": len(design.train_rows), "validate": len(design.validate_rows),
+          **{k: len(v) for k, v in design.readout_rows.items()}}
+expected = {"train": 2429, "validate": 600, "holdout": 1393, "test_thinned": 758, "holdout_st": 123}
+for name, want in expected.items():
+    line(f"genomes, {name}", counts.get(name, 0), want, 0)
+line("nodes above the train-prevalence floor", len(matrix.node_ids), expected_nodes, 0)
+line("layer-1 fits that hit the iteration cap", matrix.manifest["n_fits_hit_iteration_cap"], 0, 0)
+if bad:
+    sys.exit(f"\n{bad} gate line(s) failed. No layered number is to be trusted until they pass.")
+print("\nall three gates pass")
+PY
+}
+
+submit_layer2() {  # submit_layer2 <penalty> <input-set name> <selector flags...>
+    local penalty=$1 name=$2; shift 2
+    local arm=${penalty}_$name jid flags matrices c
+    matrices=""
+    for c in $LAYER1_C; do matrices+=" '$(layer1_matrix "$c")'"; done
+    flags=$(printf '%q ' "$@")
+    jid=$(sbatch --parsable "${CPU_FLAGS[@]}" \
+        --job-name="pa-layer2-$arm" --time="$LAYER2_TIME" --mem="$LAYER2_MEM" \
+        --cpus-per-task="$LAYER2_CPUS" \
+        --output="$LOGS/pa-layer2-${arm}_%J.out" --error="$LOGS/pa-layer2-${arm}_%J.err" \
+        --wrap="cd '$ARRAY_REPO' && $ONE_THREAD PYTHONPATH='$ARRAY_REPO/src' '$PY' -m \
+            bacpredict.engine.segment_amr_lr.fit_layered_gene_head \
+            --scores $matrices --split-table '$SPLIT_TABLE' --out-dir '$LAYERED_OUT' --drug '$DRUG' \
+            --arm '$arm' --penalty '$penalty' --report-nodes $NAMED_NODES --n-jobs '$LAYER2_CPUS' \
+            ${PA_LAYER2_EXTRA:-} $flags")
+    resource_line "$jid" "pa-layer2-$arm" "$LAYER2_MEM" "$LAYER2_CPUS" "$LAYER2_TIME"
+}
+
+stage_layer2_fit() {
+    # Two penalties x four input sets of genes. Every arm reads all the layer-1 matrices, fits its C2 path
+    # on each, and lets validate choose C1 and C2 together. The read-outs are reported, never consulted.
+    preflight
+    [[ -s $RANKING ]] || die "no per-node ranking at $RANKING -- the top-$TOP_N input set is taken from it"
+    local c
+    for c in $LAYER1_C; do
+        [[ -s $(layer1_matrix "$c") ]] || die "no score matrix for C1=$c at $(layer1_matrix "$c").
+        Run layer1-scores, or set PA_LAYER1_C to the strengths that exist."
+    done
+    echo "=== layer 2 over C1 in {$LAYER1_C} -> $LAYERED_OUT"
+    local penalty check
+    for penalty in ridge lasso; do
+        # The lasso of record is skglm's; each chosen point is refitted by other solvers. saga is exact but
+        # needs minutes a point on every gene, so it cross-checks the three sets it can afford.
+        check=()
+        [[ $penalty == lasso ]] && check=(--cross-check-solvers saga liblinear)
+        submit_layer2 "$penalty" gyra_gyrb --nodes "$GYRA" "$GYRB" "${check[@]}"
+        submit_layer2 "$penalty" fq3       --nodes "$GYRA" "$GYRB" "$PARC" "${check[@]}"
+        submit_layer2 "$penalty" "top$TOP_N" --ranking-csv "$RANKING" --top-n "$TOP_N" "${check[@]}"
+        [[ $penalty == lasso ]] && check=(--cross-check-solvers liblinear)
+        submit_layer2 "$penalty" allgenes  --all-nodes "${check[@]}"
+    done
+    # mem/cores: a matrix is 255 MB and each of the four workers holds one as float64 with its train copy,
+    # about 2 GB. wall: on a synthetic matrix of the real size the ridge path took 37 s and the lasso path
+    # 5 min per C1; real gene scores are more correlated, so this is padded, and 2 h still routes to short.
+}
+
+stage_layer2_collect() {
+    preflight
+    # shellcheck disable=SC2086
+    env $ONE_THREAD PYTHONPATH="$ARRAY_REPO/src" "$PY" - "$LAYERED_OUT" "$SUBSET_OUT" "$DRUG" $NAMED_NODES <<'PY'
+import json
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+from bacpredict.engine.segment_amr_lr.paired_arm_bootstrap import paired_auroc_difference
+
+out_dir, subset_dir, drug = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+named = [int(n) for n in sys.argv[4:]]
+tables = sorted(t for t in out_dir.glob(f"*_layered_gene_head_{drug}.csv"))
+if not tables:
+    sys.exit(f"no layered arm tables in {out_dir}")
+frame = pd.concat([pd.read_csv(t) for t in tables], ignore_index=True)
+frame.to_csv(out_dir / f"all_arms_layered_gene_head_table_{drug}.csv", index=False)
+chosen = frame[frame["c1_chosen"]]
+show = pd.option_context("display.width", 220, "display.max_columns", 40, "display.float_format", "{:.4f}".format)
+
+with show:
+    print("=== each arm at the C1 and C2 validate chose\n")
+    print(chosen[["arm", "n_nodes", "c1", "c2", "n_genes_kept", "readout", "n_eval", "validate_auroc", "auroc",
+                  "auprc", "balanced_accuracy", "sensitivity", "specificity"]].to_string(index=False))
+    print("\n=== holdout AUROC by layer-1 strength (each C1 at its own best C2; * = the C1 validate chose)\n")
+    by_c1 = frame[frame["readout"] == "holdout"].assign(
+        cell=lambda d: d["auroc"].map("{:.4f}".format) + d["c1_chosen"].map({True: "*", False: " "}))
+    print(by_c1.pivot(index="arm", columns="c1", values="cell").to_string())
+    print("\n=== validate AUROC by layer-1 strength -- what the choice was made on\n")
+    print(frame[frame["readout"] == "holdout"].pivot(index="arm", columns="c1", values="validate_auroc").to_string())
+    flags = chosen.drop_duplicates("arm")[["arm", "converged", "n_path_points", "path_stopped_early",
+                                           "path_extended_strong", "path_extended_weak", "best_is_at_a_path_end",
+                                           "no_model_beats_chance"]
+                                          + [c for c in chosen.columns if c.startswith("cross_check_")]]
+    print("\n=== path and solver checks at the chosen point\n")
+    print(flags.to_string(index=False))
+
+    rows = []
+    for manifest in sorted(out_dir.glob(f"*_layered_gene_head_{drug}_manifest.json")):
+        m = json.loads(manifest.read_text())
+        for r in m["reported_nodes"]:
+            if r["c1"] == m["c1_chosen"] and r["node_id"] in named:
+                rows.append({"arm": m["arm"], "n_nodes": m["n_nodes"], **r})
+    if rows:
+        print("\n=== the named genes at the chosen point (rank is by |weight| x train sd of the gene's logit)\n")
+        print(pd.DataFrame(rows).to_string(index=False))
+
+    # Paired on the genomes both arms scored: against gyrA alone, and against the two-gene layered arm of
+    # the same penalty. The interval covers the draw of held-out genomes only, never the fit.
+    boot = []
+    for arm, c1 in chosen.drop_duplicates("arm")[["arm", "c1"]].itertuples(index=False):
+        mine = out_dir / f"{arm}_layered_gene_head_scores_{drug}_c{c1:g}.npz"
+        penalty = arm.split("_")[0]
+        two = chosen[chosen["arm"] == f"{penalty}_gyra_gyrb"]
+        others = {"gyrA alone (pool_gyra_selc)": subset_dir / f"pool_gyra_selc_set_mean_scores_{drug}.npz"}
+        if len(two) and arm != f"{penalty}_gyra_gyrb":
+            others[f"{penalty}_gyra_gyrb"] = (
+                out_dir / f"{penalty}_gyra_gyrb_layered_gene_head_scores_{drug}_c{two['c1'].iloc[0]:g}.npz")
+        for label, other in others.items():
+            if not other.exists():
+                print(f"(no scores at {other}; bootstrap against {label} skipped)")
+                continue
+            for readout in ("holdout", "test_thinned", "holdout_st"):
+                try:
+                    boot.append({"arm": arm, "minus": label, **paired_auroc_difference(mine, other, readout)})
+                except (KeyError, ValueError) as exc:  # a read-out one arm lacks, or two different genome sets
+                    print(f"(bootstrap of {arm} against {label} on {readout} skipped: {exc})")
+    if boot:
+        boot = pd.DataFrame(boot)
+        boot.to_csv(out_dir / f"all_arms_layered_gene_head_paired_bootstrap_{drug}.csv", index=False)
+        print("\n=== paired bootstrap of the AUROC difference (arm minus comparator)\n")
+        print(boot.to_string(index=False))
+print(f"\nwrote {out_dir / f'all_arms_layered_gene_head_table_{drug}.csv'} ({len(frame)} rows)")
+PY
+}
+
 case ${1:-} in
     gate) stage_gate ;;
     rank) stage_rank ;;
@@ -335,5 +583,10 @@ case ${1:-} in
     concat) stage_concat ;;
     onehot) stage_onehot ;;
     collect) stage_collect ;;
-    *) echo "usage: $0 {gate|rank|heads|concat|onehot|collect}" >&2; exit 2 ;;
+    layer1-scores) stage_layer1_scores ;;
+    layer2-gate) stage_layer2_gate ;;
+    layer2-fit) stage_layer2_fit ;;
+    layer2-collect) stage_layer2_collect ;;
+    *) echo "usage: $0 {gate|rank|heads|concat|onehot|collect|layer1-scores|layer2-gate|layer2-fit|layer2-collect}" >&2
+       exit 2 ;;
 esac

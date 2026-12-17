@@ -10,6 +10,10 @@ steps differ only in their features, never in the model:
   is given, a held-out ``eval_auroc`` on the deployed holdout (the **reported** number). Selection uses the
   OOF AUROC so the holdout is touched once, at evaluation.
 
+* :func:`cross_fit_segment_logits` — layer 1 of the two-layer gene head: the same folds and the same head
+  as :func:`fit_one_segment`, returning each genome's **logit** at a penalty the caller names, so a second
+  layer can be fitted on scores no head has memorised.
+
 Callers pass the split ids from :func:`bacpredict.engine.splits.load_splits.load_splits` (fit on ``train``,
 evaluate on ``holdout``) — for a fine-tuned feature that is the only honest scope.
 """
@@ -207,6 +211,14 @@ def fit_one_segment_imputed(
     genomes are no longer dropped). For a universal segment (gyrA) this is ~identical to the drop-absent
     fit; for an accessory/acquired segment it lets the LR key on the absence pattern the one-hot uses.
     """
+    x = zero_imputed_matrix(present_ids, x_present, all_ids, dim)
+    return fit_one_segment(list(all_ids), x, y_all, n_folds=n_folds, seed=seed, eval_ids=eval_ids)
+
+
+def zero_imputed_matrix(
+    present_ids: list[str], x_present: np.ndarray, all_ids: list[str], dim: int
+) -> np.ndarray:
+    """One segment's ``[len(all_ids), dim]`` design matrix: its vector where carried, zeros where absent."""
     pos = {s: i for i, s in enumerate(all_ids)}
     x = np.zeros((len(all_ids), dim), dtype=np.float32)
     # Destination and source rows are paired, never two independently-built lists: a `present_ids` entry
@@ -216,7 +228,74 @@ def fit_one_segment_imputed(
     if placed:
         dst, src = zip(*placed, strict=True)
         x[list(dst)] = x_present[list(src)]
-    return fit_one_segment(list(all_ids), x, y_all, n_folds=n_folds, seed=seed, eval_ids=eval_ids)
+    return x
+
+
+def cross_fit_segment_logits(
+    x_fit: np.ndarray,
+    y_fit: np.ndarray,
+    x_score: np.ndarray,
+    *,
+    c: float | None = None,
+    n_folds: int,
+    seed: int,
+) -> dict | None:
+    """Out-of-fold logits for the fit genomes, full-fit logits for the rest — layer 1 of the two-layer head.
+
+    The same head and the same folds as :func:`fit_one_segment`, so at the pinned ``C`` a sigmoid of
+    ``oof_logit`` is that function's ``oof_prob``. What differs is what comes back: the **logit**
+    (intercept included) of every genome, and at a penalty the caller names.
+
+    The folds depend only on ``y_fit``, its order and ``seed``. A caller that passes every segment the same
+    genomes in the same order therefore gives every segment the same folds — which is what lets a second
+    layer be fitted on the out-of-fold columns side by side: row *i* was held out of every column's head
+    at once.
+
+    Parameters
+    ----------
+    x_fit, y_fit
+        The fit genomes' design matrix and 0/1 labels (train).
+    x_score
+        Genomes the full-fit head scores and never sees a label of (validate and every read-out). May be
+        empty.
+    c
+        Inverse ridge strength. ``None`` keeps the pinned ``LOGREG_KW`` value.
+    n_folds, seed
+        Cross-fit folds and the fold-assignment seed.
+
+    Returns
+    -------
+    dict or None
+        ``oof_logit`` (``[n_fit]``, each genome scored by a head that never saw it), ``score_logit``
+        (``[n_score]``, from the head fitted on all of ``x_fit``), ``n_fits`` and ``n_hit_iteration_cap``
+        (fits that stopped on ``max_iter`` rather than on convergence). ``None`` where the fit labels are
+        single-class or too few to fold, exactly as :func:`fit_one_segment`.
+    """
+    x_fit = np.asarray(x_fit, dtype=np.float32)
+    x_score = np.asarray(x_score, dtype=np.float32)
+    y_fit = np.asarray(y_fit, dtype=int)
+    n_pos = int(y_fit.sum())
+    if n_pos == 0 or n_pos == len(y_fit):
+        return None
+    k = min(n_folds, n_pos, len(y_fit) - n_pos)
+    if k < 2:
+        return None
+    kw = {**LOGREG_KW, **({"C": c} if c is not None else {})}
+    n_capped = 0
+    oof = np.full(len(y_fit), np.nan, dtype=float)
+    skf = StratifiedKFold(n_splits=k, shuffle=True, random_state=seed)
+    for tr_idx, te_idx in skf.split(x_fit, y_fit):
+        scaler = StandardScaler().fit(x_fit[tr_idx])
+        clf = LogisticRegression(**kw).fit(scaler.transform(x_fit[tr_idx]), y_fit[tr_idx])
+        n_capped += int(clf.n_iter_[0] >= kw["max_iter"])
+        oof[te_idx] = clf.decision_function(scaler.transform(x_fit[te_idx]))
+    full_scaler = StandardScaler().fit(x_fit)
+    full_clf = LogisticRegression(**kw).fit(full_scaler.transform(x_fit), y_fit)
+    n_capped += int(full_clf.n_iter_[0] >= kw["max_iter"])
+    score = (
+        full_clf.decision_function(full_scaler.transform(x_score)) if len(x_score) else np.empty(0, dtype=float)
+    )
+    return {"oof_logit": oof, "score_logit": score, "n_fits": k + 1, "n_hit_iteration_cap": n_capped}
 
 
 def fit_per_segment(

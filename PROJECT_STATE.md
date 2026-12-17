@@ -8085,7 +8085,7 @@ fine-tuned arms stand at one seed each and are read with that caveat, and nothin
 pooled mean for now. (`train_pa_thinned_models.sh` does take `TRAIN_SEED`, default 1, writing another seed to
 `<arm>_seed<N>/`; it was added for a repeat that was not run, and nothing is queued or written under it.)
 
-**Next — the two-layer gene head, design agreed with David 2026-12-17; nothing built or run yet.** Design,
+**Next — the two-layer gene head, design agreed with David 2026-12-17; built and unit-tested, not yet run.** Design,
 terms and gates: `apps/pa/gene_subset_prediction_methods.md` §14. Layer 1 is one ridge logistic head per Nuna
 node on that gene's ESM vector, cross-fitted on train (5 folds, the same folds for every gene). Layer 2 is one
 logistic on the raw out-of-fold logits, one weight per gene. On *gyrA* + *gyrB* it is the 0.8857 "two-score
@@ -8106,6 +8106,17 @@ only to choose the two strengths.
 - ⚠ **Found while planning:** the pinned skglm 0.5 cannot fit a logistic group penalty on sparse input
   (tested on a toy block-sparse matrix, 2026-12-17), and `gene_array_lasso/fit_skglm_sgl.py`'s sparse fit is
   squared loss. This also bears on §3.5.
+- **Code:** layer 1 is `engine/segment_amr_lr/write_per_node_cross_fit_scores.py` (on the new
+  `fit_lr.cross_fit_segment_logits`; `fit_one_segment` is untouched), layer 2 is
+  `engine/segment_amr_lr/fit_layered_gene_head.py`, and the commands are `layer1-scores`, `layer2-gate`,
+  `layer2-fit` and `layer2-collect` of `apps/pa/scripts/run_pa_gene_subset_heads.sh`.
+- **Two choices made while building, both inside the agreed estimator** (methods doc §14.5):
+  - *The lasso is solved by skglm, not scikit-learn's `saga`.* Same objective. On a synthetic matrix of the
+    real size (2,429 × 14,007, laptop, one thread) `saga` took 474 s for the first point of the path; skglm
+    fitted all 25 points in 321 s and the ridge path took 37 s. Every chosen lasso point is refitted by a
+    second solver and the difference is written beside it.
+  - *The lasso path starts at `1 / max_g |Σ_i s_ig (y_i − p)|`*, exact for an unpenalised intercept, not at
+    `sklearn.svm.l1_min_c`, which assumes a penalised one and came out 17 % lower on that synthetic matrix.
 
 **Concatenation does not beat the pooled mean — the gyrA + gyrB gain is fully additive.** Four arms, each
 selecting its L2 penalty on **validate** from `0.001 … 100` so that width and penalty are not confounded
