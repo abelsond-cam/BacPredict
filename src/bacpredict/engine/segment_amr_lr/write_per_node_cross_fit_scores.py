@@ -344,4 +344,10 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    # Under ``python -m`` this file is ``__main__``, and joblib ships a function defined there to its workers
+    # by value: every name the function uses is then looked up in the worker's own ``__main__``, which is
+    # not this module (scipy's ``expit`` was not found there, and every fit died). Run the importable copy,
+    # whose functions are shipped by name.
+    from bacpredict.engine.segment_amr_lr import write_per_node_cross_fit_scores as _importable
+
+    _importable.main()

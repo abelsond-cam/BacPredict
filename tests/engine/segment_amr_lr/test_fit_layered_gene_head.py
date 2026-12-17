@@ -7,6 +7,8 @@ against the file format the real run reads. Two columns carry planted weights; t
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -232,6 +234,26 @@ def test_several_matrices_at_once_give_the_same_table(tmp_path: Path):
     paths = [_write_matrix(cohort, 0.01), _write_matrix(cohort, 0.1, cohort["x"] * 3.0)]
     one, two = _run(cohort, paths, "ridge", out="serial"), _run(cohort, paths, "ridge", out="parallel", n_jobs=2)
     pd.testing.assert_frame_equal(one, two)
+
+
+def test_the_command_line_fits_several_matrices_at_once(tmp_path: Path):
+    """As the driver runs it: ``python -m``, where the fit is shipped to worker processes.
+
+    A function defined in ``__main__`` is shipped by value, and what it names is then looked up in the
+    worker's own ``__main__``, which is not this module. No in-process test can see that. Measured on
+    Linux (Codon, Python 3.12) this fails without the module's ``__main__`` guard; on the macOS laptop it
+    passed either way, so it is a regression test on the cluster only.
+    """
+    cohort = _cohort(tmp_path)
+    paths = [_write_matrix(cohort, 0.01), _write_matrix(cohort, 0.1, cohort["x"] * 3.0)]
+    done = subprocess.run(
+        [sys.executable, "-m", "bacpredict.engine.segment_amr_lr.fit_layered_gene_head", "--scores",
+         *map(str, paths), "--split-table", str(cohort["table"]), "--out-dir", str(tmp_path / "cli"), "--drug", DRUG,
+         "--arm", "cli", "--penalty", "lasso", "--all-nodes", "--n-jobs", "2"],
+        capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr[-3000:]
+    table = pd.read_csv(tmp_path / "cli" / f"cli_layered_gene_head_{DRUG}.csv")
+    assert sorted(table["c1"].unique()) == [0.01, 0.1]
 
 
 def test_a_path_that_ends_while_validate_is_still_climbing_is_extended(tmp_path: Path, monkeypatch):
