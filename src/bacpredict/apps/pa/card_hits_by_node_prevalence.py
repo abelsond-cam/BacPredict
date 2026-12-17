@@ -31,12 +31,20 @@ Stages (each writes its own artifact, so a later one can be re-run without redoi
 ``verify-contigs``    the contig-name → ``contig_idx`` assumption, checked against the GFF3s
 ====================  =========================================================================
 
-⚠ **The one assumption, and why it is checked.** The protein store records a contig only as ``contig_idx``,
-its encounter order in the Bakta GFF3; RGI names contigs ``<Sample>.contig00001``. This module maps the
-name to ``contig_idx = <number> - 1`` and then checks it three ways rather than trusting it: the share of
-calls that find any CDS at all, the three verified ciprofloxacin node ids (*gyrA* 1762, *parC* 2204,
-*gyrB* 3116 — ``apps/pa/CLAUDE.md``), and ``verify-contigs``, which re-reads the GFF3s of a sample of
-genomes and rebuilds the mapping from encounter order. A wrong mapping cannot survive any of the three.
+⛔ **The contig map is read from the GFF3, never computed from the contig number.** The protein store
+records a contig only as ``contig_idx``, its encounter order over the Bakta GFF3's **CDS-bearing** contigs;
+RGI names contigs ``<Sample>.contig00001``. Those two do not correspond: a genome's GFF3 contig numbers are
+ascending but **not contiguous** (a contig with no CDS never appears), so ``contig_idx = <number> - 1`` is
+wrong for every contig after the first gap. Measured on the first run of this module, which used that rule:
+199 of 200 sampled genomes had a gap, 12.8 % of calls found no CDS at all, and 8.6 % of *gyrA* calls landed
+off node 1762 — and the calls it placed on a shifted contig were placed on **the wrong gene**, silently.
+
+So :func:`gff_contig_index` reads seqid → position out of each genome's own GFF3 and the join is on the
+contig **name**. :func:`_locate_one` then verifies that map against the store for that genome — same contig
+count, same CDS count in every contig — and refuses the genome rather than placing a call through a map that
+does not reconstruct the store. Two further checks are aggregate: the share of calls that find any CDS, and
+the verified *gyrA* node 1762 (``apps/pa/CLAUDE.md``; CARD 4.0.2 has no PsA *parC* or *gyrB* variant model,
+so those two ids cannot be read back here).
 
 The store must be ``processed/{protein_sequences,esm}_with_pseudogenes`` — the one the Nuna PsA build is
 defined on. ``flat_index`` is a row offset, so a store built under different filters is not index-compatible
@@ -77,9 +85,39 @@ RGI_COLUMNS = ["Sample", "Contig", "Start", "Stop", "Cut_Off", "Model_type", "Be
                "AMR Gene Family", "Drug Class", "Antibiotic", "SNPs_in_Best_Hit_ARO"]
 
 
-def _contig_position(contig: str) -> int:
-    """``'SAMEA123.contig00007'`` → ``6``, the 0-based encounter position the store is keyed on."""
-    return int(contig.rsplit(".contig", 1)[1]) - 1
+def gff_contig_index(gff_gz: Path) -> dict[str, int]:
+    """``seqid -> contig_idx`` for one genome, read from its Bakta GFF3 in CDS encounter order.
+
+    This is the store's own key: the extractor buckets proteins by the order it first meets a CDS on each
+    seqid. A contig carrying no CDS is in the assembly and in the GFF3's sequence region, but never in this
+    map — and never in the store either, which is why the contig *number* cannot stand in for the index.
+    """
+    index: dict[str, int] = {}
+    with gzip.open(gff_gz, "rt") as fh:
+        for line in fh:
+            if line.startswith("##FASTA"):
+                break
+            if line.startswith("#"):
+                continue
+            f = line.split("\t")
+            if len(f) > 2 and f[2] == "CDS" and f[0] not in index:
+                index[f[0]] = len(index)
+    return index
+
+
+def gff_cds_counts(gff_gz: Path) -> dict[str, int]:
+    """``seqid -> number of CDS features``, for checking a contig map against the store it must reproduce."""
+    counts: dict[str, int] = {}
+    with gzip.open(gff_gz, "rt") as fh:
+        for line in fh:
+            if line.startswith("##FASTA"):
+                break
+            if line.startswith("#"):
+                continue
+            f = line.split("\t")
+            if len(f) > 2 and f[2] == "CDS":
+                counts[f[0]] = counts.get(f[0], 0) + 1
+    return counts
 
 
 def flat_cds_frame(protein_parquet: Path) -> pd.DataFrame:
@@ -141,17 +179,40 @@ def locate_calls(calls: pd.DataFrame, cds: pd.DataFrame) -> pd.DataFrame:
     return calls.assign(flat_index=out_idx, overlap_frac=out_frac, cds_gene_name=out_gene)
 
 
-def _locate_one(args: tuple[str, pd.DataFrame, str]) -> pd.DataFrame:
-    sample, calls, store = args
+def contig_map_reproduces_store(index: dict[str, int], counts: dict[str, int],
+                                cds: pd.DataFrame) -> bool:
+    """Does this GFF3-derived contig map rebuild the store's own buckets, contig for contig?
+
+    The map is only usable if it is the *same* key the store was written under. Equal contig counts and
+    an equal CDS count in every contig is that, checked rather than assumed — and it is what fails loudly
+    when an annotation and a store row have drifted apart.
+    """
+    store_counts = cds.groupby("contig_pos").size().to_dict()
+    if len(index) != len(store_counts):
+        return False
+    return all(store_counts.get(pos, -1) == counts.get(seqid, -2) for seqid, pos in index.items())
+
+
+def _locate_one(args: tuple[str, pd.DataFrame, str, str]) -> pd.DataFrame:
+    sample, calls, store, bakta = args
+    bad = calls.assign(flat_index=-1, overlap_frac=0.0, cds_gene_name="", n_cds=0, contig_map="unusable")
     try:
         cds = flat_cds_frame(Path(store) / f"{sample}_protein_sequences.parquet")
-    except Exception as exc:  # noqa: BLE001 - a genome with no readable store row is reported, not fatal
+        gff = Path(bakta) / f"{sample}.bakta.gff3.gz"
+        index, counts = gff_contig_index(gff), gff_cds_counts(gff)
+    except Exception as exc:  # noqa: BLE001 - a genome we cannot key is reported and counted, not fatal
         logger.warning("%s: %s", sample, exc)
-        return calls.assign(flat_index=-1, overlap_frac=0.0, cds_gene_name="", n_cds=0)
-    return locate_calls(calls, cds).assign(n_cds=len(cds))
+        return bad
+    if not contig_map_reproduces_store(index, counts, cds):
+        logger.warning("%s: GFF3 contig map does not reproduce the store; genome skipped", sample)
+        return bad
+    pos = calls["Contig"].map(index)
+    placed = locate_calls(calls.assign(contig_pos=pos.fillna(-1).astype(np.int32)), cds)
+    return placed.assign(n_cds=len(cds),
+                         contig_map=np.where(pos.isna(), "contig_not_in_gff", "ok"))
 
 
-def stage_locate(rgi_parquet: Path, store: Path, out: Path, workers: int) -> pd.DataFrame:
+def stage_locate(rgi_parquet: Path, store: Path, bakta_dir: Path, out: Path, workers: int) -> pd.DataFrame:
     """Map every RGI call to a CDS ``flat_index`` and write the per-call table."""
     calls = pd.read_parquet(rgi_parquet, columns=RGI_COLUMNS)
     calls["Start"] = calls["Start"].astype(np.int64)
@@ -159,16 +220,19 @@ def stage_locate(rgi_parquet: Path, store: Path, out: Path, workers: int) -> pd.
     lo = np.minimum(calls["Start"], calls["Stop"])
     hi = np.maximum(calls["Start"], calls["Stop"])
     calls["Start"], calls["Stop"] = lo, hi
-    calls["contig_pos"] = calls["Contig"].map(_contig_position).astype(np.int32)
     logger.info("%d calls over %d genomes", len(calls), calls["Sample"].nunique())
-    jobs = [(s, g.reset_index(drop=True), str(store)) for s, g in calls.groupby("Sample", sort=True)]
+    jobs = [(s, g.reset_index(drop=True), str(store), str(bakta_dir))
+            for s, g in calls.groupby("Sample", sort=True)]
     with ProcessPoolExecutor(max_workers=workers) as pool:
         located = list(pool.map(_locate_one, jobs, chunksize=16))
     df = pd.concat(located, ignore_index=True)
     out.parent.mkdir(parents=True, exist_ok=True)
     df.to_parquet(out, index=False)
-    hit = (df["flat_index"] >= 0).mean()
-    logger.info("located %.4f of calls on a CDS -> %s", hit, out)
+    n_bad = df.loc[df["contig_map"] == "unusable", "Sample"].nunique()
+    logger.info("located %.4f of calls on a CDS; %d genomes with an unusable contig map; "
+                "%.4f of calls on a contig with no CDS -> %s",
+                (df["flat_index"] >= 0).mean(), n_bad,
+                (df["contig_map"] == "contig_not_in_gff").mean(), out)
     return df
 
 
@@ -366,43 +430,35 @@ def stage_check(nodes_dir: Path, out_dir: Path) -> dict:
     return report
 
 
-def gff_contig_order(gff_gz: Path) -> list[str]:
-    """The seqids of a Bakta GFF3 in CDS encounter order — what ``contig_idx`` actually counts."""
-    seen: list[str] = []
-    mark = set()
-    with gzip.open(gff_gz, "rt") as fh:
-        for line in fh:
-            if line.startswith("##FASTA"):
-                break
-            if line.startswith("#"):
-                continue
-            f = line.split("\t")
-            if len(f) > 2 and f[2] == "CDS" and f[0] not in mark:
-                mark.add(f[0])
-                seen.append(f[0])
-    return seen
-
-
 def stage_verify_contigs(bakta_dir: Path, store: Path, out_dir: Path, n: int, seed: int) -> dict:
-    """Check ``contig_idx = <contig number> - 1`` against the GFF3s of a random sample of genomes."""
+    """How often the GFF3 contig map reproduces the store, and how often contig numbering has a gap.
+
+    The first number is the one that matters: a genome whose map does not rebuild the store is one this
+    module refuses to place calls in. The second is kept because it is what made the naive
+    ``contig_idx = <number> - 1`` rule wrong, and a future reader will want to know it was not rare.
+    """
     samples = sorted(p.name.split("_protein_sequences")[0] for p in store.glob("*_protein_sequences.parquet"))
     rng = random.Random(seed)
     pick = rng.sample(samples, min(n, len(samples)))
-    bad, checked, missing = [], 0, 0
+    bad, gapped, checked, missing = [], 0, 0, 0
     for s in pick:
         gff = bakta_dir / f"{s}.bakta.gff3.gz"
-        if not gff.exists():
+        sp = store / f"{s}_protein_sequences.parquet"
+        if not gff.exists() or not sp.exists():
             missing += 1
             continue
-        order = gff_contig_order(gff)
-        if any(_contig_position(c) != i for i, c in enumerate(order)):
+        index, counts = gff_contig_index(gff), gff_cds_counts(gff)
+        if not contig_map_reproduces_store(index, counts, flat_cds_frame(sp)):
             bad.append(s)
+        if any(int(c.rsplit(".contig", 1)[1]) - 1 != i for i, c in enumerate(index)):
+            gapped += 1
         checked += 1
-    report = {"n_sampled": len(pick), "n_checked": checked, "n_missing_gff": missing,
-              "n_mismatched": len(bad), "mismatched": bad[:20], "seed": seed}
+    report = {"n_sampled": len(pick), "n_checked": checked, "n_missing_input": missing,
+              "n_map_does_not_rebuild_store": len(bad), "examples": bad[:20],
+              "n_with_a_contig_number_gap": gapped, "seed": seed}
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "contig_order_check.json").write_text(json.dumps(report, indent=2))
-    logger.info("contig order check: %s", json.dumps(report))
+    (out_dir / "contig_map_check.json").write_text(json.dumps(report, indent=2))
+    logger.info("contig map check: %s", json.dumps(report))
     return report
 
 
@@ -426,7 +482,7 @@ def main(argv: list[str] | None = None) -> None:
 
     located = a.out_dir / "card_calls_located.parquet"
     if a.stage in ("locate", "all"):
-        stage_locate(a.rgi_parquet, a.store, located, a.workers)
+        stage_locate(a.rgi_parquet, a.store, a.bakta_dir, located, a.workers)
     if a.stage in ("nodes", "all"):
         stage_nodes(located, a.assignment, a.splits_dir, a.out_dir, a.drugs)
     if a.stage in ("check", "all"):

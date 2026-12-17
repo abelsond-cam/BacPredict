@@ -7,15 +7,19 @@ over, and the rare-vs-fragmented verdict the whole read-out turns on.
 
 from __future__ import annotations
 
+import gzip
+
 import numpy as np
 import pandas as pd
 import pytest
 
 from bacpredict.apps.pa.card_hits_by_node_prevalence import (
     FLOOR,
-    _contig_position,
     band_of,
+    contig_map_reproduces_store,
     flat_cds_frame,
+    gff_cds_counts,
+    gff_contig_index,
     locate_calls,
     node_prevalence,
     tabulate_drug,
@@ -39,9 +43,37 @@ def _write_store(tmp_path, sample="SAMEA1", contigs=((100, 200, "gyrA"), ), seco
     return path
 
 
-def test_contig_position_is_zero_based():
-    assert _contig_position("SAMEA104.contig00001") == 0
-    assert _contig_position("SAMEA104.contig00193") == 192
+def _write_gff(tmp_path, rows, name="S.bakta.gff3.gz"):
+    """A minimal Bakta-shaped GFF3: ``rows`` is (seqid, feature_type) in file order, then a ##FASTA block."""
+    path = tmp_path / name
+    body = "##gff-version 3\n"
+    for seqid, kind in rows:
+        body += f"{seqid}\tBakta\t{kind}\t1\t99\t.\t+\t0\tID=x\n"
+    body += "##FASTA\n>S.contig00001\nACGT\n"
+    with gzip.open(path, "wt") as fh:
+        fh.write(body)
+    return path
+
+
+def test_gff_contig_index_is_cds_encounter_order_not_the_contig_number(tmp_path):
+    gff = _write_gff(tmp_path, [("S.contig00001", "CDS"), ("S.contig00002", "tRNA"),
+                                ("S.contig00003", "CDS"), ("S.contig00007", "CDS")])
+    assert gff_contig_index(gff) == {"S.contig00001": 0, "S.contig00003": 1, "S.contig00007": 2}
+
+
+def test_gff_cds_counts_ignores_other_features_and_the_fasta_block(tmp_path):
+    gff = _write_gff(tmp_path, [("S.contig00001", "CDS"), ("S.contig00001", "CDS"),
+                                ("S.contig00001", "tRNA"), ("S.contig00003", "CDS")])
+    assert gff_cds_counts(gff) == {"S.contig00001": 2, "S.contig00003": 1}
+
+
+def test_contig_map_must_rebuild_the_store(tmp_path):
+    """A map with the right contigs but the wrong CDS counts is refused: it is not the store's key."""
+    cds = flat_cds_frame(_write_store(tmp_path, contigs=((1, 9, "a"), (20, 29, "b")), second=((5, 15, "c"), )))
+    index = {"S.contig00001": 0, "S.contig00004": 1}
+    assert contig_map_reproduces_store(index, {"S.contig00001": 2, "S.contig00004": 1}, cds)
+    assert not contig_map_reproduces_store(index, {"S.contig00001": 1, "S.contig00004": 2}, cds)
+    assert not contig_map_reproduces_store({"S.contig00001": 0}, {"S.contig00001": 2}, cds)
 
 
 def test_flat_index_counts_across_contigs_in_order(tmp_path):
