@@ -7381,6 +7381,44 @@ run that takes under a minute. The trainer does not apply the 12-epoch rule to a
 (`eval_every_epoch and split_source != "smoke"`), so there was nothing there to guard. All three defects of this
 build produced a plausible artifact rather than an error.
 
+**Ciprofloxacin, arms i and ii: TRAINED AND READ OUT (2026-12-16).** Both chains finished under the 12-epoch
+rule; arm iii is still on link 1. Holdout = the same **1,393 PsA genomes (882 R / 511 S)** in every arm, so the rows
+below are directly comparable. Read from each run's own
+`sketchlib_prune_k6/models_epoch12/censored_interval/ciprofloxacin/results.json`, and the two comparators from
+`psaonly_mic/models/censored_interval/ciprofloxacin/results.json` and
+`thinned_random_holdout/psaonly/sketchlib_prune_k6/models/censored_interval/ciprofloxacin/results.json`.
+
+| run | train | stopping | holdout AUROC | AUPRC | sens | spec | bal acc | ST155 AUROC (n=123) |
+|---|---|---|---|---|---|---|---|---|
+| unthinned PsA (comparator) | 4,522 | step-window | **0.8559** | 0.9209 | — | — | 0.7573 | — |
+| PsA k 6, Phase 1c (comparator) | 2,429 | step-window | 0.8359 | 0.9093 | — | — | 0.7326 | — |
+| **i** PsA k 6 | 2,429 | 12 epochs | **0.8340** | 0.9111 | 0.855 | 0.540 | 0.6975 | 0.7699 |
+| **ii** Pseudomonadales k 6 banded | 4,047 | 12 epochs | **0.8300** | 0.9072 | 0.889 | 0.442 | 0.6656 | 0.8088 |
+
+- **The 12-epoch rule reproduces the step-window rule on arm i** — 0.8340 against 0.8359, a difference of 0.002 on
+  the same 2,429 genomes. The stopping rule is therefore not what separates these arms.
+- **Thinning costs ~0.02 AUROC** on ciprofloxacin (0.8559 → 0.8340) for a 46 % smaller training set.
+- **Adding *Acinetobacter* does not help the PsA holdout** (0.8340 → 0.8300) but **lifts ST155 from 0.770 to 0.809**.
+  ST155 is the held-out lineage; not interpreted here.
+- **Both 12-epoch runs trade specificity for sensitivity** against the comparators (spec 0.54 and 0.44 against the
+  comparator's balanced accuracy of 0.757). Operating point only — see `operating-point-is-not-the-model`.
+
+**Validation AUROC per epoch** (from each run's `trainer_state.json`; arm iii from `checkpoint-28690/`):
+
+| arm | best epoch | best val AUROC | epochs run | ep 1 | ep 2 | ep 3 | ep 4 | ep 5 |
+|---|---|---|---|---|---|---|---|---|
+| i PsA k 6 (2,429) | 10 | 0.8420 | 22, stopped | 0.6686 | 0.7065 | 0.7484 | 0.7698 | 0.7979 |
+| ii Pseudomonadales (4,047) | 7 | 0.8334 | 19, stopped | 0.6607 | 0.6954 | 0.8189 | 0.8263 | 0.8240 |
+| iii full (45,902) | 4 so far | 0.8267 | 5 of ≥16 | 0.6808 | 0.7853 | 0.8162 | **0.8267** | 0.8252 |
+
+**Arm iii is converging faster per epoch and no higher so far**: at epoch 5 its validation AUROC is 0.8252, against
+arm ii's 0.8240 and arm i's 0.7979 at the same epoch — but arm iii's epoch is **19× arm i's in genomes**. Its best is
+epoch 4; under patience 12 it cannot stop before epoch 16.
+
+**In flight — arm iii only.** Link 1 of 12 (`56964613`) on `codon-gpu-006`, **21 h 09 elapsed of 24 h**, 5 epochs
+done. **4.22 h/epoch measured**, against the 6.54 h planned — so 16 epochs ≈ **67 h (2.8 days)**, not the 4.9 d
+central estimate. It is the only GPU job on the account.
+
 **In flight (2026-12-16 11:07) — ciprofloxacin, three arms, MIC interval, k 6, 12-epoch rule.** Submitted from
 worktree `c15c8d0`; all three chains write to `sketchlib_prune_k6/models_epoch12/censored_interval/ciprofloxacin/`,
 and arm i's Phase 1c model under `models/` is untouched (`results.json` mtime 2026-12-13). Each run's log confirms
