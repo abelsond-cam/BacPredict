@@ -5841,6 +5841,53 @@ comparison number yet.
       ⚠ The two methods' magnitudes differ ~100x and no test compares the two arms' correlations.
     - No null, no permutation, no multiple-testing family, and **no conclusion is drawn here**. Every
       arm B figure above is recomputed on the same 300 genomes; the 1,452-genome numbers are not quoted.
+  - **IG with a per-Nuna-node susceptible baseline — the determinants separate from wild type where the
+    cohort-mean baseline said nothing** (2026-12-17). David's design (2026-12-16): *"We should run IG where the
+    baseline for each gene is the nuna node with sensitive - just like substitution"*; gate at **20** single-copy
+    susceptible donors; below it the slot is **held at its own value** so it has no gradient (*"so that we are
+    assessing all the others. This is a good first pass for the IG effects on the core genes for variants"*).
+    His first choice, a zero vector below the gate, does not integrate: `bacformer.embeddings.norm1` is a LayerNorm
+    applied first, so `f(ax) = f(x)` and the integrand goes as 1/a from a zero endpoint. 15-55 zero slots of ~6,200
+    were enough to fail the completeness guard on 3 of 4 smoke genomes (0.063, 0.079, **0.514** absolute); `hold`
+    and `cohort_mean` both return ~1e-6, better than the cohort-mean baseline's own 1.1e-05.
+    - **Artifact** `…/attribution_node_wt/baseline/node_susceptible_ciprofloxacin.pt` (job **56927712**, code
+      `7593485`): 2,669 susceptible donor genomes, 59,599 nodes, 39,826 with a reference, **14,509 at the
+      20-donor gate**, donor bank (14509, 20, 960) with 0 NaN. *gyrA* 2,663 donors, *parC* 2,658, *gyrB* 2,649.
+      Model-independent, so both arms use the identical reference.
+    - **Runs**: SLURM **57125041** (arm B censored MIC) and **57125062** (k6 thinned censored MIC), array 0-19,
+      all COMPLETED, code `204a4d3`. `check` on both: **300/300 done, 0 stale, 0 failed, |completeness error|
+      max 0.0000**; 276 and 278 s/genome. Aggregation reproduced 1,855,095 rows over 300 genomes, 0 unmapped.
+    - **The three determinant nodes by ARDaP genotype, same 300 genomes throughout**, as a ratio of the node's
+      median |attr| to that run's global median |attr| per node (`determinant_nodes_2x2_by_genotype.csv`):
+
+      | gene | baseline | arm B hit / none | k6 hit / none |
+      |---|---|---|---|
+      | *gyrA* (1762), n 144 / 155 | cohort-mean | 1.46 / **2.78** | 1.31 / 0.98 |
+      | | **node-wt** | **3.26 / 0.26** | **3.03 / 0.23** |
+      | *parC* (2204), n 98 / 202 | cohort-mean | 0.87 / 0.99 | 0.59 / **0.80** |
+      | | **node-wt** | **1.36 / 0.24** | **3.74 / 0.23** |
+      | *gyrB* (3116), n 15 / 284 | cohort-mean | 1.02 / **1.52** | 1.40 / **1.69** |
+      | | **node-wt** | 2.86 / 0.26 | 0.72 / 0.12 |
+
+      Under the cohort mean the wild-type pool is the **larger** of the two at *gyrA* (arm B), *parC* (k6) and
+      *gyrB* (both) - the contrast is absent or backwards. Under the node-wt baseline every hit pool exceeds its
+      own none pool, by 5.6x to 16x.
+    - **Signed medians and the fraction the model reads as raising MIC**, node-wt (`determinant_node_ig_by_genotype.csv`):
+      k6 *gyrA* hit **+2.060e-05, 90.3 % positive** against none +2.096e-07, 56.8 %; k6 *parC* hit **+2.539e-05,
+      94.9 %** against none +5.273e-07, 60.9 %; k6 *gyrB* hit +4.362e-06, 80.0 % against none -2.372e-07, 38.0 %.
+      Arm B is weaker and inconsistent: *gyrA* hit +1.107e-05, 70.1 %; *parC* hit +4.794e-06, 68.4 %; ***gyrB* hit
+      -6.559e-06, 33.3 % positive** - the wrong direction, on 15 genomes. k6 is the arm whose signs agree across
+      all three genes, the same ordering the substitution arms gave.
+    - ⚠ **The within-genome rank is still not top.** Even in mutants *gyrA*'s median |attr| rank is **1,633 / ~6,200**
+      (arm B) and **1,688** (k6), about the 73rd percentile and ~3x the median gene; best across 144 mutant genomes
+      is rank 288 and 742. What sits above it (`top10_nodes_2x2.csv`) is rare accessory nodes carried by **1-18 of
+      the 300** genomes, median |attr| 0.27-1.33 - four to five orders of magnitude above *gyrA*'s 2e-05. The pull
+      toward rare, divergent genes survives the change of baseline, though the top value falls (2.22 -> 1.33).
+    - **The free one-step comparator** `(x - b).grad f(x)` tracks IG at these nodes: k6 *gyrA* hit median
+      +1.653e-05 against IG's +2.060e-05, *parC* hit +2.015e-05 against +2.539e-05 - same sign, same ordering,
+      ~80 % of the magnitude.
+    - Descriptive only: counts, medians, quartiles, fraction positive, within-genome rank. **No test, no null, no
+      p-value, and no conclusion drawn.** Provenance `results/IG_attribution/psa/node_wt_baseline/SOURCES.md`.
   - ⚠ **Open with David (2026-12-13): the precision policy, and a codebase audit behind it.** He asked
     that substitution match how the model is run - bf16 - with a default config file making it explicit.
     The audit found training, evaluation and every embedding store already default to bf16
@@ -5944,13 +5991,18 @@ write_frozen_bacformer_protein_store.py}` and `engine/embedding/scripts/bacforme
 the `NunaNodeLocator` rows of `engine/embedding/segment_locator.py`; `--segment-type node` in
 `engine/segment_amr_lr/per_segment_lr.py` and the absence modes in `engine/segment_amr_lr/fit_lr.py` +
 `engine/segment_amr_lr/scripts/per_segment_lr_task.sh`; `engine/explain/substitute_wt_protein.py`;
+`engine/explain/build_node_susceptible_baseline.py` and the per-slot baseline / GradientSHAP / one-step rows of
+`engine/explain/gene_attribution.py` (shared with §3.9's attribution agent: the `node-baseline` stage and the
+per-slot flags of `apps/pa/scripts/{run_pa_attribution.sh,pa_attribution_task.sh}`);
 `apps/pa/{ardap_variant_groups,build_node_substitution_plan,fit_catalogue_call_heads,
 tabulate_node_genotypes_against_labels,tabulate_node_head_scores,
 tabulate_node_head_scores_by_locus_distance,tabulate_node_substitution_shifts}.py`; `apps/tb/tbprofiler_variant_groups.py`;
 `apps/pa/scripts/{run_pa_node_linear_heads.sh,run_pa_node_substitution.sh,pa_substitution_task.sh}`;
 `$AMR/processed/bacformer_frozen_with_pseudogenes/`;
-`$AMR/processed/paeruginosa_cabbage_v2/{nuna,linear_heads,substitution}/`;
-local `results/{linear_heads,substitution}/psa/ciprofloxacin/`.
+`$AMR/processed/paeruginosa_cabbage_v2/{nuna,linear_heads,substitution}/` and
+`attribution_node_wt/`;
+local `results/{linear_heads,substitution}/psa/ciprofloxacin/` and
+`results/IG_attribution/psa/node_wt_baseline/`.
 
 ---
 
