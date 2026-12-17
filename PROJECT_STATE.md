@@ -8040,18 +8040,27 @@ fine-tuned arms stand at one seed each and are read with that caveat, and nothin
 pooled mean for now. (`train_pa_thinned_models.sh` does take `TRAIN_SEED`, default 1, writing another seed to
 `<arm>_seed<N>/`; it was added for a repeat that was not run, and nothing is queued or written under it.)
 
-**Next — a two-stage (stacked) head over many genes, approved in principle, plan to come from David.** Stage
-one is one pinned logistic head per Nuna node on that gene's ESM vector, giving one score per genome per gene;
-stage two is a logistic on those scores. On *gyrA* + *gyrB* it is the 0.8857 "two-score stack" above. It puts
-one free parameter per gene in the second stage, where concatenation has 960 and the pooled mean ties every gene
-to one weight, and it moves gene selection into the second stage, where a gene is judged beside the others
-rather than alone. The per-node screen (`engine/segment_amr_lr/fit_lr.fit_one_segment`) already fits stage one
-for all 7,729 nodes and computes each train genome's out-of-fold score and each held-out genome's score; it
-writes only the AUROCs. The agent's proposal, **not yet agreed**: train stage two on the out-of-fold train scores
-(2,429 genomes) rather than on validate (600); L2 for 3 and 100 genes and L1 or elastic net for all 7,729, the
-strength chosen on validate; run 2, 3, 100 and all genes, with the two-gene run reproducing 0.8857 as its gate.
-The second-stage estimator is a statistical decision and is David's. ⚠ It is one linear model with no
-nonlinearity, not a multi-layer perceptron, and 0.8857 against the pooled mean's 0.8832 is an untested 0.0025.
+**Next — the two-layer gene head, design agreed with David 2026-12-17; nothing built or run yet.** Design,
+terms and gates: `apps/pa/gene_subset_prediction_methods.md` §14. Layer 1 is one ridge logistic head per Nuna
+node on that gene's ESM vector, cross-fitted on train (5 folds, the same folds for every gene). Layer 2 is one
+logistic on the raw out-of-fold logits, one weight per gene. On *gyrA* + *gyrB* it is the 0.8857 "two-score
+stack" above, whose layer 2 was fitted on validate; the agreed design fits layer 2 on train and uses validate
+only to choose the two strengths.
+
+- **Nodes:** train prevalence above 1 % → **14,007 of 41,408**, each with at least 25 train carriers, holding
+  99.4 % of an average genome's nodes (`…/sketchlib_prune_k6/linear_heads/ciprofloxacin/esm_imputed_zero/node_prevalence.csv`).
+  The floor is there for cross-fitting, not memory; 16,151 nodes have a single train carrier.
+- **Input sets:** *gyrA*+*gyrB*; +*parC*; the 100 nodes of `pool_top100`; all 14,007.
+- **Two sub-phases, named by the layer-2 penalty, ridge first:** `Phase 1.ridge` then `Phase 1.lasso`, each
+  with an initial run at layer-1 C = 0.01 and a sweep over C = 0.001, 0.1, 1. Lasso reuses ridge's layer-1
+  scores. The model is not judged before the sweep.
+- **Then a checkpoint**, and only after it the joint group lasso (gene-level penalty only, our own GPU
+  solver, 57 GB of present blocks at float32).
+- ⚠ It is one linear model with no nonlinearity, not a multi-layer perceptron, and 0.8857 against the pooled
+  mean's 0.8832 is an untested 0.0025.
+- ⚠ **Found while planning:** the pinned skglm 0.5 cannot fit a logistic group penalty on sparse input
+  (tested on a toy block-sparse matrix, 2026-12-17), and `gene_array_lasso/fit_skglm_sgl.py`'s sparse fit is
+  squared loss. This also bears on §3.5.
 
 **Concatenation does not beat the pooled mean — the gyrA + gyrB gain is fully additive.** Four arms, each
 selecting its L2 penalty on **validate** from `0.001 … 100` so that width and penalty are not confounded
@@ -8297,6 +8306,7 @@ directory was consolidated. Several of these existed nowhere else.
 | Date | Decision |
 |---|---|
 | 2026-12-17 | **Gene-subset arm: no further seeds of the pooled-mean fine-tunes; the second-stage (stacked) estimator is the line of work.** David: *"I do not think we need more seeds … The second-stage estimator is clearly what we need to work on. So, yes, we will run the above."* The estimator's own choices (what stage two is trained on, its penalty) are not yet agreed — §3.11. |
+| 2026-12-17 | **Two-layer gene head: the estimator's choices, agreed with David.** Layer 1 ridge, one head per Nuna node, cross-fitted on train; layer 2 on raw logits, fitted on train, **ridge first, then lasso as a second sub-phase**, elastic net only if they disagree. Layer-1 C fixed at 0.01 for the initial run, then swept (0.001, 0.1, 1) **before the model is judged**; both strengths chosen on validate. Nodes: **train** prevalence above 1 % (David: *"I wouldn't bother with 7,729. I would do all, but limit to nodes with 1% in first instance"*), the floor being for cross-fitting, not memory. Joint model afterwards: **gene-level penalty only** (group lasso). Penalties are written *ridge* and *lasso*, and the levels are *layers*, not stages (David). Design: `apps/pa/gene_subset_prediction_methods.md` §14. |
 | 2026-12-17 | **"Synergism" is the word for the within-class dependence component of a two-gene gain** (Hamilton 1987; the same quantity as enhancement), and *gyrA* – *gyrB* synergism for ciprofloxacin is a finding of record: +0.0217 of +0.0405 on the ESM holdout, by a within-class permutation null. David: *"It is used in the maths literature and fits with how biologists think of it."* It is measured as synergism of predictors; whether the mutations' effects are synergistic or substitute for each other is open and parked — §3.11. |
 | 2026-12-16 | **The thinned-cohort training programme is cut to MIC interval only, k 6 only, and arm ii is banded at odds 2.** David: *"We can't run null, k 4 and k 6. It is too much on the GPU."* · *"Agree, arm ii (PsA + Acinetobacter) should be balanced at odd 2 as well."* · *"focus on one of binary or mic models. Lets do the mic. And do k 6. And consider just doing two drugs first, rather than 4."* The binary arm is not trained on the thinned cohorts; k 4 and the unthinned null are not trained. **The cost is that nothing separates thinning from cross-species *within* the cross-species cohort** — the dropped null was the only arm that could. The ladder that remains is PsA unthinned → PsA k 6 → Pseudomonadales k 6 banded → full k 6 banded, all scored on the same 1,507-genome PsA holdout, and it measures cross-species gain under thinning. Arm ii is banded because as built its species-only AUROC reached 0.683 on meropenem, past the 0.66 David set when he rejected the band of 3. Costed in §3.11: **428 GPU-h central for four drugs, 896 at the 40-epoch ceiling**; mero + cipro 244 / 512. Which two drugs is open. |
 | 2026-12-15 | **Cross-species balancing is a band on the resistance ODDS of width 2, not on the rate.** With the reference's odds `o`, a species is left alone while its own odds lie in `[o/2, o*2]`, and one outside is thinned only as far as the nearer edge; the reference is never thinned. The strict 2026-11-25 rule is `band = 1`. David: *"it should be 2:1 odds ratio, not strict ratio… the model can only get to auroc of 0.66 on any one species… it will do better actually focussing on causes. So the gain of a large number of samples is worth it."* **Odds, not rates, because a band of rates saturates** — at a reference rate above 1/3, `p * 2 ≥ 1` has no ceiling and not one resistant genome is ever dropped. **Width 2, not 3**: 3 adds +11 % more rows but carries species-only AUROC to 0.677 on ceftazidime, past the 0.66 David set as the most species identity may be worth; 2 holds every cell at 0.571–0.635. David, confirming: *"The extra data is small and the extra to auroc is large."* `--rate-band` is kept in the code for reproducibility only. |

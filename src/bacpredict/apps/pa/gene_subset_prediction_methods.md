@@ -564,10 +564,9 @@ three-gene case was promoted into it by §10.1 and runs as the `concat` stage (D
 and very interesting idea … It may perform better than taking the mean"*, then *"Run concat first"*). What
 stays open is the scale: `pool_top100` concatenated is 100 × 960 = **96,000 features**, p/n ≈ 40, where an L2
 head with a selected `C` is no longer the right tool. It needs a penalised estimator with **gene-level
-groups** — the natural fit being [`gene_array_lasso`](../../gene_array_lasso/) and its verified skglm
-sparse-group-lasso stack, one group per node, 960 dimensions per group, which both selects genes and shrinks
-within them. ⚠ That estimator is a decision to take deliberately, not to swap in for whatever fits the memory
-budget. Concatenation has **no Stage B counterpart** at any size: Bacformer's genome head pools, it does not
+groups**, one group per node, 960 dimensions per group. **§14 is that design**: the two-layer gene head first,
+then the joint group lasso. ⚠ [`gene_array_lasso`](../../gene_array_lasso/)'s skglm fit is not a drop-in for
+it: on sparse input it is squared loss, not logistic (§14.6). Concatenation has **no Stage B counterpart** at any size: Bacformer's genome head pools, it does not
 concatenate, so this is frozen-embedding work or it needs its own head design.
 
 **13.2 Select on Bacformer rather than ESM, and score the selection against the catalogues** (David,
@@ -617,3 +616,160 @@ not see.
 
 **13.5 Cross-species prediction** of PsA with *A. baumannii* / Pseudomonadota / Enterobacterales, and **13.6
 adding samples back** — whether the cohort needs to stay thinned at all.
+
+---
+
+## 14. The two-layer gene head, and the joint group lasso it approximates
+
+Design agreed with David, 2026-12-17. §10.1 left three facts: two genes on frozen ESM beat every other arm;
+the pooled mean does not scale past a handful of genes, because it ties every gene to one weight; and a
+per-gene screen cannot choose the genes, because *gyrB* ranks 3,783 alone and is the gene that adds. The
+model that follows has to **weigh genes beside each other, not one at a time.**
+
+### 14.1 Terms
+
+- **Group.** One gene: one Nuna node and its 960 ESM dimensions.
+- **Layer.** One of the model's two levels. Layer 1 is one head per group. Layer 2 combines the heads'
+  outputs. Each layer has its own penalty.
+- **Input set (of groups).** The genes given to the model. Every input set of groups generates a complete
+  two-layer model.
+- **Ridge** shrinks every weight and zeroes none. **Lasso** sets most weights to exactly zero, so it returns
+  a gene list. They are written in full here: "L1" and "L2" would read as "layer 1" and "layer 2".
+- **C.** scikit-learn's penalty strength, inverted: the fit minimises `error + (1/C) × penalty`, so a small C
+  is a strong penalty. C cannot be learned from the training genomes, because training always prefers no
+  penalty. It is chosen by fitting at several values and keeping the one that predicts validate best. C₁ is
+  layer 1's strength, C₂ layer 2's. A **path** is a sweep of C₂ from strong to weak.
+- **Cross-fitting.** Each train genome is scored by a head that never saw it. Without it, layer 2 would
+  reward genes for memorising.
+
+### 14.2 The model
+
+```
+genome g     gene 1: x1 (960)    gene 2: x2 (960)   ...   gene G: xG (960, zeros if absent)
+                  |                   |                        |
+LAYER 1        head 1              head 2            ...    head G     ridge logistic per Nuna node,
+(strength C1)  s1 = w1.x1 + b1     s2 = w2.x2 + b2          sG         each gene fitted ALONE on train
+                  |                   |                        |
+                  +-------------------+-----------+------------+
+LAYER 2                logit = b + a1.s1 + a2.s2 + ... + aG.sG         one logistic on raw logits,
+(strength C2)                                    |                     G weights: ridge, or lasso
+                                           P(resistant)
+```
+
+| fit | genomes | gives |
+|---|---|---|
+| layer 1, cross-fitted | train, 5 folds, the same folds for every gene | an out-of-fold logit per train genome per gene |
+| layer 1, full fit | all of train | the heads that score validate and every read-out |
+| layer 2 | the out-of-fold train logits | one weight per gene |
+| C₁ and C₂ | validate, by AUROC | two numbers per input set and penalty |
+| read-out | holdout, `test_thinned`, ST155 | reported once |
+
+There are no epochs: each layer is a convex fit solved once. It is one linear model with no nonlinearity, so
+it is stacked generalisation (late fusion), not a multi-layer perceptron. A gene's effective block of
+weights is `β_g = a_g · w_g`: its direction `w_g` is fixed by the gene alone, and only its size `a_g` is set
+beside the other genes.
+
+**It is not a joint fit.** "Group ridge" is a fair name in that every gene is a group with a ridge penalty,
+but the groups are fitted one at a time. Alternating the two layers to convergence, with ridge on both,
+would instead be the joint group lasso of §14.6: for `β = a·w`, the smallest `(a² + ‖w‖²)/2` is `‖β‖₂`.
+
+### 14.3 Which genes enter — a train-prevalence floor, and why
+
+Nodes carried by more than 1 % of **train** genomes. On k6 PsA ciprofloxacin that is 14,007 of 41,408, read
+from `$AMR/processed/thinned_random_holdout/psaonly/sketchlib_prune_k6/linear_heads/ciprofloxacin/esm_imputed_zero/node_prevalence.csv`:
+
+| train prevalence above | nodes | fewest carriers | share of a genome's genes covered |
+|---|--:|--:|--:|
+| 10 % (the per-node screen) | 7,729 | 243 | 95.6 % |
+| **1 %** | **14,007** | **25** | **99.4 %** |
+| 0.5 % | 16,094 | 13 | 99.6 % |
+| 0.2 % | 19,600 | 5 | 99.8 % |
+
+- **The floor is measured on train only.** Validate and the holdouts must not shape which genes enter. A
+  node at exactly 1 % of train is absent from all 600 validate genomes with probability 0.2 %, so no
+  "present in validate" rule is needed.
+- **The reason is cross-fitting, not memory.** A gene with 25 carriers leaves about 20 to fit on in each
+  fold. 16,151 nodes have exactly one train carrier and cannot be scored out-of-fold at all, so "every node"
+  is not available to this design.
+- **Memory does not depend on the floor.** A genome carries about 6,144 nodes however many are admitted.
+
+### 14.4 Settings shared by both layer-2 penalties
+
+- **Layer 1:** `StandardScaler` + ridge `LogisticRegression(lbfgs)`, zero-imputed over every genome, 5
+  stratified folds, seed 1: the per-node screen's settings with C₁ set by the run
+  (`engine/segment_amr_lr/fit_lr.cross_fit_segment_logits`). Scores are logits, intercept included.
+- **Layer 2:** logistic regression on the raw logits, not standardised, so a near-chance gene's small scores
+  are not inflated to unit variance.
+- **Input sets:** *gyrA*+*gyrB*; +*parC*; the 100 nodes of `pool_top100`; every node above the floor.
+- **C₁:** 0.01 first, the value the two-gene fit of record used, then 0.001, 0.1 and 1. 1 is the per-node
+  screen's pinned value; 0.01 and 0.1 are what validate chose for the concatenation and mean arms; 0.001 is
+  the low end of the grid those arms used. One C₁ serves every gene.
+- **C₁ is swept before the model is judged**, because a fixed C₁ can make a many-gene model fit badly in two
+  ways. *Noise:* too weak a penalty lets each head overfit its share of train, and the out-of-fold scores of
+  thousands of genes are then mostly noise. *Scale:* C₁ sets how large each gene's logits are, and layer 2
+  penalises weights on raw logits, so C₁ changes what each gene costs. C₁ and C₂ are chosen together.
+- **BLAS threads are pinned to 1** for every fit that is compared (§10.1).
+
+### 14.5 The two layer-2 penalties
+
+| | ridge at layer 2 | lasso at layer 2 |
+|---|---|---|
+| objective | logistic loss + `(1/C₂) × ½ Σ a_g²` | logistic loss + `(1/C₂) × Σ \|a_g\|` |
+| solver | scikit-learn `lbfgs` | scikit-learn `saga` |
+| where the path starts | 1,000 times stronger than the lasso's start | the exact point below which every gene weight is zero, `sklearn.svm.l1_min_c` |
+| where it ends | 1,000,000 times weaker than the lasso's start | the same |
+| reports beyond the read-out table | where *gyrA*, *parC* and *gyrB* rank by weight | genes kept, and whether those three are among them |
+
+- **The starting points are derived from the data, not fixed numbers.** The lasso's is exact. Ridge has no
+  such point; starting it 1,000 times stronger is glmnet's convention, which builds a ridge path from the
+  largest penalty of an elastic net with mixing 0.001 ([glmnet reference](https://glmnet.stanford.edu/reference/glmnet.html)).
+- **The span (a factor of 10⁶) and the spacing (4 values per factor of ten) are a choice.** A guard extends
+  the path, and logs it, if the chosen C₂ is at the strong end or at the weak end with validate AUROC still
+  rising.
+- **Lasso reuses ridge's layer-1 scores**, so it costs no layer-1 run.
+
+### 14.6 The joint group lasso — the same model, fitted jointly
+
+| | two-layer gene head | joint group lasso |
+|---|---|---|
+| what is fitted | layer 1: one 960-weight head per gene, each gene alone; layer 2: one weight per gene | every gene's 960 weights together |
+| objective | per gene: logistic loss + ridge (C₁); then logistic loss + ridge or lasso on the gene weights (C₂) | logistic loss + `λ · Σ_g ‖β_g‖₂`, gene-level penalty only |
+| a gene's block | `β_g = a_g · w_g`, direction fixed by the gene alone | `β_g` free |
+| weights fitted jointly | one per gene (14,007) | 960 per gene (13.4 million) |
+| features | each ESM dimension standardised on train; absent gene = zero vector; layer 2 takes raw logits | each ESM dimension scaled by its train standard deviation; absent gene = zero block. Centring is unnecessary with an unpenalised intercept, so zero blocks stay zero |
+| how the zero blocks are handled | the wide matrix is never built: each gene is fitted on its own genomes × 960 matrix, 500 genes loaded at a time | only present blocks are stored; every product with the data is a gather over them |
+| solver | scikit-learn, no estimator code of our own | our own accelerated proximal gradient (PyTorch, GPU); the group update is a reshape and a norm |
+| what it cannot do | adapt a gene's direction to the other genes | nothing in this family; it is the costly end |
+
+- **Why our own solver.** The pinned skglm 0.5 refuses sparse input for a logistic group fit: `GroupBCD`
+  needs a sparse group gradient that `LogisticGroup` lacks, and `GroupProxNewton` rejects sparse matrices.
+  The sparse fit in [`gene_array_lasso/fit_skglm_sgl.py`](../../gene_array_lasso/fit_skglm_sgl.py) is
+  squared loss, a different estimator.
+- **Memory** = `n_train_genomes × mean_nodes_per_genome × embedding_width × bytes_per_value` = 2,429 × 6,105 ×
+  960 × 4 = 57 GB at float32, 28 GB at float16. `mean_nodes_per_genome` = `n_nodes × mean_prevalence` =
+  14,007 × 0.4358. Stored densely it would be 2,429 × 14,007 × 960 × 4 = 131 GB. The two-layer head's layer 2
+  needs `n_genomes × n_nodes × 4` = 4,545 × 14,007 × 4 = 255 MB.
+- **Its strength, λ, is always fitted as a path**, from the λ that zeroes every gene downward.
+- **Gates:** optimality conditions checked at every solution, which needs no library; agreement with a
+  reference fit on a small dense problem; every gene zero at the top of the path.
+- **It is built only after the two-layer head has been read**, and is compared with it on the same nodes and
+  read-outs.
+
+### 14.7 Gates for the two-layer head
+
+1. **The old configuration reproduces the two-gene fit of record.** Two genes, C₁ = 0.01, layer 2 fitted on
+   validate, standardised, C = 1, must return the values in
+   `…/gene_subset_heads/two_gene_decomposition_ciprofloxacin.csv` within 0.001. The train-fitted two-gene
+   number is then reported beside it.
+2. **Layer-1 columns reproduce the solo heads** in that same table, within 0.001.
+3. **The split reader** returns the counts of §4, and the node count above the floor is the one in §14.3.
+
+### 14.8 What it leaves open
+
+- **A lower floor** (0.5 %, 0.2 %). Below about 5 carriers cross-fitting cannot score a node; rarer genes need
+  another representation (presence/absence, or pooled), which is its own design question.
+- **Elastic net at layer 2**, if ridge and lasso disagree materially.
+- **Random folds reward lineage** the way the random holdout does. `test_thinned` and ST155 are the read-outs
+  that can see thousands of weak scores assembling a lineage classifier.
+- **One C₁ for every gene.** A per-gene C₁ chosen on the same out-of-fold scores layer 2 trains on would
+  favour noisy genes.
