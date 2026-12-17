@@ -321,6 +321,96 @@ def test_a_matrix_written_for_another_split_table_is_refused(tmp_path: Path):
         _run(cohort, [path], "ridge")
 
 
+# ---------------------------------------------------------------------------------------------------
+# the elastic net, the solver-free optimality check, and leaving nodes out
+# ---------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("solver", ["skglm", "saga"])
+def test_an_elastic_net_starts_on_its_own_all_zero_point(tmp_path: Path, solver: str):
+    cohort = _cohort(tmp_path)
+    x, y = _train(_design(cohort, _write_matrix(cohort, 0.01)))
+    share = 0.5
+    zero = layer2.lasso_all_zero_c(x, y) * share
+    assert layer2.penalty_path(x, y, "elastic_net", share)[0] == pytest.approx(zero)
+    assert len(layer2.penalty_path(x, y, "elastic_net", share)) == 6 * 4 + 1
+    below, above = layer2.fit_path(x, y, np.array([zero * 0.97, zero * 1.1]), "elastic_net",
+                                   lasso_solver=solver, lasso_share=share)
+    assert np.count_nonzero(below["coef"]) == 0
+    assert np.count_nonzero(above["coef"]) == 1, "just past it, exactly one gene has entered"
+
+
+def test_a_lasso_share_belongs_to_an_elastic_net_and_to_nothing_else(tmp_path: Path):
+    assert layer2.lasso_share_of("ridge") == 0.0 and layer2.lasso_share_of("lasso") == 1.0
+    assert layer2.lasso_share_of("elastic_net", 0.3) == 0.3
+    for bad in (None, 0.0, 1.0, 1.5):
+        with pytest.raises(ValueError, match="strictly between 0 and 1"):
+            layer2.lasso_share_of("elastic_net", bad)
+    with pytest.raises(ValueError, match="only with an elastic net"):
+        layer2.lasso_share_of("lasso", 0.5)
+    cohort = _cohort(tmp_path)
+    with pytest.raises(ValueError, match="never a mix"):
+        _run(cohort, [_write_matrix(cohort, 0.01)], "elastic_net", lasso_share=0.5)  # liblinear is the default check
+
+
+def test_the_two_elastic_net_solvers_reach_the_same_weights_and_keep_more_than_the_lasso(tmp_path: Path):
+    cohort = _cohort(tmp_path)
+    x, y = _train(_design(cohort, _write_matrix(cohort, 0.01)))
+    c2 = np.array([layer2.lasso_all_zero_c(x, y) * 30])
+    coef = {s: layer2.fit_path(x, y, c2, "elastic_net", lasso_solver=s, lasso_share=0.5)[0]["coef"]
+            for s in ("skglm", "saga")}
+    np.testing.assert_allclose(coef["saga"], coef["skglm"], atol=2e-4)
+    lasso = layer2.fit_path(x, y, c2, "lasso")[0]["coef"]
+    # At one C2 the mix halves the lasso term, so no gene the lasso keeps is dropped by it here.
+    assert set(np.flatnonzero(lasso)) <= set(np.flatnonzero(coef["skglm"]))
+
+
+@pytest.mark.parametrize(("penalty", "share"), [("ridge", None), ("lasso", None), ("elastic_net", 0.5),
+                                                ("elastic_net", 0.1)])
+def test_the_optimality_violation_is_near_zero_at_a_fit_and_not_away_from_it(tmp_path: Path, penalty, share):
+    cohort = _cohort(tmp_path)
+    x, y = _train(_design(cohort, _write_matrix(cohort, 0.01)))
+    c2 = np.array([layer2.lasso_all_zero_c(x, y) * 30])
+    point = layer2.fit_path(x, y, c2, penalty, lasso_share=share)[0]
+    assert layer2.optimality_violation(x, y, point, penalty, share) < 2e-3
+    moved = {**point, "coef": point["coef"].copy()}
+    moved["coef"][np.argmax(np.abs(moved["coef"]))] *= 1.2  # the largest weight, a fifth too large
+    assert layer2.optimality_violation(x, y, moved, penalty, share) > 0.05
+    if penalty != "ridge":  # a gene dropped that the conditions say must be kept
+        emptied = {**point, "coef": np.zeros_like(point["coef"])}
+        assert layer2.optimality_violation(x, y, emptied, penalty, share) > 1.0
+
+
+def test_an_elastic_net_arm_writes_its_share_its_check_and_its_cross_solve(tmp_path: Path):
+    cohort = _cohort(tmp_path)
+    result = _run(cohort, [_write_matrix(cohort, 0.01)], "elastic_net", lasso_share=0.5,
+                  cross_check_solvers=("saga",))
+    assert (result["lasso_share"] == 0.5).all() and (result["penalty"] == "elastic_net").all()
+    assert (result["optimality_violation"] < 2e-3).all()
+    assert (result["cross_check_saga_max_abs_weight_difference"] < 2e-3).all()
+    assert (result["cross_check_saga_n_genes_kept_by_one_solver_only"] == 0).all()
+    manifest = json.loads((cohort["tmp"] / "out" / f"all_elastic_net_layered_gene_head_{DRUG}_manifest.json").read_text())
+    assert manifest["lasso_share"] == 0.5 and manifest["lasso_solver"] == "skglm"
+    ridge = _run(cohort, [_write_matrix(cohort, 0.01)], "ridge", out="ridge")
+    assert (ridge["lasso_share"] == 0.0).all() and (ridge["optimality_violation"] < 2e-3).all()
+
+
+def test_nodes_can_be_left_out_and_one_the_input_set_does_not_hold_is_refused(tmp_path: Path):
+    cohort = _cohort(tmp_path)
+    path = _write_matrix(cohort, 0.01)
+    whole = _run(cohort, [path], "lasso", out="whole")
+    without = _run(cohort, [path], "lasso", out="without", exclude_nodes=[STRONG])
+    assert (without["n_nodes"] == whole["n_nodes"] - 1).all() and (without["n_nodes_excluded"] == 1).all()
+    weights = pd.read_csv(cohort["tmp"] / "without" / f"all_lasso_layered_gene_head_weights_{DRUG}.csv")
+    assert STRONG not in set(weights["node_id"]) and WEAK in set(weights["node_id"])
+    on_holdout = [float(f.loc[f["readout"] == "holdout", "auroc"].iloc[0]) for f in (whole, without)]
+    assert on_holdout[1] < on_holdout[0] - 0.05, "the strongest planted gene is gone and nothing replaces it"
+    manifest = json.loads((cohort["tmp"] / "without" / f"all_lasso_layered_gene_head_{DRUG}_manifest.json").read_text())
+    assert manifest["excluded_nodes"] == [STRONG]
+    with pytest.raises(ValueError, match="does not hold"):
+        _run(cohort, [path], "lasso", out="bad", exclude_nodes=[987654])
+    with pytest.raises(ValueError, match="does not hold"):
+        _run(cohort, [path], "lasso", out="bad", all_nodes=False, nodes=[WEAK], exclude_nodes=[STRONG])
+
+
 def test_every_columns_auroc_at_once_matches_one_at_a_time():
     rng = np.random.default_rng(0)
     x, y = rng.normal(size=(200, 7)), (rng.random(200) < 0.4).astype(int)

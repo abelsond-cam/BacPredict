@@ -825,8 +825,54 @@ which is why gate 2 has to repeat the record's batching to return its numbers. S
 
 - **A lower floor** (0.5 %, 0.2 %). Below about 5 carriers cross-fitting cannot score a node; rarer genes need
   another representation (presence/absence, or pooled), which is its own design question.
-- **Elastic net at layer 2**, if ridge and lasso disagree materially.
+- **Elastic net at layer 2** was reserved for the case where ridge and lasso disagree materially. They did,
+  over every gene, and it is now §14.9.
 - **Random folds reward lineage** the way the random holdout does. `test_thinned` and ST155 are the read-outs
   that can see thousands of weak scores assembling a lineage classifier.
 - **One C₁ for every gene.** A per-gene C₁ chosen on the same out-of-fold scores layer 2 trains on would
   favour noisy genes.
+
+### 14.9 Elastic net at layer 2, and two refits that question the all-gene lasso
+
+**Elastic net** (`run_pa_gene_subset_heads.sh layer2-elastic-net`). An elastic net is a mix of the two
+penalties. Its objective, in the same form as §14.5:
+
+    logistic loss + (1/C₂) × [ share × Σ |a_g|  +  (1 − share) × ½ Σ a_g² ]
+
+- **`share` is the lasso share**: 0 would be ridge, 1 lasso. It is run at 0.1, 0.5 and 0.9 (`PA_LASSO_SHARES`):
+  one value near each pure penalty and the midpoint. The values are a choice; each is its own arm
+  (`enet10_…`, `enet50_…`, `enet90_…`), so the table shows the whole line from ridge to lasso and nothing
+  chooses between shares.
+- **What it is for.** A lasso keeps one of a set of correlated genes, somewhat arbitrarily; the ridge part
+  lets correlated genes stay in together. If the lasso's advantage is its dropping of thousands of noise
+  genes, a mostly-lasso mix should match it; if some of it is lost by dropping correlated genes, a mix
+  should beat it.
+- **Input sets:** the 100-gene set and every gene, the two where ridge and lasso differ.
+- **The path starts at the mix's own all-zero point**, which is exact: no gene enters while
+  `C₂ × max_g |Σ_i s_ig (y_i − p)| ≤ share`, so it is the lasso's starting point times the share.
+- **Solver:** skglm's `SparseLogisticRegression`, which takes the mix as `l1_ratio`; the same objective as
+  scikit-learn's `saga`, which cross-checks the 100-gene arms. Over every gene `saga` cannot be afforded
+  and `liblinear` cannot fit a mix.
+- **So every arm now carries a check that needs no solver** (`optimality_violation`): from the weights and
+  the data alone, the largest breach of the fit's own first-order conditions — the intercept's gradient is
+  zero, every kept gene has `C₂·g + (1 − share)·a + share·sign(a) = 0`, every dropped gene has
+  `|C₂·g| ≤ share` — as a fraction of the bound `share` (for ridge, of its largest weight). A converged fit
+  reads about 10⁻⁴ or less.
+
+**Two refits** (`layer2-refits`). Each asks one question of the all-gene lasso by changing its input set
+and nothing else. The gene lists are read off that model's kept genes at its chosen point; they are
+settings of the driver (`PA_EFFLUX_QNR_NODES`, `PA_OTHER_CLASS_NODES`).
+
+| refit | input set | the question |
+|---|---|---|
+| `gyra_gyrb_efflux_qnr` (ridge, lasso) | *gyrA*, *gyrB* and the kept efflux-regulator and quinolone-protection genes: *mexR*, *nalD*, *mexZ*, *qnrVC1* | how much of the all-gene model's gain over two genes do these six loci carry? |
+| `allgenes_without_other_class` (lasso) | every gene except the kept determinants of resistance to other drug classes: *oprD*, *bla*OXA-4, *msr(E)*, the IS6100 transposase | does the model need those genes, or do other genes stand in for them? |
+
+- **What each can and cannot show.** The first is a ceiling for those six genes under this model: reaching
+  the all-gene number says the gain sits in them, falling short says it does not, or not only. The second
+  is weaker. A lasso replaces a dropped gene with its correlates, so an unchanged AUROC says the *named*
+  genes are not needed, not that what they mark is unused; a fall says they carry something no other gene
+  among the 14,003 does.
+- **A node to leave out must be in the input set** (`--exclude-nodes` refuses one that is not), so a
+  mistyped node id cannot turn the refit into a silent copy of the model it questions.
+- **Neither is a new estimator.** Same layer-1 matrices, same layer 2, same choice of C₁ and C₂ on validate.

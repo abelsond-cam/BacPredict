@@ -5,7 +5,8 @@ logit per genome. This module fits the second layer on those logits::
 
     logit(genome) = b + a_1 * s_1 + a_2 * s_2 + ... + a_G * s_G
 
-with a **ridge** or a **lasso** penalty on the gene weights ``a``. It is fitted on the train genomes'
+with a **ridge**, a **lasso** or an **elastic-net** penalty on the gene weights ``a`` (an elastic net is
+a mix of the two; ``--lasso-share`` is how much of it is lasso). It is fitted on the train genomes'
 *out-of-fold* logits, so no gene is rewarded for memorising; validate chooses the two penalty strengths
 (layer 1's ``C1``, one score matrix per value, and layer 2's ``C2``, a path) and nothing else; the read-outs
 are scored once. Design and argument: ``apps/pa/gene_subset_prediction_methods.md`` §14.
@@ -29,6 +30,12 @@ What is deliberate here:
   (an unpenalised intercept). ``saga`` is correct but does not scale to every gene: on a synthetic matrix of
   the real size (2,429 x 14,007) it needed 474 s for the first point of the path. Every lasso result is refitted at
   its chosen strengths by a second solver and the difference is written beside it.
+* **Every chosen point carries a solver-free check**: the largest violation of the fit's own first-order
+  conditions (``optimality_violation``), computed from the weights and the data and from no library. It is
+  the only check an elastic net over every gene can afford, since ``saga`` cannot be run there.
+* **An input set can leave named nodes out** (``--exclude-nodes``), for refits that ask what a model does
+  without particular genes. A node to leave out that the input set does not hold is an error, never a
+  silent no-op.
 * **Every path runs whole by default.** ``--lasso-stop-after-decades`` is a cost control for a lasso whose
   weak end proves too slow: the path then stops once validate has gone that many factors of ten of ``C2``
   without a new best, and every table says that it did.
@@ -66,7 +73,7 @@ from bacpredict.engine.splits.load_splits import load_split_ids, load_splits, lo
 
 logger = logging.getLogger(__name__)
 
-PENALTIES = ("ridge", "lasso")
+PENALTIES = ("ridge", "lasso", "elastic_net")
 LASSO_SOLVERS = ("skglm", "saga", "liblinear")
 #: Path values per factor of ten in C2.
 VALUES_PER_DECADE = 4
@@ -138,25 +145,50 @@ def lasso_all_zero_c(x_train: np.ndarray, y_train: np.ndarray) -> float:
     return 1.0 / largest
 
 
-def penalty_path(x_train: np.ndarray, y_train: np.ndarray, penalty: str) -> np.ndarray:
-    """The ``C2`` values of one penalty's path, strongest penalty first."""
+def lasso_share_of(penalty: str, lasso_share: float | None = None) -> float:
+    """How much of the penalty is lasso: 0 for ridge, 1 for lasso, ``lasso_share`` for an elastic net.
+
+    The layer-2 objective, in scikit-learn's form, is
+    ``C2 * sum(loss) + share * sum|a_g| + (1 - share) / 2 * sum(a_g ** 2)``.
+    """
     if penalty not in PENALTIES:
         raise ValueError(f"penalty must be one of {PENALTIES}; got {penalty!r}")
-    zero = lasso_all_zero_c(x_train, y_train)
+    if penalty != "elastic_net":
+        if lasso_share is not None:
+            raise ValueError(f"a lasso share is given only with an elastic net, not with {penalty}")
+        return 0.0 if penalty == "ridge" else 1.0
+    if lasso_share is None or not 0.0 < lasso_share < 1.0:
+        raise ValueError(f"an elastic net needs a lasso share strictly between 0 and 1; got {lasso_share!r}")
+    return float(lasso_share)
+
+
+def penalty_path(
+    x_train: np.ndarray, y_train: np.ndarray, penalty: str, lasso_share: float | None = None
+) -> np.ndarray:
+    """The ``C2`` values of one penalty's path, strongest penalty first.
+
+    An elastic net keeps no gene while ``C2 * |gradient| <= lasso share``, so its exact all-zero point is
+    the lasso's times that share, and its path starts there.
+    """
+    share = lasso_share_of(penalty, lasso_share)
+    zero = lasso_all_zero_c(x_train, y_train) * (share if penalty == "elastic_net" else 1.0)
     strong = RIDGE_STRONG_DECADES if penalty == "ridge" else 0
     exponents = np.arange(-strong * VALUES_PER_DECADE, WEAK_DECADES * VALUES_PER_DECADE + 1) / VALUES_PER_DECADE
     return zero * 10.0 ** exponents
 
 
-def _layer2_model(penalty: str, lasso_solver: str, n_train: int):
+def _layer2_model(penalty: str, lasso_solver: str, n_train: int, lasso_share: float | None = None):
     """An unfitted, warm-startable layer-2 estimator and the function that sets its strength."""
+    share = lasso_share_of(penalty, lasso_share)
     if penalty == "ridge":
         model = LogisticRegression(**RIDGE_KW, warm_start=True)
         return model, lambda c2: model.set_params(C=c2)
     if lasso_solver == "saga":
-        model = LogisticRegression(l1_ratio=1.0, **SAGA_KW, warm_start=True)
+        model = LogisticRegression(l1_ratio=share, **SAGA_KW, warm_start=True)
         return model, lambda c2: model.set_params(C=c2)
     if lasso_solver == "liblinear":
+        if penalty != "lasso":
+            raise ValueError("liblinear fits a lasso or a ridge, never a mix: cross-check an elastic net with saga")
         # liblinear penalises the intercept as one more feature of value `intercept_scaling`; a large value
         # makes that penalty negligible. A cross-check, not the estimator of record.
         model = LogisticRegression(l1_ratio=1.0, solver="liblinear", intercept_scaling=1000.0, tol=1e-6,
@@ -165,8 +197,10 @@ def _layer2_model(penalty: str, lasso_solver: str, n_train: int):
     if lasso_solver == "skglm":
         from skglm import SparseLogisticRegression
 
-        # Same objective: sklearn minimises |a|_1 + C * sum(loss); skglm mean(loss) + alpha * |a|_1.
-        model = SparseLogisticRegression(alpha=1.0, **SKGLM_KW, fit_intercept=True, warm_start=True)
+        # Same objective: sklearn minimises share * |a|_1 + (1 - share) / 2 * |a|_2^2 + C * sum(loss);
+        # skglm mean(loss) + alpha * (share * |a|_1 + (1 - share) / 2 * |a|_2^2).
+        model = SparseLogisticRegression(alpha=1.0, l1_ratio=share, **SKGLM_KW, fit_intercept=True,
+                                         warm_start=True)
         return model, lambda c2: model.set_params(alpha=1.0 / (c2 * n_train))
     raise ValueError(f"lasso solver must be one of {LASSO_SOLVERS}; got {lasso_solver!r}")
 
@@ -178,6 +212,7 @@ def fit_path(
     penalty: str,
     *,
     lasso_solver: str = "skglm",
+    lasso_share: float | None = None,
     keep_going=None,
 ) -> list[dict]:
     """Fit layer 2 at every ``C2`` of ``cs`` (given strongest first), warm-starting each from the last.
@@ -186,8 +221,8 @@ def fit_path(
     ``n_iter`` and ``converged`` (``False`` where the solver stopped on its iteration cap). ``keep_going``,
     if given, is called with each new point and ends the path by returning ``False``.
     """
-    model, set_strength = _layer2_model(penalty, lasso_solver, len(y_train))
-    if penalty == "lasso" and lasso_solver == "skglm":
+    model, set_strength = _layer2_model(penalty, lasso_solver, len(y_train), lasso_share)
+    if penalty != "ridge" and lasso_solver == "skglm":
         x_train = np.asfortranarray(x_train)  # its coordinate updates read one column at a time
     points = []
     for c2 in cs:
@@ -203,6 +238,29 @@ def fit_path(
         if keep_going is not None and not keep_going(points[-1]):
             break
     return points
+
+
+def optimality_violation(
+    x_train: np.ndarray, y_train: np.ndarray, point: dict, penalty: str, lasso_share: float | None = None
+) -> float:
+    """How far a fitted point is from satisfying its own first-order conditions. Needs no solver.
+
+    With ``g = x' (p - y)`` the gradient of the summed loss and ``share`` the lasso share, the fit is optimal
+    exactly when the intercept's gradient is zero, every kept gene has
+    ``C2 * g + (1 - share) * a + share * sign(a) = 0``, and every dropped gene has ``|C2 * g| <= share``.
+    Returned is the largest breach of any of those, as a fraction of the bound ``share`` (for a ridge,
+    which has no bound, of its largest weight).
+    """
+    share = lasso_share_of(penalty, lasso_share)
+    coef, c2 = point["coef"], point["c2"]
+    residual = expit(x_train @ coef + point["intercept"]) - y_train
+    pull = c2 * (x_train.T @ residual)
+    kept = coef != 0
+    breach = np.where(kept, np.abs(pull + (1.0 - share) * coef + share * np.sign(coef)),
+                      np.maximum(np.abs(pull) - share, 0.0))
+    largest = max(float(breach.max()), abs(c2 * float(residual.sum())))
+    scale = share if share > 0 else float(np.abs(coef).max())
+    return largest / scale if scale > 0 else largest
 
 
 def _auroc(y: np.ndarray, score: np.ndarray) -> float:
@@ -236,11 +294,13 @@ def build_design(
     train_ids: list[str],
     validate_ids: list[str],
     readout_ids: dict[str, list[str]],
+    exclude_nodes: list[int] | None = None,
 ) -> Design:
     """Select an input set's columns and centre them on train.
 
     The centring is a shift per column, so it changes the intercept only — never a gene weight, never a
-    prediction. ``chosen_nodes`` of ``None`` is every node of the matrix.
+    prediction. ``chosen_nodes`` of ``None`` is every node of the matrix. ``exclude_nodes`` are then taken
+    out of the input set; each must be in it.
     """
     if chosen_nodes is None:
         columns = np.arange(len(matrix.node_ids))
@@ -251,6 +311,14 @@ def build_design(
             raise ValueError(f"{len(absent)} nodes of the input set are not in {matrix.path.name} "
                              f"(e.g. {absent[:5]}): they are below its train-prevalence floor")
         columns = np.array([where[n] for n in chosen_nodes], dtype=int)
+    if exclude_nodes:
+        held = {int(n) for n in matrix.node_ids[columns]}
+        not_held = sorted(set(exclude_nodes) - held)
+        if not_held:
+            raise ValueError(f"nodes to leave out that the input set does not hold: {not_held[:5]}")
+        columns = columns[~np.isin(matrix.node_ids[columns], list(exclude_nodes))]
+        if len(columns) == 0:
+            raise ValueError("every node of the input set was left out")
     tr, va = matrix.rows(train_ids), matrix.rows(validate_ids)
     if not (matrix.split[tr] == "train").all() or not (matrix.split[va] == "validate").all():
         raise ValueError(f"{matrix.path.name} does not agree with the split table on which genomes are train "
@@ -262,7 +330,8 @@ def build_design(
 
 
 def fit_one_score_matrix(
-    design: Design, penalty: str, *, lasso_solver: str = "skglm", lasso_stop_after_decades: int | None = None
+    design: Design, penalty: str, *, lasso_solver: str = "skglm", lasso_share: float | None = None,
+    lasso_stop_after_decades: int | None = None,
 ) -> dict:
     """One ``C1``: fit the ``C2`` path on train's out-of-fold logits and pick ``C2`` on validate.
 
@@ -292,19 +361,21 @@ def fit_one_score_matrix(
     def keep_going(point: dict) -> bool:
         nonlocal stopped_early
         points.append(score(point))
-        if penalty == "lasso" and patience is not None and len(points) - 1 - best_index(points) >= patience:
+        if penalty != "ridge" and patience is not None and len(points) - 1 - best_index(points) >= patience:
             stopped_early = True
             return False
         return True
 
     def extend(cs: np.ndarray, *, at_front: bool = False) -> None:
         if at_front:  # stronger penalties than any fitted: fit them as their own short path, then splice
-            head = [score(q) for q in fit_path(x_tr, y_tr, cs, penalty, lasso_solver=lasso_solver)]
+            head = [score(q) for q in fit_path(x_tr, y_tr, cs, penalty, lasso_solver=lasso_solver,
+                                               lasso_share=lasso_share)]
             points[:0] = head
         else:
-            fit_path(x_tr, y_tr, cs, penalty, lasso_solver=lasso_solver, keep_going=keep_going)
+            fit_path(x_tr, y_tr, cs, penalty, lasso_solver=lasso_solver, lasso_share=lasso_share,
+                     keep_going=keep_going)
 
-    extend(penalty_path(x_tr, y_tr, penalty))
+    extend(penalty_path(x_tr, y_tr, penalty, lasso_share))
     extended = {"strong": 0, "weak": 0}
     step = 10.0 ** (np.arange(1, EXTENSION_DECADES * VALUES_PER_DECADE + 1) / VALUES_PER_DECADE)
 
@@ -328,18 +399,22 @@ def fit_one_score_matrix(
         else:
             break
     best = best_index(points)
-    # A lasso's strong end is the empty model, so a best point there is an answer, not a path cut short.
+    # A lasso's or an elastic net's strong end is the empty model, so a best point there is an answer, not
+    # a path cut short.
     at_an_end = best == len(points) - 1 or (best == 0 and penalty == "ridge")
     return {"c1": design.matrix.c1, "points": points, "best": best, "extended": extended,
             "stopped_early": stopped_early, "best_is_at_a_path_end": bool(at_an_end),
             "no_model_beats_chance": bool(points[best]["n_genes_kept"] == 0)}
 
 
-def refit_with_another_solver(design: Design, point: dict, solver: str) -> dict:
-    """Refit a chosen lasso point with a second solver, and say how far the two answers are apart."""
+def refit_with_another_solver(
+    design: Design, point: dict, solver: str, penalty: str = "lasso", lasso_share: float | None = None
+) -> dict:
+    """Refit a chosen lasso or elastic-net point with a second solver, and say how far the two answers are apart."""
     label = design.matrix.label
     x_tr, y_tr = design.x[design.train_rows], label[design.train_rows]
-    other = fit_path(x_tr, y_tr, np.array([point["c2"]]), "lasso", lasso_solver=solver)[0]
+    other = fit_path(x_tr, y_tr, np.array([point["c2"]]), penalty, lasso_solver=solver,
+                     lasso_share=lasso_share)[0]
     mine, theirs = point["coef"] != 0, other["coef"] != 0
     x_va = design.x[design.validate_rows]
     return {
@@ -379,26 +454,31 @@ def read_readout_ids(split_table: Path, species: str | None) -> dict[str, list[s
     return readout_ids
 
 
-def _load_design(score_path: Path, chosen_nodes, split_md5: str, label_map: dict, **ids) -> Design:
+def _load_design(score_path: Path, chosen_nodes, split_md5: str, label_map: dict, *,
+                 exclude_nodes: list[int] | None = None, **ids) -> Design:
     matrix = load_score_matrix(score_path)
     if matrix.manifest.get("split_table_md5") != split_md5:
         raise ValueError(f"{matrix.path.name} was written from another split table "
                          f"(md5 {matrix.manifest.get('split_table_md5')}, not {split_md5})")
     if not np.array_equal(matrix.label, [label_map[s] for s in matrix.sample_ids]):
         raise ValueError(f"{matrix.path.name} disagrees with the split table on the labels")
-    return build_design(matrix, chosen_nodes, **ids)
+    return build_design(matrix, chosen_nodes, exclude_nodes=exclude_nodes, **ids)
 
 
 def _fit_from_file(score_path: Path, chosen_nodes, split_md5: str, label_map: dict, ids: dict,
                    penalty: str, lasso_solver: str, cross_check_solvers: tuple[str, ...],
-                   lasso_stop_after_decades: int | None) -> dict:
+                   lasso_stop_after_decades: int | None, lasso_share: float | None = None,
+                   exclude_nodes: list[int] | None = None) -> dict:
     """Everything one ``C1`` needs, in one call a worker process can run."""
-    design = _load_design(score_path, chosen_nodes, split_md5, label_map, **ids)
-    fit = fit_one_score_matrix(design, penalty, lasso_solver=lasso_solver,
+    design = _load_design(score_path, chosen_nodes, split_md5, label_map, exclude_nodes=exclude_nodes, **ids)
+    fit = fit_one_score_matrix(design, penalty, lasso_solver=lasso_solver, lasso_share=lasso_share,
                                lasso_stop_after_decades=lasso_stop_after_decades)
     point = fit["points"][fit["best"]]
-    fit["cross_checks"] = ([refit_with_another_solver(design, point, s) for s in cross_check_solvers]
-                           if penalty == "lasso" and not fit["no_model_beats_chance"] else [])
+    fit["cross_checks"] = ([refit_with_another_solver(design, point, s, penalty, lasso_share)
+                            for s in cross_check_solvers]
+                           if penalty != "ridge" and not fit["no_model_beats_chance"] else [])
+    fit["optimality_violation"] = optimality_violation(
+        design.x[design.train_rows], design.matrix.label[design.train_rows], point, penalty, lasso_share)
     logger.info("C1=%g: best C2=%.4g, validate AUROC %.4f, %d genes kept, %d path points, extended %s%s",
                 design.matrix.c1, point["c2"], point["validate_auroc"], point["n_genes_kept"],
                 len(fit["points"]), fit["extended"], ", stopped early" if fit["stopped_early"] else "")
@@ -421,6 +501,8 @@ def run(
     lasso_solver: str = "skglm",
     cross_check_solvers: tuple[str, ...] = ("liblinear",),
     lasso_stop_after_decades: int | None = None,
+    lasso_share: float | None = None,
+    exclude_nodes: list[int] | None = None,
     n_jobs: int = 1,
     species: str | None = None,
 ) -> pd.DataFrame:
@@ -428,8 +510,13 @@ def run(
 
     ``scores`` holds one matrix per layer-1 ``C1``, the initial one first. Every ``C1`` is reported at its
     own validate-best ``C2``; the rows marked ``c1_chosen`` are the pair validate prefers overall.
-    ``n_jobs`` fits that many score matrices at once.
+    ``lasso_share`` is an elastic net's mix and is given with no other penalty; ``exclude_nodes`` are left
+    out of the input set. ``n_jobs`` fits that many score matrices at once.
     """
+    share = lasso_share_of(penalty, lasso_share)
+    if penalty == "elastic_net" and "liblinear" in cross_check_solvers:
+        raise ValueError("liblinear fits a lasso or a ridge, never a mix: cross-check an elastic net with saga")
+    exclude_nodes = sorted(set(exclude_nodes)) if exclude_nodes else None
     chosen_nodes, selection = resolve_nodes(nodes=nodes, ranking_csv=ranking_csv, top_n=top_n, drug=drug,
                                             all_nodes=all_nodes)
     label_map, train_ids, validate_ids, _holdout = load_splits(split_table, species=species)
@@ -441,7 +528,7 @@ def run(
 
     fits = Parallel(n_jobs=min(n_jobs, len(scores)))(
         delayed(_fit_from_file)(Path(s), chosen_nodes, split_md5, label_map, ids, penalty, lasso_solver,
-                                tuple(cross_check_solvers), lasso_stop_after_decades)
+                                tuple(cross_check_solvers), lasso_stop_after_decades, lasso_share, exclude_nodes)
         for s in scores
     )
     # The first maximum over the matrices in the order given, so a tie keeps the initial C1.
@@ -449,12 +536,14 @@ def run(
 
     weight_rows, path_rows, records, layer1_manifests, n_nodes = [], [], [], [], 0
     for index, (score_path, fit) in enumerate(zip(scores, fits, strict=True)):
-        design = _load_design(Path(score_path), chosen_nodes, split_md5, label_map, **ids)
+        design = _load_design(Path(score_path), chosen_nodes, split_md5, label_map,
+                              exclude_nodes=exclude_nodes, **ids)
         matrix, point, c1_chosen = design.matrix, fit["points"][fit["best"]], index == overall
         layer1_manifests.append(matrix.manifest)
         n_nodes = len(design.columns)
         for q in fit["points"]:
-            path_rows.append({"arm": arm, "penalty": penalty, "c1": matrix.c1, "c2": q["c2"],
+            path_rows.append({"arm": arm, "penalty": penalty, "lasso_share": share, "c1": matrix.c1,
+                              "c2": q["c2"],
                               "validate_auroc": q["validate_auroc"], "n_genes_kept": q["n_genes_kept"],
                               "n_iter": q["n_iter"], "converged": q["converged"],
                               "is_best_c2_for_this_c1": q is point,
@@ -471,7 +560,8 @@ def run(
             metrics = compute_full_metrics(y, prob)
             at_threshold = compute_full_metrics(y, prob, threshold=threshold)
             records.append({
-                "arm": arm, "drug": drug, "penalty": penalty, "input_set": selection["selection"],
+                "arm": arm, "drug": drug, "penalty": penalty, "lasso_share": share,
+                "input_set": selection["selection"], "n_nodes_excluded": len(exclude_nodes or []),
                 "n_nodes": n_nodes, "c1": matrix.c1, "c2": point["c2"], "c1_chosen": c1_chosen,
                 "strengths_selected_on": "validate", "layer2_fitted_on": "train_out_of_fold",
                 "readout": name, "n_train": len(design.train_rows), "n_validate": len(va),
@@ -486,7 +576,8 @@ def run(
                 "n_path_points": len(fit["points"]), "path_stopped_early": fit["stopped_early"],
                 "path_extended_strong": fit["extended"]["strong"], "path_extended_weak": fit["extended"]["weak"],
                 "best_is_at_a_path_end": fit["best_is_at_a_path_end"],
-                "no_model_beats_chance": fit["no_model_beats_chance"], **check,
+                "no_model_beats_chance": fit["no_model_beats_chance"],
+                "optimality_violation": fit["optimality_violation"], **check,
             })
             scores_out[f"layered__{name}__ids"] = matrix.sample_ids[rows].astype(str)
             scores_out[f"layered__{name}__prob"] = prob.astype(float)
@@ -500,7 +591,8 @@ def run(
         rank = np.empty(len(order), dtype=int)
         rank[order] = np.arange(1, len(order) + 1)
         weight_rows.append(pd.DataFrame({
-            "arm": arm, "penalty": penalty, "c1": matrix.c1, "c2": point["c2"], "c1_chosen": c1_chosen,
+            "arm": arm, "penalty": penalty, "lasso_share": share, "c1": matrix.c1, "c2": point["c2"],
+            "c1_chosen": c1_chosen,
             "node_id": matrix.node_ids[design.columns], "weight": point["coef"], "train_logit_sd": spread,
             "abs_weight_x_sd": contribution, "rank_by_abs_weight_x_sd": rank, "kept": point["coef"] != 0,
             "n_train_carriers": matrix.n_train_carriers[design.columns],
@@ -517,16 +609,20 @@ def run(
     best_fit = fits[overall]
     manifest = {
         "analysis": "fit_layered_gene_head", "arm": arm, "drug": drug, "penalty": penalty,
-        "lasso_solver": lasso_solver if penalty == "lasso" else None,
-        "cross_check_solvers": list(cross_check_solvers) if penalty == "lasso" else None,
-        "selection": selection, "n_nodes": int(n_nodes),
+        "lasso_share": share,
+        "objective": "C2 * sum(logistic loss) + lasso_share * sum|a| + (1 - lasso_share) / 2 * sum(a^2), "
+                     "intercept unpenalised",
+        "lasso_solver": lasso_solver if penalty != "ridge" else None,
+        "cross_check_solvers": list(cross_check_solvers) if penalty != "ridge" else None,
+        "selection": selection, "excluded_nodes": exclude_nodes, "n_nodes": int(n_nodes),
         "scores": [str(s) for s in scores], "c1_values": [f["c1"] for f in fits],
         "c1_chosen": best_fit["c1"], "c2_chosen": best_fit["points"][best_fit["best"]]["c2"],
         "split_table": str(split_table), "split_table_md5": split_md5, "species": species,
         "layer2": "logistic on raw layer-1 logits, columns centred on train (intercept only), fitted on "
                   "train's out-of-fold logits; C1 and C2 chosen on validate by AUROC",
         "path": {"values_per_decade": VALUES_PER_DECADE, "weak_decades": WEAK_DECADES,
-                 "ridge_strong_decades": RIDGE_STRONG_DECADES, "anchor": "lasso all-zero point, exact",
+                 "ridge_strong_decades": RIDGE_STRONG_DECADES,
+                 "anchor": "the all-zero point, exact: the lasso's, times the lasso share for an elastic net",
                  "lasso_stops_after_decades_without_a_new_best": lasso_stop_after_decades},
         "splits": {"train": len(train_ids), "validate": len(validate_ids),
                    **{k: len(v) for k, v in readout_ids.items()}},
@@ -555,11 +651,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--all-nodes", action="store_true", help="The input set is every node of the score matrix.")
     p.add_argument("--report-nodes", type=int, nargs="*", default=None,
                    help="Nodes whose weight and rank are copied into the manifest.")
+    p.add_argument("--lasso-share", type=float, default=None,
+                   help="Elastic net only: the share of the penalty that is lasso, strictly between 0 and 1.")
+    p.add_argument("--exclude-nodes", type=int, nargs="*", default=None,
+                   help="Nodes left out of the input set; each must be in it.")
     p.add_argument("--lasso-solver", choices=LASSO_SOLVERS, default="skglm")
     p.add_argument("--cross-check-solvers", choices=LASSO_SOLVERS, nargs="*", default=["liblinear"],
-                   help="Lasso only: refit each chosen point with these solvers and record the difference.")
+                   help="Lasso and elastic net: refit each chosen point with these solvers and record the "
+                        "difference. An elastic net can be cross-checked by saga only.")
     p.add_argument("--lasso-stop-after-decades", type=int, default=None,
-                   help="Cost control, off by default: stop a lasso path once validate has gone this many "
+                   help="Cost control, off by default: stop a lasso or elastic-net path once validate has gone this many "
                         "factors of ten of C2 without a new best.")
     p.add_argument("--n-jobs", type=int, default=1, help="Score matrices fitted at once.")
     p.add_argument("--species", default=None)
@@ -594,10 +695,12 @@ def main() -> None:
         penalty=args.penalty, nodes=args.nodes or None, ranking_csv=args.ranking_csv, top_n=args.top_n,
         all_nodes=args.all_nodes, report_nodes=args.report_nodes, lasso_solver=args.lasso_solver,
         cross_check_solvers=tuple(args.cross_check_solvers),
-        lasso_stop_after_decades=args.lasso_stop_after_decades, n_jobs=args.n_jobs, species=args.species,
+        lasso_stop_after_decades=args.lasso_stop_after_decades, lasso_share=args.lasso_share,
+        exclude_nodes=args.exclude_nodes or None, n_jobs=args.n_jobs, species=args.species,
     )
-    cols = ["arm", "penalty", "n_nodes", "c1", "c2", "c1_chosen", "readout", "n_eval", "validate_auroc", "auroc",
-            "n_genes_kept", "converged", "path_stopped_early", "best_is_at_a_path_end"]
+    cols = ["arm", "penalty", "lasso_share", "n_nodes", "c1", "c2", "c1_chosen", "readout", "n_eval",
+            "validate_auroc", "auroc", "n_genes_kept", "converged", "optimality_violation", "path_stopped_early",
+            "best_is_at_a_path_end"]
     with pd.option_context("display.width", 200, "display.max_columns", 30):
         print(result[cols].to_string(index=False))
 

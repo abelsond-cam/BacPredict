@@ -33,6 +33,12 @@
 #                   genomes and nodes it should. Exits 1 if not.
 #   layer2-fit      CPU: the gene weights, ridge and lasso, over four input sets of genes; fitted on
 #                   train's out-of-fold logits, with C1 and C2 chosen together on validate.
+#   layer2-elastic-net  CPU: the same fit with an elastic net at layer 2 (a mix of ridge and lasso), at each
+#                   lasso share of PA_LASSO_SHARES, on the two input sets where ridge and lasso differ.
+#   layer2-refits   CPU: two refits that each ask one question of the all-gene lasso. (a) gyrA + gyrB plus
+#                   the kept efflux-regulator and quinolone-protection genes: how much of the gain over two
+#                   genes do those few loci carry? (b) every gene except the kept determinants of resistance
+#                   to other drug classes: does the model need them, or do other genes stand in?
 #   layer2-collect  One table of every layered arm, the chosen genes' ranks, and paired bootstraps.
 #
 # ⛔ WHY THIS DRIVER SETS PA_HEADS_OUT, AND WHY THAT MATTERS
@@ -52,7 +58,8 @@
 #
 # Overrides: PA_SPLITS, PA_ESM_DIR, PA_NUNA, PA_DRUG, PA_SUBSET_OUT, PA_TOP_N, PA_SUBSET_LOGS,
 # HEADS_TIME, HEADS_MEM, SUBSET_TIME, SUBSET_MEM; for the two-layer head PA_LAYERED_OUT, PA_LAYER1_C,
-# PA_LAYER1_MIN_PREVALENCE, LAYER1_{TIME,MEM,CPUS}, LAYER2_{TIME,MEM,CPUS}, PA_LAYER2_EXTRA.
+# PA_LAYER1_MIN_PREVALENCE, LAYER1_{TIME,MEM,CPUS}, LAYER2_{TIME,MEM,CPUS}, PA_LAYER2_EXTRA,
+# PA_LASSO_SHARES, PA_EFFLUX_QNR_NODES, PA_OTHER_CLASS_NODES.
 # Cluster: BACPREDICT_{CPU_ACCOUNT,CPU_PARTITION,LOGS} — CSD3's when unset, Codon's from its profile. On
 # Codon `-t` and `--mem` are mandatory (a job without either is refused) and anything over 4 h leaves the
 # `short` partition, which is the difference between starting now and starting in days.
@@ -95,6 +102,12 @@ LAYER1_C=${PA_LAYER1_C:-0.01 0.001 0.1 1}
 # The floor is measured on TRAIN only. 1 % leaves at least 25 train carriers, about 20 in each fold's fit.
 LAYER1_MIN_PREVALENCE=${PA_LAYER1_MIN_PREVALENCE:-0.01}
 LAYER1_EXPECTED_NODES=${PA_LAYER1_EXPECTED_NODES:-14007}
+# An elastic net's mix: the share of the layer-2 penalty that is lasso (0 would be ridge, 1 lasso).
+LASSO_SHARES=${PA_LASSO_SHARES:-0.1 0.5 0.9}
+# The refits' gene lists, both read off the all-gene lasso's kept genes at its chosen point (PsA Nuna
+# nodes): mexR, nalD, mexZ, qnrVC1 -- and oprD, blaOXA-4, msr(E), the IS6100 transposase.
+EFFLUX_QNR_NODES=${PA_EFFLUX_QNR_NODES:-3578 5234 5315 10255}
+OTHER_CLASS_NODES=${PA_OTHER_CLASS_NODES:-5396 12215 12578 6262}
 LAYER1_TIME=${LAYER1_TIME:-02:00:00}
 LAYER1_MEM=${LAYER1_MEM:-160G}
 LAYER1_CPUS=${LAYER1_CPUS:-16}
@@ -492,7 +505,12 @@ PY
 
 submit_layer2() {  # submit_layer2 <penalty> <input-set name> <selector flags...>
     local penalty=$1 name=$2; shift 2
-    local arm=${penalty}_$name jid flags matrices c
+    submit_layer2_arm "${penalty}_$name" "$penalty" "$@"
+}
+
+submit_layer2_arm() {  # submit_layer2_arm <arm> <penalty> <selector and other flags...>
+    local arm=$1 penalty=$2; shift 2
+    local jid flags matrices c
     matrices=""
     for c in $LAYER1_C; do matrices+=" '$(layer1_matrix "$c")'"; done
     flags=$(printf '%q ' "$@")
@@ -513,11 +531,7 @@ stage_layer2_fit() {
     # on each, and lets validate choose C1 and C2 together. The read-outs are reported, never consulted.
     preflight
     [[ -s $RANKING ]] || die "no per-node ranking at $RANKING -- the top-$TOP_N input set is taken from it"
-    local c
-    for c in $LAYER1_C; do
-        [[ -s $(layer1_matrix "$c") ]] || die "no score matrix for C1=$c at $(layer1_matrix "$c").
-        Run layer1-scores, or set PA_LAYER1_C to the strengths that exist."
-    done
+    require_layer1_matrices
     echo "=== layer 2 over C1 in {$LAYER1_C} -> $LAYERED_OUT"
     local penalty check
     for penalty in ridge lasso; do
@@ -534,6 +548,45 @@ stage_layer2_fit() {
     # mem/cores: a matrix is 255 MB and each of the four workers holds one as float64 with its train copy,
     # about 2 GB. wall: on a synthetic matrix of the real size the ridge path took 37 s and the lasso path
     # 5 min per C1; real gene scores are more correlated, so this is padded, and 2 h still routes to short.
+}
+
+require_layer1_matrices() {
+    local c
+    for c in $LAYER1_C; do
+        [[ -s $(layer1_matrix "$c") ]] || die "no score matrix for C1=$c at $(layer1_matrix "$c").
+        Run layer1-scores, or set PA_LAYER1_C to the strengths that exist."
+    done
+}
+
+stage_layer2_elastic_net() {
+    # The plan's Addendum B: run where ridge and lasso disagree, which is the 100-gene and all-gene input
+    # sets. The path starts at the mix's own all-zero point. saga can cross-check 100 genes; over every gene
+    # it cannot be afforded, and the solver-free optimality check written with every arm stands in.
+    preflight
+    [[ -s $RANKING ]] || die "no per-node ranking at $RANKING -- the top-$TOP_N input set is taken from it"
+    require_layer1_matrices
+    echo "=== layer 2, elastic net at lasso shares {$LASSO_SHARES}, over C1 in {$LAYER1_C} -> $LAYERED_OUT"
+    local share tag
+    for share in $LASSO_SHARES; do
+        tag=enet$(awk -v s="$share" 'BEGIN { printf "%02.0f", s * 100 }')
+        submit_layer2_arm "${tag}_top$TOP_N" elastic_net --lasso-share "$share" \
+            --ranking-csv "$RANKING" --top-n "$TOP_N" --cross-check-solvers saga
+        submit_layer2_arm "${tag}_allgenes" elastic_net --lasso-share "$share" --all-nodes --cross-check-solvers
+    done
+}
+
+stage_layer2_refits() {
+    preflight
+    require_layer1_matrices
+    echo "=== layer 2, two refits of the all-gene lasso's question, over C1 in {$LAYER1_C} -> $LAYERED_OUT"
+    local efflux other
+    read -r -a efflux <<<"$EFFLUX_QNR_NODES"
+    read -r -a other <<<"$OTHER_CLASS_NODES"
+    submit_layer2 ridge gyra_gyrb_efflux_qnr --nodes "$GYRA" "$GYRB" "${efflux[@]}"
+    submit_layer2 lasso gyra_gyrb_efflux_qnr --nodes "$GYRA" "$GYRB" "${efflux[@]}" \
+        --cross-check-solvers saga liblinear
+    submit_layer2 lasso allgenes_without_other_class --all-nodes --exclude-nodes "${other[@]}" \
+        --cross-check-solvers liblinear
 }
 
 stage_layer2_collect() {
@@ -554,13 +607,17 @@ tables = sorted(t for t in out_dir.glob(f"*_layered_gene_head_{drug}.csv"))
 if not tables:
     sys.exit(f"no layered arm tables in {out_dir}")
 frame = pd.concat([pd.read_csv(t) for t in tables], ignore_index=True)
+for column in ("lasso_share", "optimality_violation"):  # absent from an arm fitted before they were written
+    if column not in frame:
+        frame[column] = float("nan")
 frame.to_csv(out_dir / f"all_arms_layered_gene_head_table_{drug}.csv", index=False)
 chosen = frame[frame["c1_chosen"]]
 show = pd.option_context("display.width", 220, "display.max_columns", 40, "display.float_format", "{:.4f}".format)
 
 with show:
     print("=== each arm at the C1 and C2 validate chose\n")
-    print(chosen[["arm", "n_nodes", "c1", "c2", "n_genes_kept", "readout", "n_eval", "validate_auroc", "auroc",
+    print(chosen[["arm", "lasso_share", "n_nodes", "c1", "c2", "n_genes_kept", "readout", "n_eval",
+                  "validate_auroc", "auroc",
                   "auroc_ties_at_4_places", "n_distinct_scores", "auprc", "balanced_accuracy", "sensitivity",
                   "specificity"]].to_string(index=False))
     print("\n=== holdout AUROC by layer-1 strength (each C1 at its own best C2; * = the C1 validate chose)\n")
@@ -569,9 +626,9 @@ with show:
     print(by_c1.pivot(index="arm", columns="c1", values="cell").to_string())
     print("\n=== validate AUROC by layer-1 strength -- what the choice was made on\n")
     print(frame[frame["readout"] == "holdout"].pivot(index="arm", columns="c1", values="validate_auroc").to_string())
-    flags = chosen.drop_duplicates("arm")[["arm", "converged", "n_path_points", "path_stopped_early",
-                                           "path_extended_strong", "path_extended_weak", "best_is_at_a_path_end",
-                                           "no_model_beats_chance"]
+    flags = chosen.drop_duplicates("arm")[["arm", "converged", "optimality_violation", "n_path_points",
+                                           "path_stopped_early", "path_extended_strong", "path_extended_weak",
+                                           "best_is_at_a_path_end", "no_model_beats_chance"]
                                           + [c for c in chosen.columns if c.startswith("cross_check_")]]
     print("\n=== path and solver checks at the chosen point\n")
     print(flags.to_string(index=False))
@@ -586,22 +643,30 @@ with show:
         print("\n=== the named genes at the chosen point (rank is by |weight| x train sd of the gene's logit)\n")
         print(pd.DataFrame(rows).to_string(index=False))
 
-    # Paired on the genomes both arms scored: against gyrA alone, against the two-gene layered arm of the
-    # same penalty, and (lasso arms) against ridge on the same input set. The interval covers the draw of
-    # held-out genomes only, never the fit.
+    # Paired on the genomes both arms scored. Every arm: against gyrA alone, against the two-gene arm (of
+    # its own penalty where that exists, else the lasso's), and against the all-gene lasso. An arm that is
+    # not ridge: against ridge on the same input set. An elastic net: against the lasso on the same input
+    # set too. The interval covers the draw of held-out genomes only, never the fit.
+    c1_of = dict(chosen.drop_duplicates("arm")[["arm", "c1"]].itertuples(index=False))
+    penalty_of = dict(chosen.drop_duplicates("arm")[["arm", "penalty"]].itertuples(index=False))
+
+    def scores_of(name):
+        return out_dir / f"{name}_layered_gene_head_scores_{drug}_c{c1_of[name]:g}.npz"
+
     boot = []
-    for arm, c1 in chosen.drop_duplicates("arm")[["arm", "c1"]].itertuples(index=False):
-        mine = out_dir / f"{arm}_layered_gene_head_scores_{drug}_c{c1:g}.npz"
-        penalty = arm.split("_")[0]
-        two = chosen[chosen["arm"] == f"{penalty}_gyra_gyrb"]
+    for arm in c1_of:
+        mine = scores_of(arm)
+        prefix, input_set = arm.split("_", 1)
         others = {"gyrA alone (pool_gyra_selc)": subset_dir / f"pool_gyra_selc_set_mean_scores_{drug}.npz"}
-        if len(two) and arm != f"{penalty}_gyra_gyrb":
-            others[f"{penalty}_gyra_gyrb"] = (
-                out_dir / f"{penalty}_gyra_gyrb_layered_gene_head_scores_{drug}_c{two['c1'].iloc[0]:g}.npz")
-        ridge = chosen[chosen["arm"] == arm.replace("lasso_", "ridge_", 1)]
-        if penalty == "lasso" and len(ridge):
-            others[ridge["arm"].iloc[0]] = (
-                out_dir / f"{ridge['arm'].iloc[0]}_layered_gene_head_scores_{drug}_c{ridge['c1'].iloc[0]:g}.npz")
+        wanted = [f"{prefix}_gyra_gyrb" if f"{prefix}_gyra_gyrb" in c1_of else "lasso_gyra_gyrb"]
+        if penalty_of[arm] != "ridge":
+            wanted.append(f"ridge_{input_set}")
+        if penalty_of[arm] == "elastic_net":
+            wanted.append(f"lasso_{input_set}")
+        wanted.append("lasso_allgenes")
+        for other_arm in wanted:
+            if other_arm != arm and other_arm in c1_of:
+                others[other_arm] = scores_of(other_arm)
         for label, other in others.items():
             if not other.exists():
                 print(f"(no scores at {other}; bootstrap against {label} skipped)")
@@ -631,7 +696,9 @@ case ${1:-} in
     layer1-verify) stage_layer1_verify ;;
     layer2-gate) stage_layer2_gate ;;
     layer2-fit) stage_layer2_fit ;;
+    layer2-elastic-net) stage_layer2_elastic_net ;;
+    layer2-refits) stage_layer2_refits ;;
     layer2-collect) stage_layer2_collect ;;
-    *) echo "usage: $0 {gate|rank|heads|concat|onehot|collect|layer1-scores|layer1-verify|layer2-gate|layer2-fit|layer2-collect}" >&2
+    *) echo "usage: $0 {gate|rank|heads|concat|onehot|collect|layer1-scores|layer1-verify|layer2-gate|layer2-fit|layer2-elastic-net|layer2-refits|layer2-collect}" >&2
        exit 2 ;;
 esac
