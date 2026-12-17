@@ -201,3 +201,39 @@ def test_an_unassigned_call_is_reported_not_dropped():
     fam, bands = tabulate_drug(calls, pd.Series({5: 0.9}), 10, {"g0", "g1"})
     assert fam["n_unassigned_calls"].iloc[0] == 1
     assert bands.set_index("band").loc["unassigned", "n_calls"] == 1
+
+
+def _aro_calls(rows):
+    """``(aro, sample, node)`` triples as the allele table reads them."""
+    return pd.DataFrame([{"Best_Hit_ARO": a, "Sample": s, "node_id": n,
+                          "Model_type": "protein homolog model", "AMR Gene Family": "F"}
+                         for a, s, n in rows])
+
+
+def test_allele_table_counts_nodes_per_allele_not_per_family():
+    """One family of two different genes is two nodes and is not fragmentation; the allele says so."""
+    from bacpredict.apps.pa.card_hits_by_node_prevalence import allele_table
+    calls = _aro_calls([("mexB", "g0", 1), ("mexB", "g1", 1), ("oprM", "g0", 2), ("oprM", "g1", 2)])
+    t = allele_table(calls, pd.Series({1: 0.9, 2: 0.9}), 10, {"g0", "g1"}).set_index("best_hit_aro")
+    assert set(t["n_nodes"]) == {1}
+    assert t.loc["mexB", "share_calls_kept"] == 1.0
+
+
+def test_allele_table_marks_an_intrinsic_gene_as_not_accessory():
+    from bacpredict.apps.pa.card_hits_by_node_prevalence import allele_table
+    calls = _aro_calls([("PDC-3", f"g{i}", 5) for i in range(10)])
+    t = allele_table(calls, pd.Series({5: 1.0}), 10, {f"g{i}" for i in range(10)})
+    assert not bool(t["accessory"].iloc[0]) and bool(t["acquired"].iloc[0])
+
+
+def test_accessory_summary_counts_only_a_common_allele_the_floor_drops():
+    """A rare allele under the floor is not a grouping failure and must not be counted as one."""
+    from bacpredict.apps.pa.card_hits_by_node_prevalence import accessory_floor_summary, allele_table
+    rare = [("SPM-1", f"r{i}", 90 + i) for i in range(3)]          # 3 of 1000 genomes, scattered
+    common = [("aadA6", f"c{i}", 200 + i % 40) for i in range(190)]  # 19 % of genomes, 40 tiny nodes
+    train = {f"r{i}" for i in range(3)} | {f"c{i}" for i in range(190)}
+    prev = pd.Series({**{90 + i: 3 / 1000 for i in range(3)}, **{200 + k: 5 / 1000 for k in range(40)}})
+    t = allele_table(_aro_calls(rare + common), prev, 1000, train)
+    row = next(r for r in accessory_floor_summary(t, "ciprofloxacin") if r["accessory_cut"] == 0.20)
+    assert row["n_rare_alleles_below_floor"] == 1
+    assert row["n_common_alleles"] == 1 and row["n_common_alleles_losing_most"] == 1

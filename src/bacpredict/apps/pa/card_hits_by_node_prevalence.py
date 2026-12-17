@@ -382,7 +382,7 @@ def stage_tabulate(nodes_dir: Path, splits_dir: Path, out_dir: Path, drugs: list
     calls = pd.read_parquet(nodes_dir / "card_calls_with_nodes.parquet")
     prev_all = pd.read_parquet(nodes_dir / "node_prevalence_by_drug.parquet")
     out_dir.mkdir(parents=True, exist_ok=True)
-    head, band_rows = [], []
+    head, band_rows, acc_rows = [], [], []
     for drug in drugs:
         p = prev_all[prev_all["drug"] == drug]
         if p.empty:
@@ -407,10 +407,76 @@ def stage_tabulate(nodes_dir: Path, splits_dir: Path, out_dir: Path, drugs: list
             "n_carriers_lost_to_fragmentation": int(
                 fam.loc[fam["verdict"] == "fragmented", "n_carriers"].sum()),
         })
+        alleles = allele_table(sub, prev, n_train, train)
+        alleles.to_csv(out_dir / f"card_alleles_by_node_prevalence_{drug}.csv", index=False)
+        acc_rows += accessory_floor_summary(alleles, drug)
     pd.concat(band_rows, ignore_index=True).to_csv(out_dir / "card_calls_by_node_prevalence_band.csv",
                                                    index=False)
     pd.DataFrame(head).to_csv(out_dir / "card_node_floor_headline.csv", index=False)
+    pd.DataFrame(acc_rows).to_csv(out_dir / "accessory_acquired_floor_summary.csv", index=False)
     logger.info("wrote %s", out_dir / "card_node_floor_headline.csv")
+
+
+def allele_table(calls: pd.DataFrame, prev: pd.Series, n_train: int, train: set[str]) -> pd.DataFrame:
+    """Per CARD allele (``Best_Hit_ARO``): how many nodes it spans, and what the floor keeps of it.
+
+    **The allele is the unit a fragmentation claim has to be made in, not the family.** A CARD *family*
+    such as "RND antibiotic efflux pump" is dozens of different genes, so it sits in dozens of nodes by
+    construction and reads as fragmented when nothing is wrong. One allele is one gene: if its copies land
+    in several nodes, the grouping really did split it.
+
+    ``accessory`` marks an allele the cohort does not nearly all carry. An intrinsic PsA gene (*PDC*,
+    *OXA-50*, the efflux pumps) is in every genome, so its node clears any floor and it cannot test one;
+    the acquired, accessory determinants are the whole question.
+    """
+    c = calls[calls["Sample"].isin(train) & (calls["node_id"] >= 0)].copy()
+    c["node_prevalence"] = c["node_id"].map(prev).fillna(0.0)
+    rows = []
+    for aro, g in c.groupby("Best_Hit_ARO"):
+        nodes = g["node_id"].value_counts()
+        kept = g[g["node_prevalence"] >= FLOOR]
+        carriers = g["Sample"].nunique()
+        rows.append({
+            "best_hit_aro": aro,
+            "model_type": g["Model_type"].mode().iloc[0],
+            "amr_gene_family": g["AMR Gene Family"].mode().iloc[0],
+            "n_calls": len(g), "n_carriers": carriers, "carrier_prevalence": carriers / max(n_train, 1),
+            "n_nodes": int(len(nodes)), "top_node": int(nodes.index[0]),
+            "top_node_share_of_calls": float(nodes.iloc[0] / len(g)),
+            "top_node_prevalence": float(prev.get(int(nodes.index[0]), 0.0)),
+            "calls_kept_at_floor": int(len(kept)), "share_calls_kept": len(kept) / len(g),
+            "carriers_kept_at_floor": int(kept["Sample"].nunique()),
+        })
+    out = pd.DataFrame(rows).sort_values("n_carriers", ascending=False, ignore_index=True)
+    out["acquired"] = out["model_type"].eq("protein homolog model")
+    out["accessory"] = out["carrier_prevalence"] < 0.95
+    return out
+
+
+def accessory_floor_summary(alleles: pd.DataFrame, drug: str) -> list[dict]:
+    """The floor's cost to the acquired, accessory determinants — at four cuts, because one is a choice.
+
+    ``n_common_alleles_losing_most`` is the number that matters: an allele the cohort carries at or above
+    the floor, whose calls the floor would nonetheless mostly drop. That is fragmentation costing us
+    something. An allele below the floor in its own right is counted separately and is not a grouping
+    failure — no clustering can lift it, and no head fitted on that many carriers would be worth having.
+    """
+    rows = []
+    acq = alleles[alleles["acquired"]]
+    for cut in (0.95, 0.50, 0.20, 0.05):
+        a = acq[acq["carrier_prevalence"] < cut]
+        if a.empty:
+            continue
+        common = a[a["carrier_prevalence"] >= FLOOR]
+        rows.append({
+            "drug": drug, "accessory_cut": cut, "n_alleles": len(a), "n_calls": int(a["n_calls"].sum()),
+            "share_calls_kept_at_1pct": float(a["calls_kept_at_floor"].sum() / a["n_calls"].sum()),
+            "n_alleles_spanning_more_than_one_node": int((a["n_nodes"] > 1).sum()),
+            "n_common_alleles": len(common),
+            "n_common_alleles_losing_most": int((common["share_calls_kept"] < 0.5).sum()),
+            "n_rare_alleles_below_floor": int((a["carrier_prevalence"] < FLOOR).sum()),
+        })
+    return rows
 
 
 def stage_check(nodes_dir: Path, out_dir: Path) -> dict:
