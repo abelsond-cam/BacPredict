@@ -6005,9 +6005,28 @@ comparison number yet.
         matching on both sides; aggregation (`build_per_genome_node_raw.py`, unchanged) gave **4,661,032
         rows over 758 genomes, 0 unmapped proteins**. Provenance:
         `results/IG_attribution/psa/node_wt_baseline/k6_thinned758/SOURCES.md`.
-      - `58498795` **GradientSHAP**, 20 draws, `random`, array 0-50, 1 h a task — released from
-        `--dependency=afterok:58484366` when the IG array finished and **running** (15 tasks, 84/758 written,
-        0 failures at first look) → `…/ciprofloxacin_shap20_random_fp32_node_hold_thinned_k6/`. ⚠ Its wall
+      - `58498795` **GradientSHAP — all 51 tasks COMPLETED**, 9:01-11:10 each, 20 draws, `random`, →
+        `…/ciprofloxacin_shap20_random_fp32_node_hold_thinned_k6/`. `check`: **758/758**, 0 stale, 0 failed;
+        s/genome median **40** (max 53); ms/protein 6.4. Copied at tar md5
+        `36aa5cf6b52a7c93ee2d1dc60480864e`, matching; aggregation gave the same **4,661,032 rows over 758
+        genomes, 0 unmapped**. **~8 GPU-h against IG's ~53 — 6.5x cheaper** on the same cohort; the
+        arithmetic that sized the wall (28 s/genome) was low by 1.4x. Provenance:
+        `results/IG_attribution/psa/node_wt_baseline/k6_thinned758_shap/SOURCES.md`.
+        ⚠ **There is no completeness check and there cannot be one**: GradientSHAP takes one random alpha
+        per sample, so the per-genome identity IG passes at |error| max 0.0000 does not exist here.
+        `f(baseline)` is also a different quantity — a per-sample draw from the 20-donor bank, not the fixed
+        consensus (SHAP min −3.6057 max +7.2014 sd 2.2554; IG on the same genomes −4.3025 / +8.1298 / 2.7536).
+      - **GradientSHAP reproduces IG on the determinants, slightly stronger** (same screen settings; family
+        7,223, 235 padj < 0.05, effect floor p95 = 0.002082, 10 hits). gyrA **rank 1**, padj **5.596e-39**
+        (IG 1.501e-34), arm 270 (249 R/21 S); parC **rank 2**, padj **2.916e-27** (IG 4.750e-25), arm 236
+        (213/23); gyrB rank 536 (IG 1,260), p 1.307e-02, padj 1.761e-01 — inside the family under both,
+        significant under neither. ARDaP concordance also marginally better: gyrA precision **0.933** /
+        recall 0.743 (IG 0.922 / 0.735), parC **0.801** / 0.879 (IG 0.777 / 0.874), gyrB 0.135 / 0.250.
+        Both determinants still fail the p95 effect-size floor.
+      - ⚠ **The two methods agree on the determinants and on effect size, and much less on everything else.**
+        Over the 6,872 nodes in both families: Spearman on −log10 p **0.634**, on the upper-cluster mean
+        **0.937**. The significant sets overlap **80** of IG's 254 and SHAP's 235; the hit sets overlap
+        **4** of 10 each (1459, 4519, 5315 *mexZ*, 6773). Observation only — no test of the difference. ⚠ Its wall
         is **arithmetic, not measured**: IG's 278 s/genome ÷ 200 steps × 20 draws ≈ 28 s/genome, ×15 a shard ≈ 20
         min, ×3. The smoke `58489365` could not inform it — SLURM put its start 15 h out, behind the IG array
         itself — and is left queued as a free check. A resubmit resumes; finished genomes are skipped.
