@@ -541,37 +541,21 @@ def run(
     point = points[best]
 
     reference_rows: dict[int, dict] = {}
-    if reference_points:
-        picks = sorted({best, *np.linspace(1, max(best, 1), reference_points, dtype=int).tolist()} & set(range(len(points))))
-        for index in picks:
-            mine = points[index]
-            ref = reference_fit(data, mine["lam"])
-            full = np.zeros((data.n_groups, data.dim))
-            full[mine["cols"]] = mine["beta"]
-            ref_point = {"cols": ref["cols"], "beta": ref["beta"][ref["cols"]], "intercept": ref["intercept"]}
-            ref_logit = others.logits(ref_point)
-            reference_rows[index] = {
-                "reference_n_genes_kept": len(ref["cols"]),
-                "reference_n_genes_kept_by_one_solver_only": len(set(ref["cols"]) ^ set(mine["cols"])),
-                "reference_max_abs_weight_difference": float(np.abs(ref["beta"] - full).max()),
-                "reference_largest_weight": float(np.abs(ref["beta"]).max()),
-                "reference_max_abs_logit_difference": float(np.abs(ref_logit - mine["logit"])[validate_rows].max()),
-                "reference_validate_auroc": _auroc(label[validate_rows], ref_logit[validate_rows]),
-            }
-            logger.info("reference fit at lambda %.5g: %s", mine["lam"], reference_rows[index])
-
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     stem = f"{arm}_joint_group_lasso"
-    path_rows = [{
-        "arm": arm, "lam": p["lam"], "lam_over_lam_max": p["lam"] / summary["lam_max"],
-        "validate_auroc": p["validate_auroc"], "n_genes_kept": len(p["cols"]), "n_iter": p["n_iter"],
-        "n_rounds": p["n_rounds"], "n_working": p["n_working"], "converged": p["converged"],
-        "optimality_violation": p["optimality_violation"], "seconds": p["seconds"], "is_chosen": i == best,
-        **{f"{name}_auroc_report_only": p[f"{name}_auroc"] for name in readout_rows},
-        **reference_rows.get(i, {}),
-    } for i, p in enumerate(points)]
-    pd.DataFrame.from_records(path_rows).to_csv(out_dir / f"{stem}_path_{drug}.csv", index=False)
+
+    def write_path() -> None:
+        pd.DataFrame.from_records([{
+            "arm": arm, "lam": p["lam"], "lam_over_lam_max": p["lam"] / summary["lam_max"],
+            "validate_auroc": p["validate_auroc"], "n_genes_kept": len(p["cols"]), "n_iter": p["n_iter"],
+            "n_rounds": p["n_rounds"], "n_working": p["n_working"], "converged": p["converged"],
+            "optimality_violation": p["optimality_violation"], "seconds": p["seconds"], "is_chosen": i == best,
+            **{f"{name}_auroc_report_only": p[f"{name}_auroc"] for name in readout_rows},
+            **reference_rows.get(i, {}),
+        } for i, p in enumerate(points)]).to_csv(out_dir / f"{stem}_path_{drug}.csv", index=False)
+
+    write_path()
 
     threshold = youden_threshold(label[validate_rows], expit(point["logit"][validate_rows]))
     records, scores_out = [], {}
@@ -625,6 +609,8 @@ def run(
                         mean=mean[cols], scale=scale[cols], intercept=point["intercept"], lam=point["lam"])
 
     named = weights[weights["node_id"].isin(report_nodes or [])]
+    reference_picks = (sorted({best, *np.linspace(1, max(best, 1), reference_points, dtype=int).tolist()}
+                              & set(range(len(points)))) if reference_points else [])
     manifest = {
         "analysis": "fit_joint_group_lasso", "arm": arm, "drug": drug,
         "objective": "mean logistic loss + lambda * sum over genes of the 2-norm of the gene's block; "
@@ -642,11 +628,36 @@ def run(
         "splits": {"train": len(train_ids), "validate": len(validate_ids),
                    **{k: len(v) for k, v in readout_rows.items()}},
         "reported_nodes": named[["node_id", "block_norm", "rank_by_train_logit_sd"]].to_dict(orient="records"),
-        "reference_checks": {str(points[i]["lam"]): row for i, row in reference_rows.items()},
+        "reference_checks": {}, "reference_checks_asked_for_at_lambda": [points[i]["lam"] for i in reference_picks],
         "seconds_fitting": float(sum(p["seconds"] for p in points)),
         "git_sha": _git_sha(),
     }
-    (out_dir / f"{stem}_{drug}_manifest.json").write_text(json.dumps(manifest, indent=2, default=str))
+    manifest_path = out_dir / f"{stem}_{drug}_manifest.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2, default=str))
+
+    # The reference fits come last and are recorded one at a time: skglm can take longer on one point than
+    # the whole path took here, and a job that runs out of time must still leave the tables above.
+    for index in reference_picks:
+        mine = points[index]
+        started = time.perf_counter()
+        ref = reference_fit(data, mine["lam"])
+        full = np.zeros((data.n_groups, data.dim))
+        full[mine["cols"]] = mine["beta"]
+        ref_point = {"cols": ref["cols"], "beta": ref["beta"][ref["cols"]], "intercept": ref["intercept"]}
+        ref_logit = others.logits(ref_point)
+        reference_rows[index] = {
+            "reference_n_genes_kept": len(ref["cols"]),
+            "reference_n_genes_kept_by_one_solver_only": len(set(ref["cols"]) ^ set(mine["cols"])),
+            "reference_max_abs_weight_difference": float(np.abs(ref["beta"] - full).max()),
+            "reference_largest_weight": float(np.abs(ref["beta"]).max()),
+            "reference_max_abs_logit_difference": float(np.abs(ref_logit - mine["logit"])[validate_rows].max()),
+            "reference_validate_auroc": _auroc(label[validate_rows], ref_logit[validate_rows]),
+            "reference_seconds": time.perf_counter() - started,
+        }
+        logger.info("reference fit at lambda %.5g: %s", mine["lam"], reference_rows[index])
+        write_path()
+        manifest["reference_checks"] = {str(points[i]["lam"]): row for i, row in reference_rows.items()}
+        manifest_path.write_text(json.dumps(manifest, indent=2, default=str))
     return result
 
 
