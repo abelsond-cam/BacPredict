@@ -58,6 +58,13 @@ from bacpredict.apps.pa.plot_st_size_vs_resistance import (
 EXTREME_PCT = 90.0
 #: A surface-coloured halo, so a reference label stays legible where it crosses the cloud.
 _HALO = {"facecolor": SURFACE, "edgecolor": "none", "alpha": 0.82, "pad": 1.6}
+
+
+def _halo(surface: str) -> dict:
+    """The knockout box behind a label, on whatever paper the figure is drawn on."""
+    return dict(_HALO, facecolor=surface)
+
+
 CHANGE_COLUMNS = [
     "drug", "kind", "st_key", "n_sts_pooled",
     "n_before", "n_R_before", "pct_R_before", "n_after", "n_R_after", "pct_R_after", "change_pp",
@@ -200,9 +207,13 @@ def _sizes(n: pd.Series, n_max: float, *, lo: float = 16.0, hi: float = 150.0) -
 
 
 def draw_figure(changes: pd.DataFrame, *, title: str, subtitle: str, min_samples: int, label_top: int,
-                out_png: Path) -> dict[str, dict]:  # fmt: skip
-    """Draw the four panels of change against rate-before, and return the summary written into them."""
-    fig, axes = plt.subplots(2, 2, figsize=(11.0, 8.6), sharex=True, sharey=True, facecolor=SURFACE)
+                out_png: Path, surface: str = SURFACE) -> dict[str, dict]:  # fmt: skip
+    """Draw the four panels of change against rate-before, and return the summary written into them.
+
+    ``surface`` is the paper the figure is drawn on, so a deck can hand it its own background.
+    """
+    halo = _halo(surface)
+    fig, axes = plt.subplots(2, 2, figsize=(11.0, 8.6), sharex=True, sharey=True, facecolor=surface)
     span = float(np.nanmax(np.abs(changes["change_pp"]))) * 1.12
     n_max = float(changes["n_before"].max())
     panels, stats = [], {}
@@ -213,7 +224,7 @@ def draw_figure(changes: pd.DataFrame, *, title: str, subtitle: str, min_samples
         s = summarise(sub)
         stats[drug] = s
 
-        ax.set_facecolor(SURFACE)
+        ax.set_facecolor(surface)
         ax.set_xlim(-3, 107)
         ax.set_ylim(-span, span)
         ax.grid(True, color=GRID, linewidth=0.7)
@@ -229,18 +240,18 @@ def draw_figure(changes: pd.DataFrame, *, title: str, subtitle: str, min_samples
         ax.axhline(0, color=INK_SOFT, linewidth=1.0, zorder=1)
         ax.axhline(s["bias"], color=INK_SOFT, linewidth=0.9, linestyle=(0, (4, 3)), zorder=1)
         bias = ax.text(106, s["bias"] + span * 0.02, f"mean {s['bias']:+.1f} pp", ha="right", va="bottom",
-                       fontsize=8, color=INK_SOFT, bbox=_HALO, zorder=5)  # fmt: skip
+                       fontsize=8, color=INK_SOFT, bbox=halo, zorder=5)  # fmt: skip
         m, c = s["shrinkage"]
         xs = np.array([0.0, 100.0])
         ax.plot(xs, m * xs + c, color=INK, linewidth=1.6, zorder=2)
         tilt = ax.text(1, m + c + span * 0.05, f"slope {m:+.2f}: pulled {abs(m) * 100:.0f} % of the way "
                        f"towards {s['fixed_point']:.0f} %R", ha="left", va="bottom", fontsize=8, color=INK,
-                       bbox=_HALO, zorder=5)  # fmt: skip
+                       bbox=halo, zorder=5)  # fmt: skip
 
         ax.scatter(st["pct_R_before"], st["change_pp"], s=_sizes(st["n_before"], n_max), color=BLUE,
-                   edgecolor=SURFACE, linewidth=0.9, zorder=3)  # fmt: skip
+                   edgecolor=surface, linewidth=0.9, zorder=3)  # fmt: skip
         ax.scatter([other["pct_R_before"]], [other["change_pp"]], s=_sizes(pd.Series([other["n_before"]]), n_max),
-                   color=ORANGE, edgecolor=SURFACE, linewidth=1.2, zorder=4)  # fmt: skip
+                   color=ORANGE, edgecolor=surface, linewidth=1.2, zorder=4)  # fmt: skip
         note = ax.text(
             -1, -span * 0.955,
             f"other STs (orange): {int(other['n_sts_pooled'])} STs, {int(other['n_before']):,} genomes, "
@@ -285,7 +296,7 @@ def draw_figure(changes: pd.DataFrame, *, title: str, subtitle: str, min_samples
         name_the_big_sts(ax, fig, st, [t.get_window_extent(renderer) for t in fixed], label_top=label_top,
                          x="pct_R_before", y="change_pp", rank="n_before",
                          sizes=_sizes(st["n_before"], n_max))  # fmt: skip
-    fig.savefig(out_png, dpi=200, facecolor=SURFACE)
+    fig.savefig(out_png, dpi=200, facecolor=surface)
     plt.close(fig)
     return stats
 

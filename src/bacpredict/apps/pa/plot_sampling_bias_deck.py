@@ -21,10 +21,12 @@ reused unchanged.
     cohort on the cluster-disjoint holdout. Neither panel carries a heading: the deck sets both, as
     HTML above the picture, so they can be reworded without redrawing it.
 
-``deck_st_change_<drug>.png``
-    The per-ST change against the rate before thinning, drawn by
-    :func:`bacpredict.apps.pa.plot_sampling_bias_slides.change` without its own heading, because the
-    deck sets the heading.
+``deck_st_change_<drug>.png`` and ``deck_st_change_4drugs.png``
+    The per-ST change against the rate before thinning — one drug large, drawn by
+    :func:`bacpredict.apps.pa.plot_sampling_bias_slides.change` without its own heading because the
+    deck sets it, and all four for the appendix, drawn by
+    :func:`bacpredict.apps.pa.plot_st_resistance_change.draw_figure`. Both are deck copies, on the
+    deck's paper; the report's own ``st_resistance_change_3.png`` is unchanged.
 
 Every number is read from the two collated tables, never recomputed from a split table, so a bar
 here is the same number the report carries.
@@ -56,8 +58,13 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Circle
 
 from bacpredict.apps.pa.plot_sampling_bias_slides import AFTER, BEFORE, change
-from bacpredict.apps.pa.plot_st_resistance_change import build_changes
-from bacpredict.apps.pa.plot_st_size_vs_resistance import BLUE, GRID, INK, INK_SOFT, ORANGE, SURFACE
+from bacpredict.apps.pa.plot_st_resistance_change import build_changes, draw_figure
+from bacpredict.apps.pa.plot_st_size_vs_resistance import BLUE, GRID, INK, INK_SOFT, ORANGE
+
+#: The deck's paper, as ``project/deck.css`` sets it. Every figure here is drawn on it, and hands
+#: it to the shared drawing functions too, so a picture sits on a slide without a card edge around
+#: it. The report's own figures keep the white default.
+SURFACE = "#fafaf7"
 
 #: Categorical slot 3 of the validated default palette, beside ``BLUE`` (slot 1) and ``ORANGE``
 #: (slot 2). Those three slots clear the all-pairs colour-vision floors in light mode; a fourth
@@ -526,7 +533,7 @@ def thinning_effect(table: pd.DataFrame, out_path: Path) -> Path:
     for n, (yi, before, after) in enumerate(zip(y, table["nn_before"], table["nn_after"], strict=True)):
         ax.plot([after, before], [yi, yi], color=GRID, lw=5.0, solid_capstyle="round", zorder=2)
         ax.plot([before], [yi], marker="o", ms=15, mfc=SURFACE, mec=INK_SOFT, mew=2.4, zorder=3)
-        ax.plot([after], [yi], marker="o", ms=15, color=AQUA, zorder=4)
+        ax.plot([after], [yi], marker="o", ms=15, color=BLUE, zorder=4)
         halo = [pe.withStroke(linewidth=5.0, foreground=SURFACE)]
         ax.text(
             before + 0.019,
@@ -552,7 +559,7 @@ def thinning_effect(table: pd.DataFrame, out_path: Path) -> Path:
         )
         if n == 0:
             ax.text(before, yi + 0.40, "before", ha="center", va="bottom", fontsize=SMALL, color=INK_SOFT)
-            ax.text(after, yi + 0.40, "after", ha="center", va="bottom", fontsize=SMALL, color=AQUA)
+            ax.text(after, yi + 0.40, "after", ha="center", va="bottom", fontsize=SMALL, color=BLUE)
     ax.set_yticks(y)
     ax.set_yticklabels(names, fontsize=MID, color=INK)
     ax.set_ylim(*ylim)
@@ -625,15 +632,27 @@ def main(argv: list[str] | None = None) -> None:
         thinning_effect(thinning, args.out_dir / "deck_thinning_effect.png"),
     ]
     if args.by_st is not None:
-        out_png = args.out_dir / f"deck_st_change_{args.drug}.png"
+        changes = build_changes(pd.read_csv(args.by_st), BEFORE, AFTER, min_samples=args.min_samples)
+        one_drug = args.out_dir / f"deck_st_change_{args.drug}.png"
         change(
-            build_changes(pd.read_csv(args.by_st), BEFORE, AFTER, min_samples=args.min_samples),
+            changes,
             args.drug,
             label_top=args.label_top,
-            out_png=out_png,
+            out_png=one_drug,
             show_title=False,
+            surface=SURFACE,
         )
-        written.append(out_png)
+        four_drugs = args.out_dir / "deck_st_change_4drugs.png"
+        draw_figure(
+            changes,
+            title="PsA: what k 6 thinning does to each ST's resistance rate",
+            subtitle="every labelled genome of train + validate + test, the test set thinned on the same clusters",
+            min_samples=args.min_samples,
+            label_top=args.label_top,
+            out_png=four_drugs,
+            surface=SURFACE,
+        )
+        written.extend([one_drug, four_drugs])
     for path in written:
         print(path)
 

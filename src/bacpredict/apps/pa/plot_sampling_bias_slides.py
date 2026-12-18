@@ -60,9 +60,9 @@ AFTER = ("i/tier3", ["train", "validate", "holdout_thinned"])
 BIG, MID, SMALL = 17.0, 13.5, 11.5
 
 
-def _frame(ax) -> None:
+def _frame(ax, surface: str = SURFACE) -> None:
     """The house frame: no top or right spine, a recessive grid, axis ink that does not compete."""
-    ax.set_facecolor(SURFACE)
+    ax.set_facecolor(surface)
     ax.grid(True, color=GRID, linewidth=0.8)
     ax.set_axisbelow(True)
     for side in ("top", "right"):
@@ -132,24 +132,31 @@ def landscape(by_st: pd.DataFrame, drug: str, *, min_samples: int, label_top: in
 
 
 def change(
-    changes: pd.DataFrame, drug: str, *, label_top: int, out_png: Path, show_title: bool = True
+    changes: pd.DataFrame,
+    drug: str,
+    *,
+    label_top: int,
+    out_png: Path,
+    show_title: bool = True,
+    surface: str = SURFACE,
 ) -> dict:
     """One drug's change in ST resistance rate against its rate before thinning, large.
 
     ``show_title=False`` leaves the figure without its own heading, for a slide whose heading is
-    set in the deck rather than drawn into the picture.
+    set in the deck rather than drawn into the picture. ``surface`` is the paper the figure is
+    drawn on, so a deck can hand it its own background instead of white.
     """
     pts = changes[changes["drug"] == drug]
     sts = pts[(pts["kind"] == "st") & pts["change_pp"].notna()]
     s = summarise(pts)
     m, c = s["shrinkage"]
 
-    fig, ax = plt.subplots(figsize=(11.0, 6.4), facecolor=SURFACE)
-    _frame(ax)
+    fig, ax = plt.subplots(figsize=(11.0, 6.4), facecolor=surface)
+    _frame(ax, surface)
     ax.set_xlim(-5, 114)  # room at the right for the name of an ST sitting at 100 %R
     ax.axhline(0.0, color=INK_SOFT, linewidth=1.1, zorder=1)
     sizes = _sizes(sts["n_before"], float(sts["n_before"].max()), lo=34.0, hi=320.0)
-    ax.scatter(sts["pct_R_before"], sts["change_pp"], s=sizes, color=BLUE, edgecolor=SURFACE,
+    ax.scatter(sts["pct_R_before"], sts["change_pp"], s=sizes, color=BLUE, edgecolor=surface,
                linewidth=1.1, zorder=3)  # fmt: skip
     xs = np.array([0.0, 100.0])
     ax.plot(xs, m * xs + c, color=INK, linewidth=2.4, zorder=4,
@@ -175,7 +182,7 @@ def change(
     fig.canvas.draw()
     name_the_big_sts(ax, fig, sts, [], label_top=label_top, x="pct_R_before", y="change_pp",
                      rank="n_before", sizes=sizes)  # fmt: skip
-    fig.savefig(out_png, dpi=200, facecolor=SURFACE)
+    fig.savefig(out_png, dpi=200, facecolor=surface)
     plt.close(fig)
     return s
 
