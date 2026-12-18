@@ -1,5 +1,7 @@
 # BacPredict — project state
 
+> **2026-12-18 @ this commit (`run-on-codon`) — §3.11's direction at Checkpoint 2 and two reads only**: David's decisions (layer 2 a lasso; the joint group lasso parked) recorded from the session; the all-gene lasso's path read in session from `lasso_allgenes_layered_gene_head_path_ciprofloxacin.csv`, and the sequence-type counts of the k6 train genomes computed in session from `splits/ciprofloxacin_split.csv`. **Not checked:** neither read was recomputed independently, and no fit was run.
+>
 > **2026-12-17 @ this commit (`run-on-codon`) — §3.11's sixth C₁, elastic net, two refits and joint group lasso only**: every figure read in session from `all_arms_layered_gene_head_{table,paired_bootstrap}_ciprofloxacin.csv` (306 and 186 rows), the per-arm `*_layered_gene_head_weights_ciprofloxacin.csv`, `all_arms_joint_group_lasso_{table,paired_bootstrap}_ciprofloxacin.csv`, the two `joint_*_joint_group_lasso_{path,weights}_ciprofloxacin.csv` and their manifests, `node_blocks_ciprofloxacin/{manifest,verification}.json`, and `sacct`. Checked: the 120 rows of Checkpoint 1 are reproduced exactly by the refit over six matrices; the block store rebuilds layer 1's logits for six nodes within 5 × 10⁻⁷; every joint path point meets the optimality conditions of the whole problem within 10⁻³ of λ, in float64, from the blocks, over every gene; the joint solver and skglm's dense solver keep the same genes at all three reference points of the 100-gene path. **Not checked: no number here was recomputed independently from fresh code.** The verifier subagent was stopped by the model provider's safeguards earlier in this session and was not retried. Gene names were joined in session from the annotation tables under `results/IG_attribution/psa/annotation/`, which are not in the repository.
 >
 > **2026-12-17 @ this commit (`run-on-codon`) — §3.11's two-layer gene head only**: every AUROC, strength and gene count read in session from `all_arms_layered_gene_head_table_ciprofloxacin.csv`, the bootstraps from `all_arms_layered_gene_head_paired_bootstrap_ciprofloxacin.csv`, the kept genes from the two all-gene `*_weights_ciprofloxacin.csv`, and the run facts from each matrix's manifest and `sacct`. Checked: the three gates of the methods doc §14.7 on the full C₁ = 0.01 matrix; the C₁ = 1 matrix against the per-node screen of record over all 7,729 shared nodes; every lasso point refitted by a second solver. **Not checked: the layer-2 numbers were not recomputed independently from fresh code** — the verifier subagent started for it was stopped by the model provider's safeguards before it ran anything. Gene names were joined in session from the BacAtlas locus-name and PAO1 PA-number tables under `results/IG_attribution/psa/annotation/`, which are not in the repository.
@@ -8709,11 +8711,43 @@ check; `write_per_node_cross_fit_scores.py` had its cohort sweep factored into `
 unchanged. Commands `layer2-elastic-net`, `layer2-refits`, `joint-blocks`, `joint-fit-small`, `joint-fit` and
 `joint-collect` of `apps/pa/scripts/run_pa_gene_subset_heads.sh`.
 
-**Next — David's direction at Checkpoint 2.** Not started, and not to be started without it. Candidates:
-a ridge term inside the joint model's blocks (a group elastic net, a new estimator and so David's decision);
-a presence/absence group lasso as a test of the second hypothesis; the six-gene set on another split or
-drug; a lower prevalence floor (Addendum A); other drugs and cohorts (Addendum C). The block store is
-107 GB on `/nfs/research`, rebuilt in 36 minutes by `joint-blocks`; it is kept until David says otherwise.
+**David's direction at Checkpoint 2 (2026-12-18).**
+
+- **Layer 2 is a lasso.** No elastic-net mix beat it, and the mixes approach it only as their lasso share
+  approaches one. The elastic net is closed.
+- **The joint group lasso is parked**, to be reconsidered later if at all: the two-layer head is the easier
+  model to read and to work with, and the single joint fit read lower. A ridge term inside its blocks and a
+  presence/absence group lasso are not being run.
+- **The six-gene refit is a sufficiency check, not a way to screen genes** (David). Two limits on it, both
+  mine: it left out *parC*, although *parC* is an ARDaP gene, ranks 13 of the lasso's 97 and is kept at
+  every C₁ from 0.0001 to 0.1 (the reason was the three-gene arm, which gained nothing from it); and no
+  refit left out any one of the six, so the run does not say that all six are needed.
+
+**Two reads made for the next design** (2026-12-18, both from existing artifacts, no new fit):
+
+- **The all-gene lasso's own path at C₁ = 0.001**
+  (`lasso_allgenes_layered_gene_head_path_ciprofloxacin.csv`), as genes kept → validate / holdout /
+  `test_thinned`: 1 → 0.8654 / 0.8457 / 0.8309; 2 → 0.8845 / 0.8638 / 0.8491; 5 → 0.9051 / 0.8903 / 0.8777;
+  6 → 0.9200 / 0.9071 / 0.8966; 21 → 0.9264 / 0.9133 / 0.9019; 97 (chosen) → 0.9286 / 0.9164 / 0.9046;
+  293 → 0.9242 / 0.9136 / 0.8981. The path has 4 strengths per factor of ten, so it jumps from 6 to 21 to
+  97 genes; which genes sit at the 6- and 21-gene points has not been read.
+- **Sequence types among the k6 train genomes** (`splits/ciprofloxacin_split.csv`, column `st_key`, md5
+  `648b8ce6…`): 2,429 genomes, 60.9 % resistant, in 598 typed STs plus 143 untyped genomes. 403 STs hold one
+  genome; 40 hold at least 10 (1,395 genomes) and 8 hold at least 50 (720 genomes); the largest is ST235
+  with 183. Of the 40 STs with at least 10 genomes, 39 hold both resistant and susceptible genomes and one
+  is all resistant. A half of train drawn by keeping each ST whole with probability one half (each untyped
+  genome its own unit, 741 units) holds 1,214 genomes with a standard deviation of 154.
+
+**Next — under discussion with David, not agreed and not started.** (1) A finer layer-2 lasso path over all
+14,007 genes that writes the order in which genes enter. (2) Stability selection of the layer-2 lasso: the
+lasso refitted on many resamples of train and each gene's selection frequency reported. David's proposal is
+to resample whole STs, not random halves, so that a gene that only marks a lineage is not selected when its
+lineage is out; it favours genes that act across PsA and disfavours one confined to a single lineage. Open:
+all 14,007 genes in every refit or only the 97; how a gene counts as selected; and whether layer 1's
+cross-fitting folds, which are random and so let a genome be scored by heads that saw its own ST, should
+also be grouped by ST. Further out: a lower prevalence floor (Addendum A); other drugs and cohorts
+(Addendum C). The block store is 107 GB on `/nfs/research`, rebuilt in 36 minutes by `joint-blocks`; it is
+kept until David says otherwise.
 
 **Concatenation does not beat the pooled mean — the gyrA + gyrB gain is fully additive.** Four arms, each
 selecting its L2 penalty on **validate** from `0.001 … 100` so that width and penalty are not confounded
@@ -8964,6 +8998,7 @@ directory was consolidated. Several of these existed nowhere else.
 |---|---|
 | 2026-12-17 | **Gene-subset arm: no further seeds of the pooled-mean fine-tunes; the second-stage (stacked) estimator is the line of work.** David: *"I do not think we need more seeds … The second-stage estimator is clearly what we need to work on. So, yes, we will run the above."* The estimator's own choices (what stage two is trained on, its penalty) are not yet agreed — §3.11. |
 | 2026-12-17 | **Two-layer gene head: the estimator's choices, agreed with David.** Layer 1 ridge, one head per Nuna node, cross-fitted on train; layer 2 on raw logits, fitted on train, **ridge first, then lasso as a second sub-phase**, elastic net only if they disagree. Layer-1 C fixed at 0.01 for the initial run, then swept (0.001, 0.1, 1) **before the model is judged**; both strengths chosen on validate. Nodes: **train** prevalence above 1 % (David: *"I wouldn't bother with 7,729. I would do all, but limit to nodes with 1% in first instance"*), the floor being for cross-fitting, not memory. Joint model afterwards: **gene-level penalty only** (group lasso). Penalties are written *ridge* and *lasso*, and the levels are *layers*, not stages (David). Design: `apps/pa/gene_subset_prediction_methods.md` §14. |
+| 2026-12-18 | **Two-layer gene head: layer 2 is a lasso, and the joint group lasso is parked** (David, at Checkpoint 2). No elastic-net mix beat the lasso at layer 2, so the elastic net is closed. The joint group lasso over 14,007 genes read below the two-layer lasso and is harder to interpret; a ridge term inside its blocks and a presence/absence group lasso are **not** being run. The two-layer head is the model the causal investigation works from. Figures in §3.11. |
 | 2026-12-17 | **"Synergism" is the word for the within-class dependence component of a two-gene gain** (Hamilton 1987; the same quantity as enhancement), and *gyrA* – *gyrB* synergism for ciprofloxacin is a finding of record: +0.0217 of +0.0405 on the ESM holdout, by a within-class permutation null. David: *"It is used in the maths literature and fits with how biologists think of it."* It is measured as synergism of predictors; whether the mutations' effects are synergistic or substitute for each other is open and parked — §3.11. |
 | 2026-12-16 | **The thinned-cohort training programme is cut to MIC interval only, k 6 only, and arm ii is banded at odds 2.** David: *"We can't run null, k 4 and k 6. It is too much on the GPU."* · *"Agree, arm ii (PsA + Acinetobacter) should be balanced at odd 2 as well."* · *"focus on one of binary or mic models. Lets do the mic. And do k 6. And consider just doing two drugs first, rather than 4."* The binary arm is not trained on the thinned cohorts; k 4 and the unthinned null are not trained. **The cost is that nothing separates thinning from cross-species *within* the cross-species cohort** — the dropped null was the only arm that could. The ladder that remains is PsA unthinned → PsA k 6 → Pseudomonadales k 6 banded → full k 6 banded, all scored on the same 1,507-genome PsA holdout, and it measures cross-species gain under thinning. Arm ii is banded because as built its species-only AUROC reached 0.683 on meropenem, past the 0.66 David set when he rejected the band of 3. Costed in §3.11: **428 GPU-h central for four drugs, 896 at the 40-epoch ceiling**; mero + cipro 244 / 512. Which two drugs is open. |
 | 2026-12-15 | **Cross-species balancing is a band on the resistance ODDS of width 2, not on the rate.** With the reference's odds `o`, a species is left alone while its own odds lie in `[o/2, o*2]`, and one outside is thinned only as far as the nearer edge; the reference is never thinned. The strict 2026-11-25 rule is `band = 1`. David: *"it should be 2:1 odds ratio, not strict ratio… the model can only get to auroc of 0.66 on any one species… it will do better actually focussing on causes. So the gain of a large number of samples is worth it."* **Odds, not rates, because a band of rates saturates** — at a reference rate above 1/3, `p * 2 ≥ 1` has no ceiling and not one resistant genome is ever dropped. **Width 2, not 3**: 3 adds +11 % more rows but carries species-only AUROC to 0.677 on ceftazidime, past the 0.66 David set as the most species identity may be worth; 2 holds every cell at 0.571–0.635. David, confirming: *"The extra data is small and the extra to auroc is large."* `--rate-band` is kept in the code for reproducibility only. |
