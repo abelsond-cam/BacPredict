@@ -124,7 +124,29 @@ SUBSET_CPUS=${SUBSET_CPUS:-8}
 
 # The two-layer gene head. One score matrix per layer-1 strength; the first value is the initial run's,
 # and it is the one the gate reads because it is the strength the two-gene fit of record used.
-LAYERED_OUT=${PA_LAYERED_OUT:-$SUBSET_OUT/layered_gene_head}
+# Which per-protein store fills each gene's slot. One knob sets the store, the dirs AND the output
+# directory together: a Bacformer run must not be able to overwrite the ESM matrices of record, and it
+# cannot, because the variant that chooses the store is the variant that names the directory. `esm` keeps
+# every existing path byte-identical.
+EMBEDDING_VARIANT=${PA_EMBEDDING_VARIANT:-esm}
+BACFORMER=${PA_BACFORMER_DIR:-$ROOT/processed/bacformer_frozen_with_pseudogenes}
+case $EMBEDDING_VARIANT in
+    esm)           STORE_KIND=esm;       STORE_DIR=$ESM;       EXTRA_FLAGS=""; VARIANT_SUFFIX="" ;;
+    bacformer)     STORE_KIND=bacformer; STORE_DIR=$BACFORMER; EXTRA_FLAGS=""; VARIANT_SUFFIX="_bacformer" ;;
+    esm_bacformer) STORE_KIND=esm;       STORE_DIR=$ESM
+                   EXTRA_FLAGS="--extra-store '$BACFORMER:bacformer'"; VARIANT_SUFFIX="_esm_bacformer" ;;
+    *) echo "PA_EMBEDDING_VARIANT must be esm, bacformer or esm_bacformer, not '$EMBEDDING_VARIANT'" >&2
+       exit 2 ;;
+esac
+LAYERED_OUT=${PA_LAYERED_OUT:-$SUBSET_OUT/layered_gene_head$VARIANT_SUFFIX}
+# The concatenated arm's node matrices are twice as wide, so a batch of 500 is twice the memory and the
+# fits take longer: half the batch, and more wall. Both stay overridable.
+if [[ $EMBEDDING_VARIANT == esm_bacformer ]]; then
+    LAYER1_BATCH=${PA_LAYER1_BATCH:-250}
+    LAYER1_TIME=${LAYER1_TIME:-06:00:00}
+else
+    LAYER1_BATCH=${PA_LAYER1_BATCH:-500}
+fi
 LAYER1_C=${PA_LAYER1_C:-0.01 0.001 0.1 1}
 # The floor is measured on TRAIN only. 1 % leaves at least 25 train carriers, about 20 in each fold's fit.
 LAYER1_MIN_PREVALENCE=${PA_LAYER1_MIN_PREVALENCE:-0.01}
@@ -458,16 +480,17 @@ stage_layer1_scores() {
             continue
         fi
         jid=$(sbatch --parsable "${CPU_FLAGS[@]}" \
-            --job-name="pa-layer1-c$c" --time="$LAYER1_TIME" --mem="$LAYER1_MEM" \
+            --job-name="pa-layer1$VARIANT_SUFFIX-c$c" --time="$LAYER1_TIME" --mem="$LAYER1_MEM" \
             --cpus-per-task="$LAYER1_CPUS" \
-            --output="$LOGS/pa-layer1-c${c}_%J.out" --error="$LOGS/pa-layer1-c${c}_%J.err" \
+            --output="$LOGS/pa-layer1${VARIANT_SUFFIX}-c${c}_%J.out" --error="$LOGS/pa-layer1${VARIANT_SUFFIX}-c${c}_%J.err" \
             --wrap="cd '$ARRAY_REPO' && $ONE_THREAD PYTHONPATH='$ARRAY_REPO/src' '$PY' -m \
                 bacpredict.engine.segment_amr_lr.write_per_node_cross_fit_scores \
-                --split-table '$SPLIT_TABLE' --nuna-assignments '$NUNA' --embed-dir '$ESM' --store-kind esm \
+                --split-table '$SPLIT_TABLE' --nuna-assignments '$NUNA' --embed-dir '$STORE_DIR' \
+                --store-kind '$STORE_KIND' $EXTRA_FLAGS \
                 --store-dtype float32 --out-dir '$LAYERED_OUT' --drug '$DRUG' --c '$c' \
                 --min-prevalence '$LAYER1_MIN_PREVALENCE' --n-folds 5 --seed 1 \
-                --segment-batch-size 500 --n-jobs '$LAYER1_CPUS'")
-        resource_line "$jid" "pa-layer1-c$c" "$LAYER1_MEM" "$LAYER1_CPUS" "$LAYER1_TIME"
+                --segment-batch-size '$LAYER1_BATCH' --n-jobs '$LAYER1_CPUS'")
+        resource_line "$jid" "pa-layer1$VARIANT_SUFFIX-c$c" "$LAYER1_MEM" "$LAYER1_CPUS" "$LAYER1_TIME"
     done
     # mem/wall: the 10 %-floor screen on this cohort (7,729 nodes, 3,822 genomes read, 16 cores) peaked at
     # 69.7 GiB and took 24 min for 16 batches of 500 nodes. This is 29 batches over 4,545 genomes.
@@ -786,16 +809,17 @@ stage_fine_chain() {
             continue
         fi
         jid=$(sbatch --parsable "${CPU_FLAGS[@]}" \
-            --job-name="pa-l1-$DRUG-c$c" --time="$LAYER1_TIME" --mem="$LAYER1_MEM" \
+            --job-name="pa-l1$VARIANT_SUFFIX-$DRUG-c$c" --time="$LAYER1_TIME" --mem="$LAYER1_MEM" \
             --cpus-per-task="$LAYER1_CPUS" \
-            --output="$LOGS/pa-l1-${DRUG}-c${c}_%J.out" --error="$LOGS/pa-l1-${DRUG}-c${c}_%J.err" \
+            --output="$LOGS/pa-l1${VARIANT_SUFFIX}-${DRUG}-c${c}_%J.out" --error="$LOGS/pa-l1${VARIANT_SUFFIX}-${DRUG}-c${c}_%J.err" \
             --wrap="cd '$ARRAY_REPO' && $ONE_THREAD PYTHONPATH='$ARRAY_REPO/src' '$PY' -m \
                 bacpredict.engine.segment_amr_lr.write_per_node_cross_fit_scores \
-                --split-table '$SPLIT_TABLE' --nuna-assignments '$NUNA' --embed-dir '$ESM' --store-kind esm \
+                --split-table '$SPLIT_TABLE' --nuna-assignments '$NUNA' --embed-dir '$STORE_DIR' \
+                --store-kind '$STORE_KIND' $EXTRA_FLAGS \
                 --store-dtype float32 --out-dir '$LAYERED_OUT' --drug '$DRUG' --c '$c' \
                 --min-prevalence '$LAYER1_MIN_PREVALENCE' --n-folds 5 --seed 1 \
-                --segment-batch-size 500 --n-jobs '$LAYER1_CPUS'")
-        resource_line "$jid" "pa-l1-$DRUG-c$c" "$LAYER1_MEM" "$LAYER1_CPUS" "$LAYER1_TIME"
+                --segment-batch-size '$LAYER1_BATCH' --n-jobs '$LAYER1_CPUS'")
+        resource_line "$jid" "pa-l1$VARIANT_SUFFIX-$DRUG-c$c" "$LAYER1_MEM" "$LAYER1_CPUS" "$LAYER1_TIME"
         after+=("$jid")
     done
     DEPENDENCY=()

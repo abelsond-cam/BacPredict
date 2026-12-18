@@ -584,6 +584,17 @@ class NunaNodeLocator:
     embed_dir: Path
     assignments: NunaAssignments
     store_kind: str = "esm"  # esm | bacformer | baclm
+    #: Further ``(embed_dir, store_kind)`` stores whose rows are concatenated onto ``embed_dir``'s, in
+    #: order, so one node's vector becomes the genes's vector in every store laid end to end — ESM's 960
+    #: then frozen Bacformer's 960, say. Every store indexes the same flat protein order, so row *i* is
+    #: the same protein in each; a genome any one of them misaligns on is skipped whole, exactly as a
+    #: single misaligned store is, because a half-width vector would be silently wrong rather than absent.
+    extra_stores: tuple[tuple[Path, str], ...] = ()
+
+    @property
+    def store_kinds(self) -> tuple[str, ...]:
+        """Every store's kind, in the order their columns appear in a node's vector."""
+        return (self.store_kind, *(kind for _, kind in self.extra_stores))
 
     def records(self, sample_id: str) -> GenomeRecords | None:
         """``(node_id, vector)`` for every protein of the genome, or ``None`` if unreadable.
@@ -599,6 +610,12 @@ class NunaNodeLocator:
                                   n_expected=len(node_ids))
         if emb is None:
             return None
+        for extra_dir, extra_kind in self.extra_stores:
+            extra = read_embedding_rows(sid, Path(extra_dir), store_kind=extra_kind,
+                                        n_expected=len(node_ids))
+            if extra is None:
+                return None
+            emb = np.hstack((emb, extra))
         return sid, [(str(node), emb[i]) for i, node in enumerate(node_ids)]
 
     def discover_ids(self, sample_id: str) -> list[str] | None:

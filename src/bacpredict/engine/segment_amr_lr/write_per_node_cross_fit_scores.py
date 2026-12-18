@@ -46,7 +46,7 @@ from joblib import Parallel, delayed
 
 from bacpredict.engine.embedding.nuna_assignments import load_nuna_assignments
 from bacpredict.engine.embedding.segment_embedding_extractor import collect_core_subset, sweep_core_prevalence
-from bacpredict.engine.embedding.segment_locator import NunaNodeLocator
+from bacpredict.engine.embedding.segment_locator import EMBEDDING_STORES, NunaNodeLocator
 from bacpredict.engine.segment_amr_lr.fit_lr import LOGREG_KW, cross_fit_segment_logits, zero_imputed_matrix
 from bacpredict.engine.segment_amr_lr.node_set_mean_lr import _git_sha, _md5
 from bacpredict.engine.segment_amr_lr.st_resampling import unit_of_genome
@@ -90,6 +90,7 @@ def sweep_train_band(
     min_prevalence: float,
     max_prevalence: float = 1.0,
     store_kind: str = "esm",
+    extra_stores: tuple[tuple[Path, str], ...] = (),
     species: str | None = None,
     nodes: list[int] | None = None,
 ) -> SweptBand:
@@ -113,7 +114,8 @@ def sweep_train_band(
     sweep_ids = [*train_ids, *scored_ids]
 
     assignments = load_nuna_assignments(nuna_assignments, genomes=sweep_ids)
-    locator = NunaNodeLocator(embed_dir=Path(embed_dir), assignments=assignments, store_kind=store_kind)
+    locator = NunaNodeLocator(embed_dir=Path(embed_dir), assignments=assignments, store_kind=store_kind,
+                              extra_stores=tuple(extra_stores))
     core, prevalence = sweep_core_prevalence(
         locator, sweep_ids, eval_ids=set(scored_ids), min_prevalence=min_prevalence,
         max_prevalence=max_prevalence, id_column="node_id",
@@ -170,6 +172,7 @@ def run(
     seed: int,
     max_prevalence: float = 1.0,
     store_kind: str = "esm",
+    extra_stores: tuple[tuple[Path, str], ...] = (),
     store_dtype: str = "float32",
     segment_batch_size: int = 500,
     n_jobs: int = 1,
@@ -195,6 +198,10 @@ def run(
         Cross-fit folds and the fold-assignment seed.
     store_kind, store_dtype
         Which per-protein store the vectors come from, and the precision they are held at.
+    extra_stores
+        Further ``(embed_dir, store_kind)`` stores concatenated onto the first, so a node's vector is
+        the gene's vector in every store end to end. ``(..., "bacformer")`` beside an ESM ``embed_dir``
+        is the 1,920-column ESM-plus-Bacformer arm. A genome any store misaligns on is skipped whole.
     segment_batch_size
         Nodes materialised at once: one scan of the genomes per batch, only that batch's matrices held.
     n_jobs
@@ -236,8 +243,8 @@ def run(
 
     band = sweep_train_band(
         split_table=split_table, nuna_assignments=nuna_assignments, embed_dir=embed_dir,
-        min_prevalence=min_prevalence, max_prevalence=max_prevalence, store_kind=store_kind, species=species,
-        nodes=nodes,
+        min_prevalence=min_prevalence, max_prevalence=max_prevalence, store_kind=store_kind,
+        extra_stores=tuple(extra_stores), species=species, nodes=nodes,
     )
     label_map, split_of, sweep_ids, locator = band.label_map, band.split_of, band.sweep_ids, band.locator
     core_sorted, carriers = band.nodes, band.carriers
@@ -273,9 +280,16 @@ def run(
     fold_groups: np.ndarray | None = None
     columns: dict[str, np.ndarray] = {}
     n_fits = n_capped = 0
+    embedding_width = 0
     for bi in range(n_batches):
         subset = set(core_sorted[bi * segment_batch_size : (bi + 1) * segment_batch_size])
         matrices, batch_read_ids = collect_core_subset(locator, sweep_ids, subset, store_dtype=store_dtype)
+        for _ids, _x in matrices.values():  # the stores' widths laid end to end; the same in every batch
+            width = int(np.asarray(_x).shape[1])
+            if embedding_width and width != embedding_width:
+                raise RuntimeError(f"a node's vector is {width} wide, not {embedding_width}: the stores "
+                                   "disagree on width, so a column means a different thing per node")
+            embedding_width = width
         if not read_ids:  # identical across batches: every readable swept genome, in sweep order
             read_ids = batch_read_ids
             is_fit = np.array([split_of[s] == "train" for s in read_ids], dtype=bool)
@@ -329,6 +343,12 @@ def run(
         "nuna": band.nuna_summary,
         "embed_dir": str(embed_dir),
         "store_kind": store_kind,
+        # Every store's kind in column order, and the width they come to. One element is the plain arm;
+        # ["esm", "bacformer"] at 1,920 columns is the concatenated arm. A reader that compares two
+        # matrices must compare these, not just the drug and C: they are what makes the arms different.
+        "store_kinds": list(locator.store_kinds),
+        "extra_stores": [[str(d), k] for d, k in extra_stores],
+        "embedding_width": int(embedding_width),
         "store_dtype": store_dtype,
         "c": c,
         "head": f"StandardScaler + LogisticRegression(ridge, {LOGREG_KW['solver']}, "
@@ -378,6 +398,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--n-folds", type=int, required=True)
     p.add_argument("--seed", type=int, required=True)
     p.add_argument("--store-kind", choices=["esm", "baclm", "bacformer"], default="esm")
+    p.add_argument("--extra-store", action="append", default=[], metavar="DIR:KIND",
+                   help="Another per-protein store whose columns are concatenated onto --embed-dir's, "
+                        "repeatable and applied in order: '/path/to/bacformer_frozen:bacformer' beside an "
+                        "ESM --embed-dir gives the 1,920-column arm. Every store must index the same flat "
+                        "protein order; a genome any of them misaligns on is skipped whole.")
     p.add_argument("--store-dtype", default="float32")
     p.add_argument("--segment-batch-size", type=int, default=500)
     p.add_argument("--n-jobs", type=int, default=1)
@@ -397,11 +422,18 @@ def main() -> None:
     """CLI entry point."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     args = build_parser().parse_args()
+    extra_stores = []
+    for spec in args.extra_store:
+        directory, _, kind = spec.rpartition(":")
+        if not directory or kind not in EMBEDDING_STORES:
+            raise SystemExit(f"--extra-store {spec!r} is not DIR:KIND with KIND in "
+                             f"{sorted(EMBEDDING_STORES)}")
+        extra_stores.append((Path(directory), kind))
     run(
         split_table=args.split_table, nuna_assignments=args.nuna_assignments, embed_dir=args.embed_dir,
         out_dir=args.out_dir, drug=args.drug, c=args.c, min_prevalence=args.min_prevalence,
         max_prevalence=args.max_prevalence, n_folds=args.n_folds, seed=args.seed, store_kind=args.store_kind,
-        store_dtype=args.store_dtype, segment_batch_size=args.segment_batch_size, n_jobs=args.n_jobs,
+        extra_stores=tuple(extra_stores), store_dtype=args.store_dtype, segment_batch_size=args.segment_batch_size, n_jobs=args.n_jobs,
         species=args.species, nodes=args.nodes or None,
         fit_ids=(args.fit_ids_file.read_text().split() if args.fit_ids_file else None),
         fold_group_column=args.fold_group_column, tag=args.tag,
