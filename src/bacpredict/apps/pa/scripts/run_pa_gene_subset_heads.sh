@@ -592,8 +592,10 @@ submit_layer2_arm() {  # submit_layer2_arm <arm> <penalty> <selector and other f
 
 submit_layer2_on() {  # submit_layer2_on <arm> <score matrix> <extra flags...>
     local arm=$1 matrix=$2; shift 2
-    local jid flags
-    flags=$(printf '%q ' "$@")
+    local jid flags=""
+    # printf applies its format once even with no arguments, so an empty "$@" would yield a quoted empty
+    # string -- which --cross-check-solvers, taking nargs="*", then swallows as its value.
+    (( $# > 0 )) && flags=$(printf '%q ' "$@")
     jid=$(sbatch --parsable "${CPU_FLAGS[@]}" \
         --job-name="pa-stab-$arm" --time="$FINE_TIME" --mem="$FINE_MEM" --cpus-per-task=2 \
         --output="$LOGS/pa-stab-${arm}_%J.out" --error="$LOGS/pa-stab-${arm}_%J.err" \
