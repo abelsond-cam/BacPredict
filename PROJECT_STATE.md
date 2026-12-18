@@ -8472,12 +8472,39 @@ conclusion about mechanism):
 with `c1_chosen` and `kept`; names are BacAtlas locus display names and PAO1 PA numbers joined in session
 from `results/IG_attribution/psa/annotation/{pa9k_locus_names,pao1_stover_node_pa_numbers}.csv`):
 
-- **Top 20 by |weight| × sd, in order:** *gyrA* (PA3168), *oprD* (PA0958), *gyrB* (PA0004), *mexR* (PA0424),
-  an IS6100 transposase (node 6262), *nalD* (PA3574), *mnmG* (PA5565, negative weight), *mexZ* (PA2020),
-  *msr(E)* (node 12578), node 14531, *polA* (PA5493, negative), *ndk* (PA3807, negative), *parC* (PA4964),
-  *bla*OXA-4 (node 12215), *ampD* (PA4522), PA0267 (negative), PA0850, node 11327, node 10712, *qnrVC1*
-  (node 10255). Nodes 14531, 11327 and 10712 carry a Bakta symbol whose product reads "hypothetical" or
-  unrelated, so they are named by number.
+- **Top 20 by |weight| × sd, with effect sizes** (C₁ = 0.001, C₂ = 0.0686; `weight` is layer 2's
+  coefficient on that gene's layer-1 logit, `sd` that logit's standard deviation over train, and the odds
+  ratio is `exp(weight × sd)` — the change in the odds of resistance per standard deviation of the gene's
+  own score, every other gene held). `solo` is the gene's own train out-of-fold AUROC; `prev` its gene
+  prevalence in train. `fine` is its rank in Run A's 48-gene fit, which keeps all twenty.
+
+  | # | node | gene | PA | weight | sd | \|w\|×sd | OR / sd | solo | prev | fine |
+  |--:|--:|---|---|--:|--:|--:|--:|--:|--:|--:|
+  | 1 | 1762 | *gyrA* | PA3168 | +0.965 | 1.966 | 1.897 | **6.67** | 0.835 | 99.7 % | 1 |
+  | 2 | 5396 | *oprD* | PA0958 | +0.546 | 0.829 | 0.453 | 1.57 | 0.712 | 76.0 % | 2 |
+  | 3 | 3116 | *gyrB* | PA0004 | +1.045 | 0.402 | 0.420 | 1.52 | 0.554 | 99.5 % | 3 |
+  | 4 | 3578 | *mexR* | PA0424 | +0.539 | 0.514 | 0.277 | 1.32 | 0.605 | 99.2 % | 5 |
+  | 5 | 6262 | IS6100 transposase | — | +0.224 | 1.139 | 0.255 | 1.29 | 0.641 | 21.0 % | 4 |
+  | 6 | 5234 | *nalD* | PA3574 | +0.178 | 1.008 | 0.180 | 1.20 | 0.606 | 95.4 % | 7 |
+  | 7 | 643 | *mnmG* / *gidA* | PA5565 | **−0.274** | 0.619 | 0.169 | 0.844 | 0.575 | 100 % | 6 |
+  | 8 | 5315 | *mexZ* | PA2020 | +0.161 | 0.799 | 0.129 | 1.14 | 0.692 | 90.3 % | 8 |
+  | 9 | 12578 | *msr(E)* | — | +0.189 | 0.630 | 0.119 | 1.13 | 0.509 | 1.4 % | 10 |
+  | 10 | 14531 | hypothetical | — | +0.303 | 0.342 | 0.104 | 1.11 | 0.507 | 1.1 % | 11 |
+  | 11 | 354 | *polA* | PA5493 | **−0.109** | 0.888 | 0.096 | 0.908 | 0.658 | 99.9 % | 9 |
+  | 12 | 370 | *ndk* | PA3807 | **−0.220** | 0.354 | 0.078 | 0.925 | 0.489 | 100 % | 16 |
+  | 13 | 2204 | *parC* | PA4964 | +0.044 | 1.540 | 0.067 | 1.07 | 0.736 | 99.6 % | 13 |
+  | 14 | 12215 | *bla*OXA-4 | — | +0.089 | 0.742 | 0.066 | 1.07 | 0.515 | 2.1 % | 18 |
+  | 15 | 5006 | *ampD* | PA4522 | +0.101 | 0.639 | 0.065 | 1.07 | 0.668 | 96.2 % | 12 |
+  | 16 | 2915 | HDOD domain | PA0267 | **−0.114** | 0.562 | 0.064 | 0.938 | 0.583 | 99.3 % | 21 |
+  | 17 | 244 | cytochrome oxidase I | PA0850 | +0.076 | 0.836 | 0.063 | 1.07 | 0.533 | 99.9 % | 20 |
+  | 18 | 11327 | hypothetical | — | +0.205 | 0.306 | 0.062 | 1.06 | 0.515 | 2.9 % | 27 |
+  | 19 | 10712 | PH-domain protein | — | +0.127 | 0.477 | 0.060 | 1.06 | 0.515 | 2.6 % | 25 |
+  | 20 | 10255 | *qnrVC1* | — | +0.134 | 0.450 | 0.060 | 1.06 | 0.518 | 2.8 % | 26 |
+
+  Nodes 14531, 11327 and 10712 carry a Bakta symbol whose product reads "hypothetical" or unrelated, so
+  they are named by product. ⚠ **These are not inferential quantities.** They are a penalised fit's
+  coefficients at one chosen C₂: shrunk towards zero, with no standard error, and among correlated genes
+  the lasso keeps one and zeroes its partner, so an absent gene is not a gene without an effect.
 - **Shape of the list:** 58 positive and 39 negative weights; the top 1, 3, 10 and 30 genes hold 31 %, 46 %,
   66 % and 86 % of the summed |weight| × sd; 71 genes are in at least 95 % of train genomes and 14 in under
   5 %; 76 have a PAO1 PA number. Only 8 are among `pool_top100`, and 44 have a solo train out-of-fold AUROC
