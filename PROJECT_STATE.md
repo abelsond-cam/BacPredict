@@ -9047,6 +9047,35 @@ through `load_splits`: train 1,403–2,627, holdout 789–1,507, `test_thinned` 
 train resistance 25.6 % (amikacin) to 62.1 % (imipenem). The C₁ grid brackets the 0.001 ciprofloxacin
 chose from six values; a drug that chooses an end of it needs the grid extended, per the plan's guard.
 
+**The other PsA drugs recover their own mechanisms, and the regulator rather than the pump**
+(`lasso_allgenes_fine_layered_gene_head_weights_<drug>.csv` in `layered_gene_head/`; names joined in
+session from `results/IG_attribution/psa/annotation/`, expectations checked against
+`ardap/db_8f113a9/ardap_hit_tags.parquet` restricted to each drug's own k6 train split).
+
+- **Ceftazidime is final** (C₁ = 0.01, interior to the grid; 199 genes, holdout 0.8826). Its top four are
+  ***ampD* (PA4522), *dacB* (PA3047), *bla*VIM-2 and *ampR* (PA4109)** — the whole AmpC-derepression
+  pathway, in order, with a metallo-β-lactamase among them; *bla*IMP-45 is 6th. **It zeroes *ampC* itself**
+  (PA4110, solo AUROC 0.584) and keeps its three regulators.
+- **Meropenem and tobramycin are provisional** — both chose C₁ at the bottom of the first grid and are
+  being refitted (§ in flight). Meropenem's current fit puts ***oprD* first at OR 2.95 per sd**, then
+  *bla*VIM-2, *nalD*, *mexR*, *bla*KPC-2, with *bla*NDM-1 14th and *ftsI* (PBP3, the drug's target) 10th.
+  Tobramycin's keeps *fusA1* 4th and *aac(6')-Ib* 8th but puts **gyrA first**, and all but excludes
+  *mexZ* (rank 103 of 105, weight +0.004) with *mexX* and *mexY* zeroed — the clearest miss of the three.
+- **The model prefers regulators to structural genes, consistently.** Meropenem keeps *nalD* and *mexR*
+  and zeroes *mexA* and *mexB*; ceftazidime keeps *ampD*, *ampR* and *dacB* and zeroes *ampC*. ARDaP lists
+  the structural genes. The reading that fits: a pump or a β-lactamase is near-invariant in sequence, so
+  its embedding carries nothing, while the repressor's loss-of-function variation is exactly what an ESM
+  embedding sees.
+- **One result discriminates between a drug-specific model and a generic MDR axis.** *mexR* and *nalD* are
+  3rd and 4th for meropenem and **both zeroed for ceftazidime** — MexAB-OprM effluxes the carbapenem and
+  matters far less for the cephalosporin. A model reading only an MDR axis could not do that.
+- **And one shows the co-resistance confound plainly.** *bla*VIM-2 is in all three drugs' top six, *gyrA*
+  is 1st for tobramycin and 7th for ceftazidime, and *intI1* (class 1 integron integrase) is 9th for
+  ceftazidime. These are cassette and clone markers, not mechanisms, and nothing in the fit distinguishes
+  them from mechanisms — which is the case for the parked inference work.
+- ⚠ *fusA1* repeats the *gyrB* pattern in another drug: weight **+1.951**, the largest in any of the three
+  fits, on a spread of 0.196, the smallest. Little variation, and where it varies it decides.
+
 **Parked at David's direction (2026-12-18): a p-value for every node.** The lasso's weights are a
 penalised fit's coefficients — shrunk, without standard errors, and among correlated genes one is kept and
 its partner zeroed — so the gene list cannot be read gene by gene without inference behind it. David wants
