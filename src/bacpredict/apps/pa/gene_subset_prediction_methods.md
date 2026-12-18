@@ -987,9 +987,12 @@ grouped by ST — and its own layer-2 lasso path at C₁ = 0.001.
   (validate 600, holdout 1,393, `test_thinned` 758, ST155 123), which never move.
 - **The resample is a mask over train, not a new split table.** `engine/splits` and every `<drug>_split.csv`
   are untouched, so nothing downstream is invalidated.
-- **Selection frequency:** how often a gene is among the first 10, 20, 30 and 50 to enter. A resample's
-  prevalence floor admits a different node set, so a gene not admitted cannot be selected: the count is
-  reported **over the resamples where the gene was eligible**, with both numerator and denominator.
+- **Selection frequency:** how often a gene is among the first 10, 20, 30 and 50 to enter, out of the ten.
+  **The prevalence floor is measured over all of train, not over each resample's draw** — changed while
+  building, and worth stating: a floor per draw would admit a different gene set each time, so every
+  frequency would need its own eligibility denominator and no two would be comparable. The floor uses
+  gene presence only, never a label, and holding it fixed is what makes "7 of 10" mean one thing. Each
+  resample's layer 1 is still fitted only on its own draw.
 - **Ten, not the hundred first discussed.** A hundred was costed when a resample was layer 2 only. With its
   own layer 1 each resample is ~20 min of CPU, so ten is the honest number and the frequencies are coarse
   (tenths). *My proposal, not yet agreed:* also run 100 layer-2-only resamples on the single existing score

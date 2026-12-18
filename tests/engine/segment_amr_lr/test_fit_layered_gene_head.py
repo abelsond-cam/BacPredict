@@ -440,3 +440,75 @@ def test_every_columns_auroc_at_once_matches_one_at_a_time():
     x[:, 3] = np.round(x[:, 3])  # ties
     want = [roc_auc_score(y, x[:, j]) for j in range(x.shape[1])]
     np.testing.assert_allclose(layer2._column_aurocs(x, y), want, atol=1e-12)
+
+
+# ---------------------------------------------------------------------------------------------------
+# a finer path, and the order of entry
+# ---------------------------------------------------------------------------------------------------
+
+def test_a_finer_path_is_anchored_on_the_same_point_and_spans_the_same_range(tmp_path: Path):
+    cohort = _cohort(tmp_path)
+    design = _design(cohort, _write_matrix(cohort, 0.01))
+    x_tr, y_tr = _train(design)
+    coarse = layer2.penalty_path(x_tr, y_tr, "lasso")
+    fine = layer2.penalty_path(x_tr, y_tr, "lasso", values_per_decade=40)
+    assert fine[0] == pytest.approx(coarse[0]), "both start at the exact all-zero point"
+    assert fine[-1] == pytest.approx(coarse[-1]), "and end at the same weakest penalty"
+    assert len(fine) > 9 * len(coarse), "ten times the values per decade over the same span"
+
+
+def test_a_finer_path_admits_genes_in_smaller_steps(tmp_path: Path):
+    cohort = _cohort(tmp_path, n_noise=60, seed=4)
+    design = _design(cohort, _write_matrix(cohort, 0.01))
+    x_tr, y_tr = _train(design)
+
+    def biggest_jump(values_per_decade: int) -> int:
+        points = layer2.fit_path(x_tr, y_tr, layer2.penalty_path(
+            x_tr, y_tr, "lasso", values_per_decade=values_per_decade), "lasso")
+        kept = np.array([int(np.count_nonzero(q["coef"])) for q in points])
+        return int(np.max(np.diff(kept))) if len(kept) > 1 else 0
+
+    assert biggest_jump(40) <= biggest_jump(4), "finer steps cannot admit more genes at once"
+
+
+def test_entry_order_ranks_the_planted_genes_first(tmp_path: Path):
+    cohort = _cohort(tmp_path, n_noise=40, seed=1)
+    design = _design(cohort, _write_matrix(cohort, 0.01))
+    x_tr, y_tr = _train(design)
+    cs = layer2.penalty_path(x_tr, y_tr, "lasso", values_per_decade=40)
+    points = [{**q, "validate_auroc": 0.5, "n_genes_kept": int(np.count_nonzero(q["coef"]))}
+              for q in layer2.fit_path(x_tr, y_tr, cs, "lasso")]
+    order = layer2.entry_order(points, design.matrix.node_ids[design.columns])
+    assert list(order["entry_rank"]) == list(range(1, len(order) + 1))
+    first_two = set(order.head(2)["node_id"])
+    assert first_two == {STRONG, WEAK}, f"the two planted genes enter first, not {first_two}"
+    assert order.loc[order["node_id"] == STRONG, "entry_rank"].item() == 1, "the stronger one leads"
+    assert (order["entry_c2"].diff().dropna() >= 0).all(), "entry is reported as the penalty weakens"
+
+
+def test_entry_order_marks_a_gene_that_leaves_again():
+    node_ids = np.array([7, 8])
+    # gene 7 enters at the first point and is dropped at the third; gene 8 enters at the second and stays.
+    coefs = [np.array([0.4, 0.0]), np.array([0.5, 0.2]), np.array([0.0, 0.3])]
+    points = [{"coef": c, "c2": 10.0 ** i, "validate_auroc": 0.5 + i / 100,
+               "n_genes_kept": int(np.count_nonzero(c))} for i, c in enumerate(coefs)]
+    order = layer2.entry_order(points, node_ids)
+    assert order.set_index("node_id").loc[7, "left_again_later"]
+    assert not order.set_index("node_id").loc[8, "left_again_later"]
+    assert order.set_index("node_id").loc[8, "n_genes_kept_at_entry"] == 2
+
+
+def test_entry_order_is_empty_when_no_gene_ever_enters():
+    points = [{"coef": np.zeros(3), "c2": 1.0, "validate_auroc": 0.5, "n_genes_kept": 0}]
+    assert layer2.entry_order(points, np.array([1, 2, 3])).empty
+
+
+def test_run_writes_the_entry_order_table(tmp_path: Path):
+    cohort = _cohort(tmp_path)
+    _run(cohort, [_write_matrix(cohort, 0.01)], "lasso", values_per_decade=20)
+    written = cohort["tmp"] / "out" / f"all_lasso_layered_gene_head_entry_order_{DRUG}.csv"
+    assert written.exists()
+    order = pd.read_csv(written)
+    assert {"entry_rank", "node_id", "entry_c2", "c1", "c1_chosen"} <= set(order.columns)
+    assert order["node_id"].is_unique, "one row per gene for a single C1"
+    assert order.head(1)["node_id"].item() == STRONG

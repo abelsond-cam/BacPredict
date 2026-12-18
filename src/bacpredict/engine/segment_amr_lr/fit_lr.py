@@ -25,7 +25,7 @@ import pandas as pd
 from joblib import Parallel, delayed
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score
-from sklearn.model_selection import StratifiedKFold
+from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 from bacpredict.engine.finetune.metrics import compute_full_metrics, youden_threshold
@@ -239,6 +239,7 @@ def cross_fit_segment_logits(
     c: float | None = None,
     n_folds: int,
     seed: int,
+    groups: np.ndarray | None = None,
 ) -> dict | None:
     """Out-of-fold logits for the fit genomes, full-fit logits for the rest — layer 1 of the two-layer head.
 
@@ -262,6 +263,10 @@ def cross_fit_segment_logits(
         Inverse ridge strength. ``None`` keeps the pinned ``LOGREG_KW`` value.
     n_folds, seed
         Cross-fit folds and the fold-assignment seed.
+    groups
+        A label per fit genome, ``[n_fit]``. Given, no group spans two folds, so a genome is never scored
+        by a head that saw another member of its group — the lineage-honest version, used with ``st_key``.
+        ``None`` keeps the stratified-but-ungrouped folds every number of record was fitted with.
 
     Returns
     -------
@@ -278,13 +283,23 @@ def cross_fit_segment_logits(
     if n_pos == 0 or n_pos == len(y_fit):
         return None
     k = min(n_folds, n_pos, len(y_fit) - n_pos)
+    if groups is not None:
+        groups = np.asarray(groups)
+        if len(groups) != len(y_fit):
+            raise ValueError(f"groups has {len(groups)} labels for {len(y_fit)} fit genomes")
+        k = min(k, len(np.unique(groups)))
     if k < 2:
         return None
     kw = {**LOGREG_KW, **({"C": c} if c is not None else {})}
     n_capped = 0
     oof = np.full(len(y_fit), np.nan, dtype=float)
-    skf = StratifiedKFold(n_splits=k, shuffle=True, random_state=seed)
-    for tr_idx, te_idx in skf.split(x_fit, y_fit):
+    if groups is None:
+        splitter = StratifiedKFold(n_splits=k, shuffle=True, random_state=seed).split(x_fit, y_fit)
+    else:
+        splitter = StratifiedGroupKFold(n_splits=k, shuffle=True, random_state=seed).split(x_fit, y_fit, groups)
+    for tr_idx, te_idx in splitter:
+        if len(np.unique(y_fit[tr_idx])) < 2:
+            return None  # grouping can leave a fold single-class; unfittable, as for too few genomes
         scaler = StandardScaler().fit(x_fit[tr_idx])
         clf = LogisticRegression(**kw).fit(scaler.transform(x_fit[tr_idx]), y_fit[tr_idx])
         n_capped += int(clf.n_iter_[0] >= kw["max_iter"])

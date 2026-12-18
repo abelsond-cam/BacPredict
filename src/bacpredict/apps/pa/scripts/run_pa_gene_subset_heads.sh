@@ -50,6 +50,19 @@
 #   joint-fit       GPU: every gene.
 #   joint-collect   One table of the joint arms beside the two-layer arms, and paired bootstraps.
 #
+# Gene stability (methods doc section 15) -- which genes the all-gene lasso keeps for a reason that
+# survives the population structure. All three are the layer-2 lasso over every in-band gene:
+#   entry-order     CPU, Run A: the same lasso at ten times the path density, so genes enter close to
+#                   one at a time and each gene's order of entry is the estimator's own ranking.
+#   st-folds        CPU, Run C: layer 1 again with its cross-fit folds grouped by ST, so no genome is
+#                   scored by a head that saw another member of its lineage; then the same layer 2.
+#   stability-draw  Login node, seconds, Run B: draw the resamples -- each keeps or drops whole STs --
+#                   and write one fit-id list per resample.
+#   stability       CPU, Run B: one chain per resample, its own layer 1 on its own draw then its own
+#                   layer 2. The train genomes a resample did not draw are its zero-shot lineages.
+#   stability-collect  How often each gene is among the first 10, 20, 30 and 50 to enter, over the
+#                   resamples, beside what the single fit of record said about it.
+#
 # ⛔ WHY THIS DRIVER SETS PA_HEADS_OUT, AND WHY THAT MATTERS
 # run_pa_node_linear_heads.sh writes to $PA_HEADS_OUT/<drug>/<store><_imputed_zero>. That path encodes the
 # drug, the store and the absence mode — but NOT the split table. Two cohorts' screens therefore collide at
@@ -124,9 +137,20 @@ LAYER1_MEM=${LAYER1_MEM:-160G}
 LAYER1_CPUS=${LAYER1_CPUS:-16}
 VERIFY_TIME=${VERIFY_TIME:-00:30:00}
 VERIFY_MEM=${VERIFY_MEM:-96G}
+# Gene stability: the order of entry, resamples that drop whole lineages, and ST-grouped folds.
+STABILITY_OUT=${PA_STABILITY_OUT:-$SUBSET_OUT/gene_stability}
+STABILITY_C1=${PA_STABILITY_C1:-0.001}            # the layer-1 strength validate chose for the all-gene lasso
+STABILITY_N=${PA_STABILITY_N:-10}                 # resamples; each needs its own layer 1, so this is the cost
+STABILITY_SEED=${PA_STABILITY_SEED:-0}            # resample i is seeded STABILITY_SEED + i
+STABILITY_KEEP=${PA_STABILITY_KEEP:-0.5}          # how often a lineage is kept, per draw
+STABILITY_UNIT=${PA_STABILITY_UNIT:-st_key}       # one unit is one value of this split-table column
+FINE_PER_DECADE=${PA_FINE_PER_DECADE:-40}         # C2 values per factor of ten, for the order of entry
 LAYER2_TIME=${LAYER2_TIME:-02:00:00}
 LAYER2_MEM=${LAYER2_MEM:-32G}
 LAYER2_CPUS=${LAYER2_CPUS:-4}
+FINE_TIME=${FINE_TIME:-06:00:00}                  # a fine path is ten times the points of the path of record
+FINE_MEM=${FINE_MEM:-32G}
+DEPENDENCY=()                                     # set by a stage that chains layer 2 behind its layer 1
 # Every fit that is compared shares one BLAS thread count: an lbfgs fit's AUROC moves with it.
 ONE_THREAD="OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMBA_NUM_THREADS=1"
 
@@ -405,6 +429,11 @@ PY
 # ------------------------------------------------------------------- the two-layer gene head
 
 layer1_matrix() { echo "$LAYERED_OUT/per_node_cross_fit_logits_${DRUG}_c$1.npz"; }
+# A variant layer 1 at the same strength -- ST-grouped folds, or one resample's draw -- lives beside it
+# under its own tag, in the gene-stability directory so the model of record's files are never touched.
+stability_matrix() { echo "$STABILITY_OUT/per_node_cross_fit_logits_${DRUG}_c${STABILITY_C1}_$1.npz"; }
+masks_file() { echo "$STABILITY_OUT/st_resample_masks_${DRUG}.csv"; }
+fit_ids_file() { echo "$STABILITY_OUT/fit_ids_r$1.txt"; }
 
 stage_layer1_scores() {
     # One job per layer-1 strength. Each cross-fits every node's head on train (five folds, the same folds
@@ -554,6 +583,157 @@ submit_layer2_arm() {  # submit_layer2_arm <arm> <penalty> <selector and other f
             --arm '$arm' --penalty '$penalty' --report-nodes $NAMED_NODES --n-jobs '$LAYER2_CPUS' \
             ${PA_LAYER2_EXTRA:-} $flags")
     resource_line "$jid" "pa-layer2-$arm" "$LAYER2_MEM" "$LAYER2_CPUS" "$LAYER2_TIME"
+}
+
+# --------------------------------------------------------------------------------------------------
+# Gene stability: which of the genes the all-gene lasso keeps does it keep for a reason that survives
+# the population structure. Three runs, all on the layer-2 lasso over every in-band gene.
+# --------------------------------------------------------------------------------------------------
+
+submit_layer2_on() {  # submit_layer2_on <arm> <score matrix> <extra flags...>
+    local arm=$1 matrix=$2; shift 2
+    local jid flags
+    flags=$(printf '%q ' "$@")
+    jid=$(sbatch --parsable "${CPU_FLAGS[@]}" \
+        --job-name="pa-stab-$arm" --time="$FINE_TIME" --mem="$FINE_MEM" --cpus-per-task=2 \
+        --output="$LOGS/pa-stab-${arm}_%J.out" --error="$LOGS/pa-stab-${arm}_%J.err" \
+        "${DEPENDENCY[@]}" \
+        --wrap="cd '$ARRAY_REPO' && $ONE_THREAD PYTHONPATH='$ARRAY_REPO/src' '$PY' -m \
+            bacpredict.engine.segment_amr_lr.fit_layered_gene_head \
+            --scores '$matrix' --split-table '$SPLIT_TABLE' --out-dir '$STABILITY_OUT' --drug '$DRUG' \
+            --arm '$arm' --penalty lasso --all-nodes --report-nodes $NAMED_NODES \
+            --values-per-decade '$FINE_PER_DECADE' --cross-check-solvers liblinear $flags")
+    resource_line "$jid" "pa-stab-$arm" "$FINE_MEM" 2 "$FINE_TIME"
+    LAST_JID=$jid
+}
+
+stage_entry_order() {
+    # Run A. The lasso of record's own ranking: at ten times the path density genes enter close to one at
+    # a time, so the C2 at which each first takes a weight is an order the estimator chose, not a reading
+    # of weights it settled on once every gene was in. No new layer 1.
+    preflight
+    mkdir -p "$STABILITY_OUT"
+    local matrix; matrix=$(layer1_matrix "$STABILITY_C1")
+    [[ -s $matrix ]] || die "no layer-1 matrix at $matrix -- run layer1-scores first"
+    echo "=== Run A: the order of entry, $FINE_PER_DECADE C2 values per decade -> $STABILITY_OUT"
+    DEPENDENCY=()
+    submit_layer2_on "lasso_allgenes_fine" "$matrix"
+    # wall: the path of record is 25 points and took minutes; this is about ten times that.
+}
+
+stage_st_folds() {
+    # Run C. The same model with layer 1's cross-fit folds grouped by ST, so no train genome is scored by
+    # a head that saw another member of its own lineage. Everything else is the run of record.
+    preflight
+    mkdir -p "$STABILITY_OUT"
+    echo "=== Run C: layer 1 at C1=$STABILITY_C1 with folds grouped by $STABILITY_UNIT -> $STABILITY_OUT"
+    local matrix jid; matrix=$(stability_matrix stfolds)
+    if [[ -s $matrix ]]; then
+        echo "    $matrix exists; layer 1 not resubmitted"
+        DEPENDENCY=()
+    else
+        jid=$(sbatch --parsable "${CPU_FLAGS[@]}" \
+            --job-name="pa-stab-l1-stfolds" --time="$LAYER1_TIME" --mem="$LAYER1_MEM" \
+            --cpus-per-task="$LAYER1_CPUS" \
+            --output="$LOGS/pa-stab-l1-stfolds_%J.out" --error="$LOGS/pa-stab-l1-stfolds_%J.err" \
+            --wrap="cd '$ARRAY_REPO' && $ONE_THREAD PYTHONPATH='$ARRAY_REPO/src' '$PY' -m \
+                bacpredict.engine.segment_amr_lr.write_per_node_cross_fit_scores \
+                --split-table '$SPLIT_TABLE' --nuna-assignments '$NUNA' --embed-dir '$ESM' --store-kind esm \
+                --store-dtype float32 --out-dir '$STABILITY_OUT' --drug '$DRUG' --c '$STABILITY_C1' \
+                --min-prevalence '$LAYER1_MIN_PREVALENCE' --n-folds 5 --seed 1 \
+                --fold-group-column '$STABILITY_UNIT' --tag stfolds \
+                --segment-batch-size 500 --n-jobs '$LAYER1_CPUS'")
+        resource_line "$jid" "pa-stab-l1-stfolds" "$LAYER1_MEM" "$LAYER1_CPUS" "$LAYER1_TIME"
+        DEPENDENCY=(--dependency="afterok:$jid")
+    fi
+    submit_layer2_on "lasso_allgenes_stfolds" "$matrix"
+    DEPENDENCY=()
+}
+
+stage_stability_draw() {
+    # Run B, first half. Draw the resamples and write one fit-id list per resample for layer 1 to read.
+    preflight
+    mkdir -p "$STABILITY_OUT"
+    echo "=== Run B: drawing $STABILITY_N resamples of whole $STABILITY_UNIT units -> $(masks_file)"
+    $ONE_THREAD PYTHONPATH="$ARRAY_REPO/src" "$PY" -m bacpredict.engine.segment_amr_lr.st_resampling \
+        --split-table "$SPLIT_TABLE" --out-dir "$STABILITY_OUT" --drug "$DRUG" \
+        --n-resamples "$STABILITY_N" --seed "$STABILITY_SEED" \
+        --keep-probability "$STABILITY_KEEP" --unit-column "$STABILITY_UNIT" || die "the draw failed"
+    local i
+    for ((i = 0; i < STABILITY_N; i++)); do
+        $ONE_THREAD PYTHONPATH="$ARRAY_REPO/src" "$PY" -c "
+import sys
+from bacpredict.engine.segment_amr_lr.st_resampling import read_masks
+fit, _held = read_masks(sys.argv[1], int(sys.argv[2]))
+open(sys.argv[3], 'w').write('\n'.join(fit) + '\n')
+" "$(masks_file)" "$i" "$(fit_ids_file "$i")" || die "could not write $(fit_ids_file "$i")"
+    done
+    echo "    wrote $STABILITY_N fit-id lists; now run: $0 stability"
+    # The draw is seconds of CPU on the login node: it reads one split table and writes small text files.
+}
+
+stage_stability() {
+    # Run B, second half. One chain per resample: its own layer 1 (its draw, ST-grouped folds) then its
+    # own layer-2 lasso over every gene at the fine path density, so the order of entry is comparable.
+    preflight
+    [[ -s $(masks_file) ]] || die "no resample masks at $(masks_file) -- run stability-draw first"
+    echo "=== Run B: $STABILITY_N resamples, each its own layer 1 then layer 2 -> $STABILITY_OUT"
+    local i tag matrix jid
+    for ((i = 0; i < STABILITY_N; i++)); do
+        tag="r$i"
+        matrix=$(stability_matrix "$tag")
+        [[ -s $(fit_ids_file "$i") ]] || die "no fit-id list at $(fit_ids_file "$i")"
+        if [[ -s $matrix ]]; then
+            echo "    resample $i: $matrix exists; layer 1 not resubmitted"
+            DEPENDENCY=()
+        else
+            jid=$(sbatch --parsable "${CPU_FLAGS[@]}" \
+                --job-name="pa-stab-l1-$tag" --time="$LAYER1_TIME" --mem="$LAYER1_MEM" \
+                --cpus-per-task="$LAYER1_CPUS" \
+                --output="$LOGS/pa-stab-l1-${tag}_%J.out" --error="$LOGS/pa-stab-l1-${tag}_%J.err" \
+                --wrap="cd '$ARRAY_REPO' && $ONE_THREAD PYTHONPATH='$ARRAY_REPO/src' '$PY' -m \
+                    bacpredict.engine.segment_amr_lr.write_per_node_cross_fit_scores \
+                    --split-table '$SPLIT_TABLE' --nuna-assignments '$NUNA' --embed-dir '$ESM' \
+                    --store-kind esm --store-dtype float32 --out-dir '$STABILITY_OUT' --drug '$DRUG' \
+                    --c '$STABILITY_C1' --min-prevalence '$LAYER1_MIN_PREVALENCE' --n-folds 5 --seed 1 \
+                    --fit-ids-file '$(fit_ids_file "$i")' --fold-group-column '$STABILITY_UNIT' \
+                    --tag '$tag' --segment-batch-size 500 --n-jobs '$LAYER1_CPUS'")
+            resource_line "$jid" "pa-stab-l1-$tag" "$LAYER1_MEM" "$LAYER1_CPUS" "$LAYER1_TIME"
+            DEPENDENCY=(--dependency="afterok:$jid")
+        fi
+        submit_layer2_on "lasso_allgenes_$tag" "$matrix"
+    done
+    DEPENDENCY=()
+    # mem/wall: a resample fits on about half of train, so its layer 1 is lighter than the 30 min and
+    # 80 GiB of the full run at this strength; the request is left at the full run's, which is safe.
+}
+
+stage_stability_collect() {
+    # How often each gene is among the first 10, 20, 30 and 50 to enter, over the resamples, beside what
+    # the single fit of record said about it.
+    preflight
+    local i entry readout missing
+    entry=(); readout=(); missing=0
+    for ((i = 0; i < STABILITY_N; i++)); do
+        local e="$STABILITY_OUT/lasso_allgenes_r${i}_layered_gene_head_entry_order_${DRUG}.csv"
+        local r="$STABILITY_OUT/lasso_allgenes_r${i}_layered_gene_head_${DRUG}.csv"
+        if [[ -s $e ]]; then
+            entry+=("$i=$e")
+            [[ -s $r ]] && readout+=("$i=$r")
+        else
+            echo "    resample $i has no order of entry yet ($e)"
+            missing=$((missing + 1))
+        fi
+    done
+    (( ${#entry[@]} > 0 )) || die "no resample has finished: nothing to count"
+    (( missing == 0 )) || die "$missing of $STABILITY_N resamples are unfinished; a short count would \
+read as the whole experiment. Wait for them, or set PA_STABILITY_N to what has finished."
+    echo "=== counting ${#entry[@]} resamples -> $STABILITY_OUT"
+    local readout_flag=(); (( ${#readout[@]} > 0 )) && readout_flag=(--readout "${readout[@]}")
+    $ONE_THREAD PYTHONPATH="$ARRAY_REPO/src" "$PY" -m bacpredict.engine.segment_amr_lr.collect_gene_stability \
+        --entry-order "${entry[@]}" "${readout_flag[@]}" \
+        --reference-weights "$LAYERED_OUT/lasso_allgenes_layered_gene_head_weights_${DRUG}.csv" \
+        --out-dir "$STABILITY_OUT" --drug "$DRUG" || die "the count failed"
 }
 
 stage_layer2_fit() {
@@ -849,10 +1029,17 @@ case ${1:-} in
     layer2-elastic-net) stage_layer2_elastic_net ;;
     layer2-refits) stage_layer2_refits ;;
     layer2-collect) stage_layer2_collect ;;
+    entry-order) stage_entry_order ;;
+    st-folds) stage_st_folds ;;
+    stability-draw) stage_stability_draw ;;
+    stability) stage_stability ;;
+    stability-collect) stage_stability_collect ;;
     joint-blocks) stage_joint_blocks ;;
     joint-fit-small) stage_joint_fit_small ;;
     joint-fit) stage_joint_fit ;;
     joint-collect) stage_joint_collect ;;
-    *) echo "usage: $0 {gate|rank|heads|concat|onehot|collect|layer1-scores|layer1-verify|layer2-gate|layer2-fit|layer2-elastic-net|layer2-refits|layer2-collect|joint-blocks|joint-fit-small|joint-fit|joint-collect}" >&2
+    *) echo "usage: $0 {gate|rank|heads|concat|onehot|collect|layer1-scores|layer1-verify|layer2-gate|\
+layer2-fit|layer2-elastic-net|layer2-refits|layer2-collect|joint-blocks|joint-fit-small|joint-fit|\
+joint-collect|entry-order|st-folds|stability-draw|stability|stability-collect}" >&2
        exit 2 ;;
 esac

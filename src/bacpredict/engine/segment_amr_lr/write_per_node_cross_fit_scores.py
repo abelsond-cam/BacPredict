@@ -49,7 +49,8 @@ from bacpredict.engine.embedding.segment_embedding_extractor import collect_core
 from bacpredict.engine.embedding.segment_locator import NunaNodeLocator
 from bacpredict.engine.segment_amr_lr.fit_lr import LOGREG_KW, cross_fit_segment_logits, zero_imputed_matrix
 from bacpredict.engine.segment_amr_lr.node_set_mean_lr import _git_sha, _md5
-from bacpredict.engine.splits.load_splits import load_split_ids, load_splits
+from bacpredict.engine.segment_amr_lr.st_resampling import unit_of_genome
+from bacpredict.engine.splits.load_splits import load_split_annotation, load_split_ids, load_splits
 
 logger = logging.getLogger(__name__)
 
@@ -57,9 +58,14 @@ logger = logging.getLogger(__name__)
 SCORED_SPLITS = ("validate", "holdout", "holdout_st")
 
 
-def scores_path(out_dir: Path, drug: str, c: float) -> Path:
-    """Where the score matrix for one layer-1 penalty is written."""
-    return Path(out_dir) / f"per_node_cross_fit_logits_{drug}_c{c:g}.npz"
+def scores_path(out_dir: Path, drug: str, c: float, tag: str | None = None) -> Path:
+    """Where the score matrix for one layer-1 penalty is written.
+
+    ``tag`` names a variant that is the same cohort at the same ``c`` but a different layer 1 — a
+    resample's fit set, or ST-grouped folds — so it cannot share a file with the run of record.
+    """
+    stem = f"per_node_cross_fit_logits_{drug}_c{c:g}"
+    return Path(out_dir) / f"{stem}_{tag}.npz" if tag else Path(out_dir) / f"{stem}.npz"
 
 
 @dataclass
@@ -137,10 +143,12 @@ def _cross_fit_one_node(
     c: float,
     n_folds: int,
     seed: int,
+    groups: np.ndarray | None = None,
 ) -> tuple[np.ndarray, int, int] | None:
     """One node's logit for every read genome: out-of-fold where fitted, full-fit elsewhere."""
     x = zero_imputed_matrix(present_ids, x_present, read_ids, x_present.shape[1])
-    out = cross_fit_segment_logits(x[is_fit], y_fit, x[~is_fit], c=c, n_folds=n_folds, seed=seed)
+    out = cross_fit_segment_logits(x[is_fit], y_fit, x[~is_fit], c=c, n_folds=n_folds, seed=seed,
+                                   groups=groups)
     if out is None:
         return None
     logit = np.empty(len(read_ids), dtype=np.float32)
@@ -167,6 +175,9 @@ def run(
     n_jobs: int = 1,
     species: str | None = None,
     nodes: list[int] | None = None,
+    fit_ids: list[str] | None = None,
+    fold_group_column: str | None = None,
+    tag: str | None = None,
 ) -> dict:
     """Cross-fit every in-band node's head and write the score matrix.
 
@@ -193,6 +204,18 @@ def run(
     nodes
         Fit exactly these nodes instead of the band (a small run or a test); they must still be carried
         single-copy by some train genome.
+    fit_ids
+        Fit on exactly these train genomes instead of all of them — one resample's draw. Must be a subset
+        of train. The train genomes left out are fitted on by nothing and scored by the full-fit head, as
+        the read-outs are, and are written with the split name ``train_heldout``: that resample's
+        zero-shot lineages. The prevalence band is still measured over **all** of train, so every
+        resample admits the same nodes and their selection frequencies are comparable.
+    fold_group_column
+        A column of the split table, ``st_key`` above all. Given, no value of it spans two cross-fit
+        folds, so no genome is scored by a head that saw another member of its lineage; an untyped
+        genome is a group of its own. ``None`` keeps the ungrouped folds of the run of record.
+    tag
+        Names the output file where this is a variant of the run of record at the same ``c``.
 
     Returns
     -------
@@ -200,7 +223,7 @@ def run(
         The manifest, also written beside the matrix.
     """
     out_dir = Path(out_dir)
-    dest = scores_path(out_dir, drug, c)
+    dest = scores_path(out_dir, drug, c, tag)
     manifest_path = dest.with_suffix(".manifest.json")
     split_md5 = _md5(Path(split_table))
     if manifest_path.exists():
@@ -218,13 +241,36 @@ def run(
     )
     label_map, split_of, sweep_ids, locator = band.label_map, band.split_of, band.sweep_ids, band.locator
     core_sorted, carriers = band.nodes, band.carriers
-    logger.info("layer 1: %d nodes to fit (band (%s, %s] over train, or named), C=%s, %d folds, seed %d",
-                len(core_sorted), min_prevalence, max_prevalence, c, n_folds, seed)
+
+    # A resample fits on part of train. The rest of train becomes `train_heldout`: scored by the full-fit
+    # head like a read-out, never fitted on. The band above was still measured over ALL of train, so every
+    # resample offers layer 2 the same genes and their selection frequencies share one denominator.
+    train_ids = [s for s in sweep_ids if split_of[s] == "train"]
+    if fit_ids is not None:
+        fit_set = set(fit_ids)
+        not_train = sorted(fit_set - set(train_ids))
+        if not_train:
+            raise ValueError(f"{len(not_train)} genomes to fit on are not train genomes of {split_table} "
+                             f"(e.g. {not_train[:5]})")
+        if not fit_set:
+            raise ValueError("an empty fit set")
+        split_of = {s: ("train_heldout" if split_of[s] == "train" and s not in fit_set else split_of[s])
+                    for s in split_of}
+    unit_of: dict[str, str] | None = None
+    if fold_group_column is not None:
+        annotation = load_split_annotation(split_table, fold_group_column, species=species)
+        unit_of = unit_of_genome(annotation, train_ids)
+    logger.info("layer 1: %d nodes to fit (band (%s, %s] over train, or named), C=%s, %d folds, seed %d, "
+                "%d of %d train genomes fitted on, folds grouped by %s",
+                len(core_sorted), min_prevalence, max_prevalence, c, n_folds, seed,
+                len(fit_ids) if fit_ids is not None else len(train_ids), len(train_ids),
+                fold_group_column or "nothing")
 
     n_batches = math.ceil(len(core_sorted) / segment_batch_size)
     read_ids: list[str] = []
     is_fit = np.empty(0, dtype=bool)
     y_fit = np.empty(0, dtype=int)
+    fold_groups: np.ndarray | None = None
     columns: dict[str, np.ndarray] = {}
     n_fits = n_capped = 0
     for bi in range(n_batches):
@@ -234,12 +280,16 @@ def run(
             read_ids = batch_read_ids
             is_fit = np.array([split_of[s] == "train" for s in read_ids], dtype=bool)
             y_fit = np.array([label_map[s] for s in read_ids], dtype=int)[is_fit]
+            if unit_of is not None:
+                fold_groups = np.array([unit_of[s] for s, f in zip(read_ids, is_fit, strict=True) if f],
+                                       dtype=object)
         elif batch_read_ids != read_ids:
             raise RuntimeError("the readable genomes changed between two scans of the same store")
         keys = sorted(matrices, key=int)
         results = Parallel(n_jobs=n_jobs)(
             delayed(_cross_fit_one_node)(
-                matrices[k][0], matrices[k][1], read_ids, y_fit, is_fit, c=c, n_folds=n_folds, seed=seed)
+                matrices[k][0], matrices[k][1], read_ids, y_fit, is_fit, c=c, n_folds=n_folds, seed=seed,
+                groups=fold_groups)
             for k in keys
         )
         for k, res in zip(keys, results, strict=True):
@@ -294,8 +344,15 @@ def run(
         "n_genomes_swept": len(sweep_ids),
         "n_genomes_read": len(read_ids),
         "n_genomes_unreadable": len(sweep_ids) - len(read_ids),
-        "n_by_split": {name: int((splits == name).sum()) for name in ("train", *SCORED_SPLITS)},
+        "n_by_split": {name: int((splits == name).sum())
+                       for name in ("train", "train_heldout", *SCORED_SPLITS)},
         "out_of_fold_rows": "train",
+        "tag": tag,
+        "fit_ids_given": fit_ids is not None,
+        "n_train_fitted_on": int(is_fit.sum()),
+        "n_train_held_out": int((splits == "train_heldout").sum()),
+        "fold_group_column": fold_group_column,
+        "n_fold_groups": None if fold_groups is None else int(len(set(fold_groups.tolist()))),
         "n_fits": n_fits,
         "n_fits_hit_iteration_cap": n_capped,
         "git_sha": _git_sha(),
@@ -325,6 +382,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--segment-batch-size", type=int, default=500)
     p.add_argument("--n-jobs", type=int, default=1)
     p.add_argument("--species", default=None)
+    p.add_argument("--fit-ids-file", type=Path, default=None,
+                   help="One train Sample per line: fit on exactly these. The rest of train is scored, "
+                        "never fitted on, and written as train_heldout.")
+    p.add_argument("--fold-group-column", default=None,
+                   help="A split-table column (st_key) no value of which may span two cross-fit folds.")
+    p.add_argument("--tag", default=None, help="Names the output file where this is a variant at the same C.")
     p.add_argument("--nodes", type=int, nargs="*", default=None,
                    help="Fit exactly these node ids instead of the prevalence band.")
     return p
@@ -340,6 +403,8 @@ def main() -> None:
         max_prevalence=args.max_prevalence, n_folds=args.n_folds, seed=args.seed, store_kind=args.store_kind,
         store_dtype=args.store_dtype, segment_batch_size=args.segment_batch_size, n_jobs=args.n_jobs,
         species=args.species, nodes=args.nodes or None,
+        fit_ids=(args.fit_ids_file.read_text().split() if args.fit_ids_file else None),
+        fold_group_column=args.fold_group_column, tag=args.tag,
     )
 
 

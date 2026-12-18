@@ -90,7 +90,9 @@ def test_the_matrix_holds_every_genome_once_train_first_and_the_in_band_nodes(tm
     assert list(z["sample_ids"]) == cohort["ids"], "train, validate, holdout, holdout_st, in table order"
     assert list(z["split"]) == [cohort["split_of"][g] for g in cohort["ids"]]
     assert list(z["label"]) == [cohort["label_map"][g] for g in cohort["ids"]]
-    assert manifest["n_by_split"] == SPLIT_SIZES
+    # train_heldout is always reported and is empty unless a resample drew only part of train.
+    assert manifest["n_by_split"] == {**SPLIT_SIZES, "train_heldout": 0}
+    assert manifest["n_train_fitted_on"] == SPLIT_SIZES["train"] and manifest["tag"] is None
     assert manifest["prevalence_measured_on"] == "train" and manifest["out_of_fold_rows"] == "train"
     assert manifest["n_fits"] == 3 * 6 and manifest["n_fits_hit_iteration_cap"] == 0
     assert json.loads(layer1.scores_path(tmp_path / "out", DRUG, 0.1).with_suffix(".manifest.json").read_text())["c"] == 0.1
@@ -211,3 +213,77 @@ def test_a_column_moved_to_another_genome_fails_the_check(tmp_path: Path):
     assert not report["passed"]
     assert [n["within_tolerance"] for n in report["nodes"]] == [False, True]
     assert f"node {SIGNAL_NODE}" in report["faults"][0]
+
+
+# ---------------------------------------------------------------------------------------------------
+# a resample's fit set, and folds grouped by lineage
+# ---------------------------------------------------------------------------------------------------
+
+def _st_column(cohort: dict, per_st: int = 4) -> None:
+    """Give the split table an st_key, lineages of ``per_st`` genomes within each split."""
+    frame = pd.read_csv(cohort["split_table"])
+    frame["st_key"] = [f"paeruginosa:{i // per_st}" for i in range(len(frame))]
+    frame.to_csv(cohort["split_table"], index=False)
+
+
+def test_a_fit_set_moves_the_rest_of_train_to_train_heldout(tmp_path: Path):
+    cohort = _build_cohort(tmp_path)
+    train = [g for g in cohort["ids"] if cohort["split_of"][g] == "train"]
+    fit = train[:24]
+    _run(cohort, tmp_path / "out", fit_ids=fit, tag="r0")
+    got = dict(np.load(layer1.scores_path(tmp_path / "out", DRUG, 0.1, "r0")))
+    by_split = dict(zip(got["sample_ids"], got["split"], strict=True))
+    assert {by_split[g] for g in fit} == {"train"}
+    assert {by_split[g] for g in train[24:]} == {"train_heldout"}, (
+        "train genomes the resample did not draw are scored, never fitted on"
+    )
+    assert sorted(got["sample_ids"]) == sorted(cohort["ids"]), "no genome is dropped from the matrix"
+
+
+def test_a_resample_and_the_full_run_offer_layer_2_the_same_genes(tmp_path: Path):
+    """The prevalence band is measured over all of train, so selection frequencies share a denominator."""
+    cohort = _build_cohort(tmp_path)
+    train = [g for g in cohort["ids"] if cohort["split_of"][g] == "train"]
+    full = _run(cohort, tmp_path / "full")
+    part = _run(cohort, tmp_path / "part", fit_ids=train[:22], tag="r0")
+    assert full["n_nodes_fitted"] == part["n_nodes_fitted"]
+    assert np.array_equal(_load(tmp_path / "full")["node_ids"],
+                          dict(np.load(layer1.scores_path(tmp_path / "part", DRUG, 0.1, "r0")))["node_ids"])
+
+
+def test_a_fit_id_that_is_not_a_train_genome_is_refused(tmp_path: Path):
+    cohort = _build_cohort(tmp_path)
+    with pytest.raises(ValueError, match="are not train genomes"):
+        _run(cohort, tmp_path / "out", fit_ids=["HO00"], tag="bad")
+
+
+def test_a_tag_keeps_a_variant_out_of_the_records_own_file(tmp_path: Path):
+    cohort = _build_cohort(tmp_path)
+    _run(cohort, tmp_path / "out")
+    _run(cohort, tmp_path / "out", fold_group_column=None, tag="variant")
+    assert layer1.scores_path(tmp_path / "out", DRUG, 0.1).exists()
+    assert layer1.scores_path(tmp_path / "out", DRUG, 0.1, "variant").exists()
+
+
+def test_grouped_folds_are_recorded_and_change_the_out_of_fold_scores(tmp_path: Path):
+    cohort = _build_cohort(tmp_path)
+    _st_column(cohort)
+    plain = _run(cohort, tmp_path / "plain")
+    grouped = _run(cohort, tmp_path / "grouped", fold_group_column="st_key", tag="stfolds")
+    assert plain["fold_group_column"] is None and plain["n_fold_groups"] is None
+    assert grouped["fold_group_column"] == "st_key" and grouped["n_fold_groups"] == 10
+    a = _load(tmp_path / "plain")
+    b = dict(np.load(layer1.scores_path(tmp_path / "grouped", DRUG, 0.1, "stfolds")))
+    train_rows = a["split"] == "train"
+    assert not np.allclose(a["logit"][train_rows], b["logit"][train_rows]), (
+        "grouping the folds must change which head scored each train genome"
+    )
+    assert np.allclose(a["logit"][~train_rows], b["logit"][~train_rows]), (
+        "the full-fit head is the same either way, so every scored genome keeps its logit"
+    )
+
+
+def test_a_misspelt_fold_group_column_is_refused(tmp_path: Path):
+    cohort = _build_cohort(tmp_path)
+    with pytest.raises(ValueError, match="no 'lineage' column"):
+        _run(cohort, tmp_path / "out", fold_group_column="lineage", tag="x")
