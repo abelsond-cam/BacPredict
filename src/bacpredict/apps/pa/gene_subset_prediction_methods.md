@@ -1041,3 +1041,40 @@ A gene the lasso keeps is **predictive**, which is not the same as causal: it ma
 co-resistance. The negative weights (*mnmG*, *polA*, *ndk*) are the clearest case — a negative weight can
 be correcting another gene's score rather than acting itself. Stability over held-out STs removes one
 confound, not all of them.
+
+### How the frequency table is ordered, and why it needed changing
+
+The first version ordered the genes by how often each reached a resample's first ten. That cannot order
+them: a gene 11th in all ten resamples scores zero at that cut-off and reads as less stable than a gene
+that reached the first ten once. Two summed ranks now do the ordering, both smallest-is-best:
+
+* `sum_of_ranks` adds each resample's entry rank, and gives a resample a gene never entered that
+  resample's last rank plus one — so missing a resample costs about as much as entering it last. The
+  table is ordered by this one; it rewards entering every path, wherever in it.
+* `sum_of_capped_ranks` counts any rank past `RANK_CAP` (50) as 50, a missed resample included, so it
+  asks only how near the front a gene gets when it gets there.
+
+Read them together. Where they disagree, a gene owes its place to ranks too deep to carry meaning: a gene
+that entered one resample at rank 6 and missed nine scores 456 capped against about 1,100 uncapped. The
+manifest records `rank_cap`, `ordered_by` and each resample's `absent_rank_per_resample`.
+
+### What the resampling actually penalises
+
+It is not a rare determinant. For ciprofloxacin, *gyrB*'s ARDaP call is carried by 70 of 2,429 train
+genomes (2.9 %) against *gyrA*'s 1,073 (44.2 %), yet *gyrB* enters all ten resamples and places fifth; its
+rank tracks how many carriers each draw kept only weakly. *parC*, with 702 carriers of which every draw
+keeps 183–534, enters only five, at ranks from 2 to 55, with no relation to carriers kept.
+
+The quantity that matters is **how many lineage units carry the determinant**, because a draw keeps or
+drops whole units: *gyrA* 212 units, *parC* 86, *gyrB* 35, *mexR* 10 with 77 % of its carriers in three of
+them. A determinant spread thinly over many units survives a draw; one concentrated in a few does not,
+however many genomes carry it. That is the design working as intended — a gene confined to few lineages
+cannot be told from a lineage marker — and it is the limitation to quote beside any list it produces.
+
+### The same model for the other PsA drugs
+
+`fine-chain` runs one drug end to end: layer 1 at each C₁ of `PA_LAYER1_C`, then the all-gene lasso at
+`PA_FINE_PER_DECADE` C₂ values per decade behind them, with C₁ and C₂ chosen together on validate. It is
+`entry-order` generalised — that stage reads one already-chosen strength, which only ciprofloxacin has.
+Outputs are `lasso_allgenes_fine_*` under `layered_gene_head/`; ciprofloxacin's equivalent is Run A, which
+sits under `gene_stability/` because it was run as part of this section's work.

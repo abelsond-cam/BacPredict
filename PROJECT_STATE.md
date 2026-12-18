@@ -66,6 +66,13 @@
 >
 > **Last verified: 2026-12-05 @ `d8d5588`** (`main`).
 >
+> §3.11 gene stability, 2026-12-18 @ `cc9e24b`: the summed-rank ordering was recomputed from the ten
+> resamples' own order-of-entry files; the determinant counts and the per-resample carrier counts were
+> read in session from `ardap_hit_tags.parquet`, the k6 split table and the ten `fit_ids_r*.txt`. The
+> nine-drug jobs are submitted, not finished, and no number from them is recorded. **No number here was
+> recomputed independently** — the verifier subagent was stopped by the model provider's safeguards
+> earlier in this work and has not been retried.
+>
 > **Verification scope, this pass (2026-12-05, later): § 3.8's Pseudomonadales arm — the MIC-scale read-out
 > only.** R², slope, bias, RMSE, essential and absolute agreement, interval coverage and the per-band
 > residuals, all recomputed from `eval_scores.npz` + `<drug>_mic_intervals.csv` by a fresh script using
@@ -8823,6 +8830,80 @@ offered the same 14,007 genes and one denominator serves them all.
   with 183. Of the 40 STs with at least 10 genomes, 39 hold both resistant and susceptible genomes and one
   is all resistant. A half of train drawn by keeping each ST whole with probability one half (each untyped
   genome its own unit, 741 units) holds 1,214 genomes with a standard deviation of 154.
+
+**The stability table is ordered by summed rank, and six genes separate from the rest**
+(`collect_gene_stability` @ `b5f9cd2`, rerun on the ten existing resamples, login node, seconds;
+`gene_stability/gene_selection_frequency_ciprofloxacin.csv`). The table had been ordered by how often a
+gene reached the first ten, which cannot order genes: one 11th in every resample scores zero there. Two
+summed ranks now do it, both smallest-is-best. `sum_of_ranks` adds each resample's rank and gives a
+resample a gene never entered that resample's last rank plus one (`absent_rank_per_resample` in the
+manifest, 1,195–1,296 over the ten). `sum_of_capped_ranks` counts any rank past 50 as 50, a missed
+resample included, so it asks only how near the front a gene gets.
+
+| place | node | gene | summed rank | capped | entered | in first 10 | median rank | single fit |
+|--:|--:|---|--:|--:|--:|--:|--:|--:|
+| 1 | 1762 | *gyrA* | 10 | 10 | 10/10 | 10 | 1 | 1 |
+| 2 | 5396 | *oprD* | 29 | 29 | 10/10 | 10 | 2 | 2 |
+| 3 | 5315 | *mexZ* | 50 | 50 | 10/10 | 9 | 4 | 8 |
+| 4 | 6262 | IS6100 transposase | 66 | 66 | 10/10 | 8 | 5.5 | 5 |
+| 5 | 3116 | *gyrB* | 122 | 122 | 10/10 | 5 | 10.5 | 3 |
+| 6 | 3578 | *mexR* | 463 | 331 | 10/10 | 2 | 37 | 4 |
+| 7 | 7667 | hypothetical | 2,495 | 487 | 9/10 | 0 | 124 | 38 |
+| 8 | 1461 | *rimO* | 2,572 | 455 | 8/10 | 0 | 102 | 1,526 (dropped) |
+| 14 | 269 | *gltA* | 3,408 | 321 | 5/10 | 0 | 14 | 360 (dropped) |
+| 15 | 2204 | *parC* | 3,432 | 334 | 5/10 | 3 | 10 | 13 |
+| 18 | 6014 | *yhbS* | 3,733 | 282 | 5/10 | 5 | 6 | 72 |
+
+- **The order answers both of David's objections to the old table.** *gltA*, which reached no resample's
+  first ten, moves from 8th to 14th. *gyrB* was not being pushed down by the resampling — it enters all
+  ten and places 5th; it placed low only on the first-ten frequency, where it scores 0.5.
+- **A cliff after six genes:** 463 → 2,495, a factor of five, and no other gap in the table is close.
+  The first five are the same five under either summed rank, and *mexR* is sixth under both. **Past six
+  the two orderings share almost nothing**, which is the honest reading of how far the list goes.
+- **Where they disagree, read it as the cap's doing.** A gene that entered one resample at rank 6 and
+  missed nine scores 456 capped and about 1,100 uncapped. The uncapped sum rewards entering every path;
+  the capped sum rewards entering near the front when it enters. Neither is the answer alone.
+
+**What demotes a gene is lineage-concentration, not a rare determinant** (read in session from
+`ardap/db_8f113a9/ardap_hit_tags.parquet` and the ten `fit_ids_r*.txt`; no new fit). David asked whether
+the resampling penalises *gyrB* for resting on an uncommon mutation. The determinant counts in k6 train
+(2,429 genomes, 741 lineage units) are:
+
+| ARDaP CIP gene | carriers | % of train | lineage units | largest unit | top 3 units |
+|---|--:|--:|--:|--:|--:|
+| *gyrA* | 1,073 | 44.2 % | 212 | 163 (15.2 %) | 29.6 % |
+| *parC* | 702 | 28.9 % | 86 | 139 (19.8 %) | 40.6 % |
+| *parE* | 72 | 3.0 % | 25 | — | — |
+| *gyrB* | 70 | 2.9 % | 35 | 11 (15.7 %) | 30.0 % |
+| *mexR* | 30 | 1.2 % | 10 | 14 (46.7 %) | 76.7 % |
+| *mexZ* | **no CIP call in ARDaP** | | | | |
+
+- **David is right that the *gyrB* determinant is uncommon** — 2.9 % of train, against 44.2 % for *gyrA*
+  — even though the *gene* is core (2,417 of 2,429 genomes carry it). A half-draw leaves 20–42 carriers.
+- **It is none the less not what suffers.** Across the ten resamples *gyrB*'s entry rank runs 4–28 and
+  tracks how many carriers the draw kept, mildly and in the expected direction (Spearman −0.36, n = 10).
+- ***parC* is what the resampling demotes, and not for rarity.** Every draw keeps 183–534 *parC*
+  carriers, yet it enters only 5 of 10, at ranks 2, 3, 10, 19 and 55, with no relation to carriers kept
+  (Spearman +0.20). Its 702 carriers sit in 86 units against *gyrA*'s 212, and *parC* calls travel with
+  *gyrA* calls. This reads as the lasso substituting one for the other — the correlated-gene
+  arbitrariness the resampling was built to expose.
+- ***mexR* is the clearest case of the limitation David set.** 77 % of its carriers are in three lineage
+  units, its ranks run 8–143, and they bear no relation to carriers kept (Spearman +0.24).
+- ***mexZ* ranks third with no ARDaP ciprofloxacin call at all**, and the IS6100 transposase fourth.
+  Those two are what the model has that the catalogue does not — and the transposase is a mobile-element
+  marker, so co-resistance is the first thing to rule out, not a mechanism.
+- ⚠ n = 10 resamples. These Spearman values are descriptive; none is a test.
+
+**In flight — the fine two-layer lasso for the nine other PsA drugs** (`fine-chain` @ `cc9e24b`, jobs
+58938824–58938861, CPU only). Per drug: layer 1 at C₁ ∈ {0.0001, 0.001, 0.01} (three jobs, 160 G, 16
+cores, 2 h) then the all-gene lasso at 40 C₂ per decade behind them (48 G, 4 cores, 2 h), with C₁ and C₂
+chosen together on validate and liblinear cross-checking the chosen point. Order of submission, David's
+priority: ceftazidime, meropenem, tobramycin, then amikacin, aztreonam, cefepime, imipenem, levofloxacin,
+piperacillin-tazobactam. Outputs land in `layered_gene_head/` as `lasso_allgenes_fine_*_<drug>.*`;
+ciprofloxacin's equivalent is Run A in `gene_stability/`, run before this stage existed. Cohort sizes read
+through `load_splits`: train 1,403–2,627, holdout 789–1,507, `test_thinned` 435–807, `holdout_st` 99–207;
+train resistance 25.6 % (amikacin) to 62.1 % (imipenem). The C₁ grid brackets the 0.001 ciprofloxacin
+chose from six values; a drug that chooses an end of it needs the grid extended, per the plan's guard.
 
 **Next (superseded by the runs above, kept for the open questions).** (1) A finer layer-2 lasso path over all
 14,007 genes that writes the order in which genes enter. (2) Stability selection of the layer-2 lasso: the
