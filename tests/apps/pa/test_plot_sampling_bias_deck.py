@@ -1,8 +1,9 @@
 """The deck's figures read AUROCs out of artifacts that hold each cell twice, and must not guess.
 
-The second half pins the schematic: it is a drawing, so nothing checks its numbers — but it claims
-in the picture that pruning splits a mixed group and that one genome survives per cluster, and
-those two claims are checkable.
+The second half pins the schematic. Its genomes are placed by hand, but the neighbour graph over
+them is not: the picture draws a real 6-nearest-neighbour graph and says so in its title, so what
+is checked here is that the claim holds — six nearest is a genome's own clone, the edges that are
+cut are exactly the ones whose calls disagree, and one genome survives per cluster.
 """
 
 from __future__ import annotations
@@ -14,10 +15,12 @@ import pytest
 from bacpredict.apps.pa.plot_sampling_bias_deck import (
     AFTER_LABEL,
     BEFORE_LABEL,
+    CARTOON_GROUPS,
     DRUGS,
     cartoon_world,
     collate_shortcuts,
     collate_thinning,
+    knn_edges,
     read_lookup,
 )
 
@@ -86,14 +89,68 @@ def test_the_thinning_table_pairs_the_untouched_and_thinned_cells():
 def test_the_schematic_splits_a_mixed_group_and_keeps_one_per_cluster():
     world = cartoon_world()
     group, cluster, call = world["group"], world["cluster"], world["call"]
-    assert len(world["xy"]) == 25
-    # Pruning the discordant edges splits exactly the two groups that hold both calls.
+    assert len(world["xy"]) == sum(g[2] for g in CARTOON_GROUPS)
+    # Pruning the discordant edges splits exactly the groups that hold both calls.
     split = {int(g) for g in np.unique(group) if len(np.unique(cluster[group == g])) > 1}
-    assert split == {2, 9}
+    assert split == {gid for gid, spec in enumerate(CARTOON_GROUPS) if spec[4]}
     assert len(np.unique(cluster)) == len(np.unique(group)) + len(split)
     # Every surviving cluster is one call, which is what makes "one per cluster" lose no phenotype.
     for c in np.unique(cluster):
         assert len(np.unique(call[cluster == c])) == 1
+
+
+def test_the_schematic_draws_the_six_nearest_it_claims_to():
+    """Panel 2 says every genome is joined to its six nearest; the drawing must earn that."""
+    world = cartoon_world(1.549)
+    xy, group = world["xy"], world["group"]
+    edges = knn_edges(xy, 6)
+    degree = np.zeros(len(xy), dtype=int)
+    for i, j in edges:
+        degree[i] += 1
+        degree[j] += 1
+    # The union of each genome's six nearest: nobody can have fewer, and the graph is not a tree.
+    assert degree.min() >= 6
+    assert len(edges) > 3 * len(xy)
+
+    # A group of seven is the point of the layout: six nearest is then the genome's own clone, as
+    # it is at 9,017 genomes. Only the group of six — there so a bridge survives for CPM to cut —
+    # and the genome on its own reach outside.
+    d = np.linalg.norm(xy[:, None, :] - xy[None, :, :], axis=-1)
+    np.fill_diagonal(d, np.inf)
+    reaching_out = set()
+    for gid in np.unique(group):
+        members = set(np.flatnonzero(group == gid).tolist())
+        for i in members:
+            if not {int(j) for j in np.argsort(d[i])[:6]} <= members:
+                reaching_out.add(int(gid))
+    small = {gid for gid, spec in enumerate(CARTOON_GROUPS) if spec[2] < 7}
+    assert small <= reaching_out
+    assert all(CARTOON_GROUPS[gid][2] < 7 or CARTOON_GROUPS[gid][4] for gid in reaching_out)
+
+
+def test_the_schematic_cuts_every_discordant_edge_and_frees_the_genomes_that_disagree():
+    """The three genomes whose call differs from their neighbours must end up on their own."""
+    world = cartoon_world(1.549)
+    xy, call, cluster = world["xy"], world["call"], world["cluster"]
+    edges = knn_edges(xy, 6)
+    kept = [(i, j) for i, j in edges if call[i] == call[j]]
+    assert len(kept) < len(edges)
+    assert all(call[i] == call[j] for i, j in kept)
+
+    # Whatever survives the cut, no component of it holds both calls — so no cluster can, and
+    # dropping all but one genome of a cluster cannot drop a phenotype.
+    reached = {i: {i} for i in range(len(xy))}
+    for _ in range(len(xy)):
+        for i, j in kept:
+            merged = reached[i] | reached[j]
+            for m in merged:
+                reached[m] = merged
+    for component in {frozenset(v) for v in reached.values()}:
+        assert len({int(call[i]) for i in component}) == 1
+
+    # Each genome that disagrees with its clone is alone in its own cluster.
+    singletons = {int(c) for c in np.unique(cluster) if (cluster == c).sum() == 1}
+    assert len(singletons) == sum(spec[4] for spec in CARTOON_GROUPS) + 1
 
 
 def test_the_schematic_is_the_same_world_every_time():
