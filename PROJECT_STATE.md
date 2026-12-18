@@ -9191,6 +9191,43 @@ solo AUROC minus its ESM one:
 - ⚠ **No number here was independently recomputed**; the verifier subagent was stopped by the model
   provider's safeguards earlier in this work and has not been retried.
 
+**Measured: what layer 2 is given, slot by slot** (`apps/pa/slot_logit_coupling.py`, ciprofloxacin
+layer-1 matrices at C₁ = 0.001, 2,429 train genomes, 599 lineage units, 5,449 node pairs one PAO1 locus
+apart). Layer 2 sees one number per gene and can only separate genes whose numbers differ, so two
+properties of a slot decide what it can do — how alike the genes look, and how much of that is lineage:
+
+| slot | lineage R² median | mean | p90 | \|r\| adjacent pair | \|r\| random pair | local term |
+|---|--:|--:|--:|--:|--:|--:|
+| ESM | 0.4383 | 0.4781 | 0.8453 | 0.1273 | **0.0837** | +0.0437 |
+| Bacformer | 0.4971 | 0.4465 | 0.6633 | 0.8302 | **0.6521** | +0.1781 |
+| ESM+Bacformer | 0.4873 | 0.4533 | 0.7007 | 0.7597 | **0.6031** | +0.1771 |
+
+- **The coupling is overwhelmingly global, not a neighbour effect.** Two Bacformer genes drawn at random
+  correlate at 0.6521 against ESM's 0.0837 — an eightfold rise in how alike *any* two genes look.
+  Neighbours add 0.178 on top of that, against ESM's 0.044, so the local term is real and four times
+  larger, but it is the smaller half of the story.
+- **This is a selection problem, not a discrimination problem.** Every individual Bacformer head is as
+  good or better (the gate: *gyrA* 0.8512, *gyrB* 0.7231). A lasso over near-collinear columns keeps more
+  genes and chooses among them arbitrarily, which is what the arm does: 118 genes against 97, 17 in common.
+- **The lineage reading is only partly supported.** Bacformer's median share is higher (+0.0588), but its
+  **mean is lower** (0.4465 against 0.4781) and its **p90 much lower** (0.6633 against 0.8453). Bacformer
+  spreads a similar amount of lineage over every slot; ESM concentrates far more of it in a minority of
+  slots — which fits zero imputation, where an accessory gene's logit is close to presence/absence and
+  presence/absence is strongly lineage-structured. ⚠ `st_key` is the unit here, so this measures between-ST
+  variance, not phylogeny.
+- ⚠ The random-pair figure is a median over one draw of 5,449 pairs at seed 0; no interval was computed.
+
+**A prediction, recorded before the concatenated arm's lasso returned.** Its layer-1 logits already sit
+much closer to Bacformer than to ESM (random pair 0.6031 against 0.6521 and 0.0837), so layer 2 is handed
+nearly the same near-collinear design as the Bacformer arm rather than ESM's clean one. **David's
+hypothesis (2026-12-18)** is that the concatenation gives each head both the homology detail and the
+context and so beats ESM alone by 1–2 points, with the ridge inside each head favouring the ESM half.
+The coupling measurement points the other way on the second clause: if the ridge suppressed the Bacformer
+half, the concatenated logits would look like ESM's, and they do not. ⚠ This is an argument from what the
+logits do, not a reading of the weights — the layer-1 heads are not saved, so the direct test (‖w‖ over
+the 960 ESM columns against the 960 Bacformer columns, for a handful of genes) needs a small job and has
+not been run.
+
 **In flight — the concatenated ESM+Bacformer arm** (jobs 59068007–59068018, CPU only, 1,920 columns per
 slot). Layer 1 at C₁ ∈ {10⁻⁶ … 10⁻²}; the first matrices are clean (4,545 genomes × 14,007 nodes, 0 of
 84,042 fits hit the iteration cap) at 1:47–1:50 per C₁ against 23–26 min for Bacformer. The fine all-gene
