@@ -60,7 +60,7 @@ import numpy as np
 import pandas as pd
 from matplotlib.colors import to_rgba
 from matplotlib.lines import Line2D
-from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
+from matplotlib.patches import Circle, FancyArrowPatch, FancyBboxPatch
 
 from bacpredict.apps.pa.plot_sampling_bias_slides import AFTER, BEFORE, change
 from bacpredict.apps.pa.plot_st_resistance_change import build_changes, draw_figure
@@ -358,6 +358,11 @@ CARTOON_MIXED = frozenset({2, 9})
 CARTOON_RADIUS = 0.035
 #: The resolution the PsA thinning was run at (``…_prune_k6_g0.7_genomes.csv``; SAMPLING_AND_BIAS §4).
 CARTOON_GAMMA = 0.70
+#: How far the last panel's cluster shape reaches past its genomes, where there is room for it.
+#: :func:`cluster_pads` takes less wherever a neighbouring cluster is closer than that. In the
+#: drawing's own units, which are the same in x and y because the x spread is set to the panel's
+#: aspect.
+CLUSTER_PAD = 0.065
 
 
 def cartoon_world(spread: float = 1.0, seed: int = 11) -> dict[str, np.ndarray]:
@@ -432,6 +437,46 @@ def cartoon_graph(xy: np.ndarray, call: np.ndarray, k: int = 6, gamma: float = C
     }
 
 
+def _segment_distance(points: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Distance from each of ``points`` to the segment ``a``-``b``."""
+    ab = b - a
+    t = np.clip(((points - a) @ ab) / max(float(ab @ ab), 1e-12), 0.0, 1.0)
+    return np.linalg.norm(points - (a + t[:, None] * ab), axis=1)
+
+
+def cluster_pads(xy: np.ndarray, labels: np.ndarray, within: list[tuple[int, int]]) -> dict[int, float]:
+    """How far each cluster's shape may reach past itself without touching another's genomes.
+
+    A cluster is drawn as its genomes and the links between them, fattened. The pad is therefore
+    bounded by how close the nearest genome of another cluster comes to any of that — a point or a
+    link — and not merely to the cluster's genomes, because a long link can pass by a third party.
+
+    Parameters
+    ----------
+    xy : numpy.ndarray
+        ``[n, 2]`` coordinates.
+    labels : numpy.ndarray
+        ``[n]`` cluster per genome.
+    within : list of tuple of int
+        The links that lie inside a cluster.
+
+    Returns
+    -------
+    dict of int to float
+        Cluster label -> pad, at most :data:`CLUSTER_PAD`.
+    """
+    pads = {}
+    for c in np.unique(labels):
+        mine, theirs = np.flatnonzero(labels == c), np.flatnonzero(labels != c)
+        if not len(theirs):
+            pads[int(c)] = CLUSTER_PAD
+            continue
+        gaps = [float(np.linalg.norm(xy[theirs] - xy[i], axis=1).min()) for i in mine]
+        gaps += [float(_segment_distance(xy[theirs], xy[i], xy[j]).min()) for i, j in within if labels[i] == c]
+        pads[int(c)] = float(min(CLUSTER_PAD, 0.45 * min(gaps)))
+    return pads
+
+
 def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
     """Draw the k 6 rule as a four-step schematic, computed rather than drawn.
 
@@ -457,6 +502,10 @@ def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
     # The slide is twice as wide as the picture is tall, so a panel is landscape and its genomes
     # are spread to match: x span ÷ y span is set to the panel's width ÷ height.
     spread = (Y_HI - Y_LO) * (panel_w * FIG_W) / (panel_h * FIG_H)
+
+    # One data unit, in points: the shape around a cluster is a fattened line, whose width is set
+    # in points, and the panel is drawn to equal aspect, so one number serves both axes.
+    per_unit = (panel_w * FIG_W) / spread * 72
 
     world = cartoon_world(spread)
     xy, call = world["xy"], world["call"]
@@ -547,14 +596,25 @@ def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
             for i, j in graph["dropped"]:
                 ax.plot(xy[[i, j], 0], xy[[i, j], 1], color=INK, lw=1.8, ls=(0, (2.4, 2.0)), zorder=2)
         elif step == 3:
-            # The surviving graph of step 3 again, with each cluster's own links picked out over
-            # it in that cluster's call colour, because a cluster holds one call. The pale links
-            # left between them are the concordant edges CPM cuts: the boundaries it draws.
+            # A light shape around each cluster — its genomes and the links between them,
+            # fattened to whatever pad the next cluster leaves room for. The surviving graph is
+            # drawn over it, so the links that run between two shapes are visible: those are the
+            # concordant edges CPM itself cuts, which is where it draws its boundaries.
+            pads = cluster_pads(xy, labels, within)
+            for i, j in within:
+                ax.plot(
+                    xy[[i, j], 0],
+                    xy[[i, j], 1],
+                    color=to_rgba(ORANGE if call[i] else BLUE, 0.17),
+                    lw=2 * pads[int(labels[i])] * per_unit,
+                    solid_capstyle="round",
+                    zorder=0,
+                )
+            for idx, c in enumerate(labels):
+                shade = to_rgba(ORANGE if call[idx] else BLUE, 0.17)
+                ax.add_patch(Circle(xy[idx], pads[int(c)], facecolor=shade, edgecolor="none", zorder=0))
             for i, j in graph["kept"]:
                 ax.plot(xy[[i, j], 0], xy[[i, j], 1], color=EDGE, lw=1.3, zorder=1)
-            for i, j in within:
-                colour = ORANGE if call[i] else BLUE
-                ax.plot(xy[[i, j], 0], xy[[i, j], 1], color=to_rgba(colour, 0.55), lw=5.0, zorder=2)
             ax.text(
                 0.02,
                 0.02,

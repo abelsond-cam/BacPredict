@@ -19,9 +19,11 @@ from bacpredict.apps.pa.plot_sampling_bias_deck import (
     BEFORE_LABEL,
     CARTOON_GAMMA,
     CARTOON_SIZES,
+    CLUSTER_PAD,
     DRUGS,
     cartoon_graph,
     cartoon_world,
+    cluster_pads,
     collate_shortcuts,
     collate_thinning,
     read_lookup,
@@ -127,6 +129,20 @@ def test_every_cluster_holds_one_call_and_gives_up_one_genome():
         assert len(np.unique(call[labels == c])) == 1
         assert keep[labels == c].sum() == 1
     assert keep.sum() == len(np.unique(labels)) < len(call)
+
+
+def test_a_cluster_shape_never_reaches_another_cluster_s_genomes():
+    """The last panel rings each cluster; two rings that touch would read as one cluster."""
+    world, graph = _graph()
+    xy, labels = world["xy"], graph["labels"]
+    within = [(i, j) for i, j in graph["kept"] if labels[i] == labels[j]]
+    pads = cluster_pads(xy, labels, within)
+    assert set(pads) == {int(c) for c in np.unique(labels)}
+    assert max(pads.values()) == pytest.approx(CLUSTER_PAD)
+    for c, pad in pads.items():
+        theirs = xy[labels != c]
+        for i in np.flatnonzero(labels == c):
+            assert np.linalg.norm(theirs - xy[i], axis=1).min() > pad
 
 
 def test_the_schematic_is_the_partition_the_cohort_was_thinned_by():
