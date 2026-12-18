@@ -1,5 +1,7 @@
 # BacPredict — project state
 
+> **2026-12-18 @ this commit (`run-on-codon`) — §3.11's gene-stability runs A, B and C only**: every figure read in session from the run's own artifacts in `gene_subset_heads/gene_stability/` (`lasso_allgenes_{fine,stfolds,r0..r9}_layered_gene_head_*_ciprofloxacin.csv`, `gene_selection_frequency_ciprofloxacin.csv`, `gene_stability_readouts_ciprofloxacin.csv`, `st_resample_masks_ciprofloxacin.*` and each layer-1 manifest); gene names joined in session from `results/IG_attribution/psa/annotation/`. The ST-folds gate was run in session against the layer-1 matrix of record. **Not checked:** no number here was recomputed independently from fresh code; the verifier subagent was stopped by the model provider's safeguards earlier in this work and was not retried.
+>
 > **2026-12-18 @ this commit (`run-on-codon`) — §3.11's direction at Checkpoint 2 and two reads only**: David's decisions (layer 2 a lasso; the joint group lasso parked) recorded from the session; the all-gene lasso's path read in session from `lasso_allgenes_layered_gene_head_path_ciprofloxacin.csv`, and the sequence-type counts of the k6 train genomes computed in session from `splits/ciprofloxacin_split.csv`. **Not checked:** neither read was recomputed independently, and no fit was run.
 >
 > **2026-12-17 @ this commit (`run-on-codon`) — §3.11's sixth C₁, elastic net, two refits and joint group lasso only**: every figure read in session from `all_arms_layered_gene_head_{table,paired_bootstrap}_ciprofloxacin.csv` (306 and 186 rows), the per-arm `*_layered_gene_head_weights_ciprofloxacin.csv`, `all_arms_joint_group_lasso_{table,paired_bootstrap}_ciprofloxacin.csv`, the two `joint_*_joint_group_lasso_{path,weights}_ciprofloxacin.csv` and their manifests, `node_blocks_ciprofloxacin/{manifest,verification}.json`, and `sacct`. Checked: the 120 rows of Checkpoint 1 are reproduced exactly by the refit over six matrices; the block store rebuilds layer 1's logits for six nodes within 5 × 10⁻⁷; every joint path point meets the optimality conditions of the whole problem within 10⁻³ of λ, in float64, from the blocks, over every gene; the joint solver and skglm's dense solver keep the same genes at all three reference points of the 100-gene path. **Not checked: no number here was recomputed independently from fresh code.** The verifier subagent was stopped by the model provider's safeguards earlier in this session and was not retried. Gene names were joined in session from the annotation tables under `results/IG_attribution/psa/annotation/`, which are not in the repository.
@@ -8741,6 +8743,60 @@ Nothing new was fitted at layer 1.
   correlated genes, measured rather than argued, and it is why a single fit's membership cannot be read
   gene by gene.
 
+**Runs B and C of the gene-stability plan — the gene list does not survive resampling, but the model
+does** (methods doc §15; jobs 58889209 and 58889745–58889763 @ `b62115c` for layer 1, 58905890 and
+58911115–58911124 @ `5b2f4f2` for layer 2; outputs in `gene_stability/`).
+
+**Run C — layer 1 again with its cross-fit folds grouped by `st_key`**, so no train genome is scored by
+a head that saw another member of its lineage; everything else is the run of record (31m17s, 741 fold
+groups, 14,007 nodes, 0 of 84,042 fits on the iteration cap). Gated against the matrix of record: the
+same nodes and genomes in the same order, the **scored rows bit-identical** (the full-fit head is
+unchanged either way), and **58 % of train rows moved by more than 0.01** (median 0.013).
+
+- **Grouping the folds costs nothing in prediction:** 46 genes, validate 0.9230, holdout **0.9139**
+  against 0.9152, `test_thinned` **0.9071** against 0.9037, ST155 **0.9532** against 0.9567.
+- **It changes the list, from rank 8 down.** The first seven are the same genes in nearly the same
+  order; only 10 of the first 20 are shared with Run A. *sdhA*, 8th on random folds, leaves the first
+  twenty entirely; *sul1* enters 8th; *mexR* falls from 6th to 12th. One fit each, so this is
+  suggestive, not a measurement — which is what Run B is for.
+
+**Run B — ten resamples, each keeping or dropping whole lineages.** 741 units (598 typed STs plus each
+of 143 untyped genomes), each kept with probability ½: fit sets of 1,017–1,386 genomes, 38–67 %
+resistant, every held-out side holding both classes. Each resample had **its own layer 1** on its own
+draw with ST-grouped folds (27–34 min each, 0 iteration caps), then its own layer-2 lasso at the fine
+path density. The prevalence band was measured over all of train throughout, so every resample was
+offered the same 14,007 genes and one denominator serves them all.
+
+- **The model generalises to lineages it has never seen.** Mean over the ten, on each resample's own
+  dropped lineages: **0.8893** (0.8497–0.9065), against holdout 0.9016, `test_thinned` 0.8886 and
+  ST155 0.9530 — each fitted on about half the genomes of the model of record. So the head is not a
+  lineage classifier dressed up, which was the standing worry about thousands of weak scores.
+- **The gene list is a different matter. Of the 97 genes the single fit kept, 18 never entered any
+  resample's path at all, and 6 entered all ten.** 55 different genes reach some resample's first ten
+  and 377 reach some first fifty, but only **8 reach the first thirty in 5 or more of the 10**:
+
+  | gene | node | entered | first 10 | first 30 | median rank | rank in the single fit |
+  |---|--:|--:|--:|--:|--:|--:|
+  | *gyrA* | 1762 | 10/10 | 1.0 | **1.0** | 1 | 1 |
+  | *oprD* | 5396 | 10/10 | 1.0 | **1.0** | 2 | 2 |
+  | *mexZ* | 5315 | 10/10 | 0.9 | **1.0** | 4 | 8 |
+  | IS6100 transposase | 6262 | 10/10 | 0.8 | **1.0** | 5.5 | 5 |
+  | *gyrB* | 3116 | 10/10 | 0.5 | **1.0** | 10.5 | 3 |
+  | *mexR* | 3578 | 10/10 | 0.2 | 0.5 | 37 | 4 |
+  | *yhbS* | 6014 | 5/10 | 0.5 | 0.5 | 6 | 72 |
+  | *gltA* | 269 | 5/10 | 0.0 | 0.5 | 14 | 360 (dropped) |
+
+- **Five genes are chosen every time: *gyrA*, *oprD*, *gyrB*, *mexZ* and the IS6100 transposase.**
+- **Genes the single fit ranked high that do not survive:** *mnmG* (rank 7) and *sdhA* (rank 29)
+  **entered no resample's path at all**; *polA* (11) entered 2 of 10 at a median rank of 113; *ndk*
+  (12) entered 1 of 10 at 798; *nalD* (6) entered 5 of 10 at 60 and never reached a first thirty;
+  *ampD* (15) 5 of 10 at 75; *msr(E)* (9) 7 of 10 at 67. *parC* (13) entered only **5 of 10**, though
+  at a median rank of 10 when it did.
+- **The limitation David set out holds and should be read with the table:** a gene carried by few
+  lineages is penalised by this design, because its lineages are absent from about half the draws.
+  *qnrVC1* (6/10, median 17.5), *bla*OXA-4 (3/10) and *bla*VIM-2 (4/10) are the genes this most
+  affects. The experiment asks which genes act across PsA, not which act within one lineage.
+
 **David's direction at Checkpoint 2 (2026-12-18).**
 
 - **Layer 2 is a lasso.** No elastic-net mix beat it, and the mixes approach it only as their lasso share
@@ -8768,7 +8824,7 @@ Nothing new was fitted at layer 1.
   is all resistant. A half of train drawn by keeping each ST whole with probability one half (each untyped
   genome its own unit, 741 units) holds 1,214 genomes with a standard deviation of 154.
 
-**Next — under discussion with David, not agreed and not started.** (1) A finer layer-2 lasso path over all
+**Next (superseded by the runs above, kept for the open questions).** (1) A finer layer-2 lasso path over all
 14,007 genes that writes the order in which genes enter. (2) Stability selection of the layer-2 lasso: the
 lasso refitted on many resamples of train and each gene's selection frequency reported. David's proposal is
 to resample whole STs, not random halves, so that a gene that only marks a lineage is not selected when its
