@@ -512,3 +512,63 @@ def test_run_writes_the_entry_order_table(tmp_path: Path):
     assert {"entry_rank", "node_id", "entry_c2", "c1", "c1_chosen"} <= set(order.columns)
     assert order["node_id"].is_unique, "one row per gene for a single C1"
     assert order.head(1)["node_id"].item() == STRONG
+
+
+# ---------------------------------------------------------------------------------------------------
+# a resample's matrix: layer 2 fits only on what layer 1 fitted on
+# ---------------------------------------------------------------------------------------------------
+
+def _resample_matrix(cohort: dict, c1: float, n_held: int, where: Path | None = None) -> Path:
+    """A matrix in which the last ``n_held`` train genomes are marked train_heldout."""
+    path = scores_path(where or cohort["tmp"], DRUG, c1, "r0")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # "<U10" from holdout_st would silently truncate "train_heldout"; the real writer sizes its dtype
+    # to the longest name it actually writes, so widen it here rather than reproduce a fixture artefact.
+    split = cohort["split"].astype("<U20")
+    train_rows = np.flatnonzero(split == "train")
+    split[train_rows[-n_held:]] = "train_heldout"
+    np.savez(path, logit=cohort["x"].astype(np.float32), node_ids=cohort["node_ids"].astype(np.int64),
+             sample_ids=cohort["ids"], split=split, label=cohort["label"].astype(np.int8),
+             n_train_carriers=np.full(cohort["x"].shape[1], SIZES["train"], dtype=np.int32))
+    path.with_suffix(".manifest.json").write_text(
+        json.dumps({"c": c1, "split_table_md5": _md5(cohort["table"])}))
+    return path
+
+
+def test_layer2_leaves_out_the_train_genomes_the_resample_did_not_draw(tmp_path: Path):
+    cohort = _cohort(tmp_path)
+    design = _design(cohort, _resample_matrix(cohort, 0.01, n_held=400))
+    assert len(design.train_rows) == SIZES["train"] - 400, (
+        "a genome layer 1 scored with its full-fit head must never be in layer 2's train"
+    )
+    assert (design.matrix.split[design.train_rows] == "train").all()
+
+
+def test_the_lineages_a_resample_held_out_become_a_read_out(tmp_path: Path):
+    cohort = _cohort(tmp_path)
+    design = _design(cohort, _resample_matrix(cohort, 0.01, n_held=400))
+    assert "heldout_lineages" in design.readout_rows
+    assert len(design.readout_rows["heldout_lineages"]) == 400
+    assert not set(design.readout_rows["heldout_lineages"]) & set(design.train_rows)
+
+
+def test_a_matrix_fitted_on_all_of_train_is_unchanged_by_the_new_rule(tmp_path: Path):
+    cohort = _cohort(tmp_path)
+    design = _design(cohort, _write_matrix(cohort, 0.01))
+    assert len(design.train_rows) == SIZES["train"] and "heldout_lineages" not in design.readout_rows
+
+
+def test_a_matrix_whose_train_rows_are_all_held_out_is_refused(tmp_path: Path):
+    cohort = _cohort(tmp_path)
+    with pytest.raises(ValueError, match="holds no genome layer 1 fitted on"):
+        _design(cohort, _resample_matrix(cohort, 0.01, n_held=SIZES["train"]))
+
+
+def test_a_matrix_from_another_cohort_is_still_refused(tmp_path: Path):
+    cohort = _cohort(tmp_path)
+    path = _write_matrix(cohort, 0.01)
+    z = dict(np.load(path))
+    z["split"] = np.where(z["split"] == "train", "holdout", z["split"])
+    np.savez(path, **z)
+    with pytest.raises(ValueError, match="does not agree with the split table"):
+        _design(cohort, path)

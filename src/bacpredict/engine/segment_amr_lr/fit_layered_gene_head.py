@@ -325,14 +325,27 @@ def build_design(
         columns = columns[~np.isin(matrix.node_ids[columns], list(exclude_nodes))]
         if len(columns) == 0:
             raise ValueError("every node of the input set was left out")
-    tr, va = matrix.rows(train_ids), matrix.rows(validate_ids)
-    if not (matrix.split[tr] == "train").all() or not (matrix.split[va] == "validate").all():
+    # Layer 2 fits on out-of-fold logits, so it may use only the genomes layer 1 actually fitted on. A
+    # resample's matrix marks the train genomes its draw left out `train_heldout`: those were scored by the
+    # full-fit head, exactly as a read-out is, and putting them in layer 2's train would be a leak. The
+    # matrix's own split is therefore what says which rows are train, and the split table says which
+    # genomes could have been. For a matrix fitted on all of train the two agree and `tr` is unchanged.
+    tr_asked, va = matrix.rows(train_ids), matrix.rows(validate_ids)
+    tr = tr_asked[matrix.split[tr_asked] == "train"]
+    stray = set(matrix.split[tr_asked]) - {"train", "train_heldout"}
+    if stray or not (matrix.split[va] == "validate").all():
         raise ValueError(f"{matrix.path.name} does not agree with the split table on which genomes are train "
                          "and validate: it was written for another cohort")
+    if len(tr) == 0:
+        raise ValueError(f"{matrix.path.name} holds no genome layer 1 fitted on")
     x = matrix.logit[:, columns].astype(np.float64)
     x -= x[tr].mean(axis=0)
+    readout_rows = {name: matrix.rows(ids) for name, ids in readout_ids.items()}
+    held = np.flatnonzero(matrix.split == "train_heldout")
+    if len(held):  # this resample's zero-shot lineages, reported beside the cohort's own read-outs
+        readout_rows["heldout_lineages"] = held
     return Design(matrix=matrix, columns=columns, x=x, train_rows=tr, validate_rows=va,
-                  readout_rows={name: matrix.rows(ids) for name, ids in readout_ids.items()})
+                  readout_rows=readout_rows)
 
 
 def fit_one_score_matrix(
