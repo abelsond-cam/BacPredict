@@ -12,8 +12,12 @@ reused unchanged.
     thinning exists to address.
 
 ``deck_cpm_method.png``
-    A cartoon of the k 6 rule, in four steps. No data: it is a schematic laid out from a seeded
-    point set so that the four panels are the same genomes at four stages.
+    The k 6 rule in four steps, on a toy cohort. Only the twenty-five genomes' positions are drawn
+    by hand; the graph over them is **run, not sketched** — the mutual 6-nearest graph, the discordant
+    edges the ``prune`` rule removes, the CPM clusters at γ 0.70 and the medoid kept from each are
+    computed by the engine's own :mod:`~bacpredict.engine.splits.genome_knn_cpm` and
+    :mod:`~bacpredict.engine.splits.thin_population_by_cpm` functions, so the picture cannot show a
+    rule the cohort was not thinned by. See :func:`cartoon_graph`.
 
 ``deck_thinning_effect.png``
     What the nearest-neighbour lookup is worth after the rule, and what the rule costs in training
@@ -56,11 +60,13 @@ import numpy as np
 import pandas as pd
 from matplotlib.colors import to_rgba
 from matplotlib.lines import Line2D
-from matplotlib.patches import Circle, FancyArrowPatch, FancyBboxPatch
+from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
 
 from bacpredict.apps.pa.plot_sampling_bias_slides import AFTER, BEFORE, change
 from bacpredict.apps.pa.plot_st_resistance_change import build_changes, draw_figure
 from bacpredict.apps.pa.plot_st_size_vs_resistance import BLUE, GRID, INK, INK_SOFT, ORANGE
+from bacpredict.engine.splits.genome_knn_cpm import cpm_labels, knn_indices, medoids, mutual_edges
+from bacpredict.engine.splits.thin_population_by_cpm import accept_matrix
 
 #: The deck's paper, as ``project/deck.css`` sets it. Every figure here is drawn on it, and hands
 #: it to the shared drawing functions too, so a picture sits on a slide without a card edge around
@@ -322,98 +328,112 @@ def shortcut_bars(table: pd.DataFrame, out_path: Path) -> Path:
     return out_path
 
 
-#: The schematic's genomes, as ``(x as a fraction of the panel's x span, y, members, resistant,
-#: discordant members)``. Four groups hold seven genomes, which is the case the rule is built for:
-#: a genome's six nearest are then its own groupmates, so k 6 really is a local neighbourhood. One
-#: holds six, so that its members' sixth-nearest reaches *outside* the group and a bridge survives
-#: the pruning — which is the work left for CPM. Two groups carry one genome whose call differs
-#: from the rest of its clone, and the last genome is alone and differs from everything near it:
-#: those three are what the pruning step protects.
-CARTOON_GROUPS = (
-    (0.165, 0.72, 7, 1, 0),
-    (0.500, 0.74, 7, 1, 1),
-    (0.835, 0.72, 7, 0, 0),
-    (0.380, 0.27, 6, 0, 0),
-    (0.670, 0.27, 7, 0, 1),
-    (0.955, 0.50, 1, 1, 0),
+#: The schematic's genomes: twelve tight groups of one to three, placed by hand so the picture is
+#: legible, with two of them (:data:`CARTOON_MIXED`) carrying both calls. That hand-placement is
+#: *all* that is drawn rather than computed — the graph, the pruning, the clusters and the kept
+#: genomes all come out of :func:`cartoon_graph`, which runs the engine's own functions at the rule
+#: of record on these coordinates.
+CARTOON_CENTRES = (
+    (0.10, 0.80),
+    (0.30, 0.90),
+    (0.50, 0.78),
+    (0.72, 0.88),
+    (0.90, 0.74),
+    (0.18, 0.56),
+    (0.42, 0.52),
+    (0.66, 0.60),
+    (0.88, 0.44),
+    (0.12, 0.24),
+    (0.40, 0.18),
+    (0.70, 0.22),
 )
-#: How far a group's genomes sit from its centre, in the drawing's own units.
-CARTOON_RADIUS = 0.10
+#: How many genomes each centre holds, and the call they mostly carry (1 resistant, 0 susceptible).
+#: Calls are regionally coherent because resistance is clonal: near genomes usually agree, so only a
+#: few of the graph's edges cross a call boundary.
+CARTOON_SIZES = (2, 3, 2, 2, 1, 2, 3, 2, 2, 2, 2, 2)
+CARTOON_CALLS = (1, 1, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0)
+#: The two groups whose last genome disagrees with the rest — the case the pruning step exists for.
+CARTOON_MIXED = frozenset({2, 9})
+#: How far a group's genomes sit from its centre, before the x spread.
+CARTOON_RADIUS = 0.035
+#: The resolution the PsA thinning was run at (``…_prune_k6_g0.7_genomes.csv``; SAMPLING_AND_BIAS §4).
+CARTOON_GAMMA = 0.70
 
 
 def cartoon_world(spread: float = 1.0, seed: int = 11) -> dict[str, np.ndarray]:
     """Lay out the schematic's genomes, so every panel draws the same world.
 
-    The genomes are placed, not sampled, but the neighbour graph over them is not: it is a real
-    6-nearest-neighbour graph on these coordinates (:func:`knn_edges`). That is why the groups are
-    the size they are — a group of seven is the only way six nearest neighbours can be a genome's
-    own clone, which is what k 6 is at 9,017 genomes and what the picture claims.
-
     Parameters
     ----------
     spread : float, optional
-        The width of the drawing, in units of its height. The genomes are laid out in the drawing's
-        own coordinates, so that the neighbour graph is the one the reader sees.
+        How far the genomes are spread in x. A panel is landscape, and the graph is computed on the
+        coordinates as drawn, so the edges in the picture are the edges at the distances shown.
     seed : int, optional
-        The RNG seed for the jitter, so the panels are identical every time.
+        The RNG seed for each group's starting angle, so the panels are identical every time.
 
     Returns
     -------
     dict of str to numpy.ndarray
-        ``xy`` coordinates, ``call`` (1 resistant, 0 susceptible), ``group`` before pruning, and
-        ``cluster`` after a group holding both calls has been split by call.
+        ``xy`` coordinates and ``call`` (1 resistant, 0 susceptible).
     """
     rng = np.random.default_rng(seed)
-    xy, call, group = [], [], []
-    for gid, (cx, cy, n, base, odd) in enumerate(CARTOON_GROUPS):
-        centre = np.array([cx * spread, cy])
-        start = rng.uniform(0, 2 * np.pi)
+    xy, call = [], []
+    for gid, (centre, n, base) in enumerate(zip(CARTOON_CENTRES, CARTOON_SIZES, CARTOON_CALLS, strict=True)):
+        angle = rng.uniform(0, 2 * np.pi)
         for m in range(n):
-            if n == 1:
-                point = centre
-            else:
-                # Round the centre, but at uneven radii, so a clone reads as a blob of near-clones
-                # rather than as a drawn ring. The genome whose call differs sits further out, far
-                # enough to fall outside its group's disc in the last panel — it is its own
-                # cluster once its edges are cut, and the picture has to show that.
-                angle = start + m * 2 * np.pi / n + rng.uniform(-0.22, 0.22)
-                reach = CARTOON_RADIUS * (1.65 if m < odd else rng.uniform(0.72, 1.10))
-                point = centre + reach * np.array([np.cos(angle), np.sin(angle)])
-            xy.append(point)
-            call.append(1 - base if m < odd else base)
-            group.append(gid)
-    xy, call, group = np.array(xy), np.array(call), np.array(group)
-
-    # Cutting a group's discordant edges leaves the odd genome on its own; that is the cluster CPM
-    # then sees, so the clusters are the (group, call) pairs.
-    keys = {k: i for i, k in enumerate(sorted({(g, c) for g, c in zip(group, call, strict=True)}))}
-    cluster = np.array([keys[(g, c)] for g, c in zip(group, call, strict=True)])
-    return {"xy": xy, "call": call, "group": group, "cluster": cluster}
+            step = CARTOON_RADIUS * np.array([np.cos(angle + m * 2.1), np.sin(angle + m * 2.1)])
+            xy.append(np.asarray(centre) + step * (1.0 if n > 1 else 0.0))
+            call.append(1 - base if (gid in CARTOON_MIXED and m == n - 1) else base)
+    return {"xy": np.array(xy) * np.array([spread, 1.0]), "call": np.array(call)}
 
 
-def knn_edges(xy: np.ndarray, k: int) -> list[tuple[int, int]]:
-    """Join every genome to its ``k`` nearest, as the rule does: the undirected union of the kNN.
+def cartoon_graph(xy: np.ndarray, call: np.ndarray, k: int = 6, gamma: float = CARTOON_GAMMA) -> dict:
+    """Run the rule of record on the schematic's genomes, with the engine's own functions.
+
+    A **mutual** k-nearest graph — an edge only where each of the two genomes lists the other, which
+    is what holds every genome's degree at or below ``k`` — then the ``prune`` rule of record, which
+    drops a neighbour whose call differs, then unweighted CPM and one medoid kept per cluster. The
+    functions are imported from :mod:`~bacpredict.engine.splits.genome_knn_cpm` and
+    :mod:`~bacpredict.engine.splits.thin_population_by_cpm` rather than rewritten, so the picture
+    cannot drift away from what the cohort was actually thinned by.
 
     Parameters
     ----------
     xy : numpy.ndarray
-        One row per genome.
-    k : int
-        How many neighbours each genome is joined to.
+        ``[n, 2]`` coordinates, as drawn.
+    call : numpy.ndarray
+        ``[n]`` of 0/1.
+    k : int, optional
+        Neighbours per genome.
+    gamma : float, optional
+        CPM's resolution.
 
     Returns
     -------
-    list of tuple of int
-        Each edge once, as a sorted pair of indices.
+    dict
+        ``mutual`` and ``kept`` edge lists (pairs), ``dropped`` (those the prune removed),
+        ``labels`` (the CPM cluster per genome), ``keep`` (True for each cluster's medoid),
+        ``degree`` (in the mutual graph) and ``D`` (the distances).
     """
-    d = np.linalg.norm(xy[:, None, :] - xy[None, :, :], axis=-1)
-    np.fill_diagonal(d, np.inf)
-    edges = {(min(i, int(j)), max(i, int(j))) for i in range(len(xy)) for j in np.argsort(d[i])[:k]}
-    return sorted(edges)
+    D = np.linalg.norm(xy[:, None, :] - xy[None, :, :], axis=-1)
+    ind = knn_indices(D, k)
+    mutual = [(int(i), int(j)) for i, j in mutual_edges(ind)]
+    kept = [(int(i), int(j)) for i, j in mutual_edges(ind, accept_matrix(ind, call, "prune"))]
+    labels = cpm_labels(len(xy), np.array(kept), gamma, seed=0)
+    degree = np.bincount(np.array(mutual).ravel(), minlength=len(xy))
+    return {
+        "mutual": mutual,
+        "kept": kept,
+        "dropped": [e for e in mutual if e not in set(kept)],
+        "labels": labels,
+        "keep": medoids(labels, D),
+        "degree": degree,
+        "D": D,
+    }
 
 
 def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
-    """Draw the k 6 rule as a four-step schematic.
+    """Draw the k 6 rule as a four-step schematic, computed rather than drawn.
 
     Parameters
     ----------
@@ -435,27 +455,20 @@ def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
     card_x = (MARGIN, MARGIN + card_w + COL_GAP, MARGIN + 2 * (card_w + COL_GAP))
     card_y = (1 - MARGIN - card_h, MARGIN)
     # The slide is twice as wide as the picture is tall, so a panel is landscape and its genomes
-    # are spread to match: x span ÷ y span is set to the panel's width ÷ height, which is what
-    # keeps the cluster discs of the last step round.
+    # are spread to match: x span ÷ y span is set to the panel's width ÷ height.
     spread = (Y_HI - Y_LO) * (panel_w * FIG_W) / (panel_h * FIG_H)
 
     world = cartoon_world(spread)
-    xy, call, cluster = world["xy"], world["call"], world["cluster"]
-    edges = knn_edges(xy, k)
-    concordant = [(i, j) for i, j in edges if call[i] == call[j]]
-    discordant = [(i, j) for i, j in edges if call[i] != call[j]]
+    xy, call = world["xy"], world["call"]
+    graph = cartoon_graph(xy, call, k)
+    labels, keep = graph["labels"], graph["keep"]
+    within = [(i, j) for i, j in graph["kept"] if labels[i] == labels[j]]
 
-    # The focal genome of panel 2, picked out of the middle group so its k edges sit in clear air.
-    d = np.linalg.norm(xy[:, None, :] - xy[None, :, :], axis=-1)
-    np.fill_diagonal(d, np.inf)
-    focal = int(np.argmin(np.abs(xy[:, 0] - 0.50 * spread) + np.abs(xy[:, 1] - 0.74)))
-    near = list(np.argsort(d[focal])[:k])
-
-    keep = np.zeros(len(xy), dtype=bool)
-    for c in np.unique(cluster):
-        members = np.flatnonzero(cluster == c)
-        centre = xy[members].mean(axis=0)
-        keep[members[np.argmin(np.linalg.norm(xy[members] - centre, axis=1))]] = True
+    # The focal genome of panel 2: one whose mutual graph holds all k of its edges, nearest the
+    # middle of the panel, so that what the title says can be counted in clear air.
+    full = np.flatnonzero(graph["degree"] == k)
+    focal = int(full[np.argmin(np.hypot(xy[full, 0] - spread / 2, xy[full, 1] - 0.55))])
+    near = [j for i, j in graph["mutual"] if i == focal] + [i for i, j in graph["mutual"] if j == focal]
 
     fig = plt.figure(figsize=(FIG_W, FIG_H), facecolor=SURFACE)
     # A staircase over three columns: step 1 top left, step 2 top middle, then down to step 3
@@ -509,47 +522,49 @@ def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
             ax.spines[side].set_visible(False)
 
         if step == 1:
-            # The whole graph, every genome joined to its k nearest, with one genome's own k drawn
-            # over it so that what the title says can be counted.
-            for i, j in edges:
-                ax.plot(xy[[i, j], 0], xy[[i, j], 1], color=EDGE, lw=1.2, zorder=1)
+            # The whole mutual graph, with one genome's own k edges drawn over it so that what the
+            # title says can be counted.
+            for i, j in graph["mutual"]:
+                ax.plot(xy[[i, j], 0], xy[[i, j], 1], color=EDGE, lw=1.3, zorder=1)
             for j in near:
                 ax.plot(xy[[focal, j], 0], xy[[focal, j], 1], color=INK, lw=2.2, zorder=2)
             ax.plot(*xy[focal], marker="o", ms=21, mfc="none", mec=INK, mew=2.0, zorder=5)
-            ax.annotate(
+            ax.text(
+                xy[focal][0] - 0.055,
+                xy[focal][1] - 0.075,
                 f"k = {k}",
-                xy=xy[focal],
-                xytext=(xy[focal][0] - 0.10, xy[focal][1] - 0.27),
                 fontsize=MID,
                 color=INK,
-                ha="center",
+                ha="right",
+                va="top",
+                zorder=6,
+                path_effects=[pe.withStroke(linewidth=6.0, foreground=CARD)],
             )
         elif step == 2:
-            # The same graph again: what survives stays pale, what goes is dashed and dark. There
-            # are twenty-odd cut edges, so they are marked as lines rather than each with a cross.
-            for i, j in concordant:
-                ax.plot(xy[[i, j], 0], xy[[i, j], 1], color=EDGE, lw=1.2, zorder=1)
-            for i, j in discordant:
-                ax.plot(xy[[i, j], 0], xy[[i, j], 1], color=INK, lw=1.7, ls=(0, (2.4, 2.0)), zorder=2)
+            # The same graph again: what survives stays pale, what goes is dashed and dark.
+            for i, j in graph["kept"]:
+                ax.plot(xy[[i, j], 0], xy[[i, j], 1], color=EDGE, lw=1.3, zorder=1)
+            for i, j in graph["dropped"]:
+                ax.plot(xy[[i, j], 0], xy[[i, j], 1], color=INK, lw=1.8, ls=(0, (2.4, 2.0)), zorder=2)
         elif step == 3:
-            within = [(i, j) for i, j in concordant if cluster[i] == cluster[j]]
+            # The surviving graph of step 3 again, with each cluster's own links picked out over
+            # it in that cluster's call colour, because a cluster holds one call. The pale links
+            # left between them are the concordant edges CPM cuts: the boundaries it draws.
+            for i, j in graph["kept"]:
+                ax.plot(xy[[i, j], 0], xy[[i, j], 1], color=EDGE, lw=1.3, zorder=1)
             for i, j in within:
-                ax.plot(xy[[i, j], 0], xy[[i, j], 1], color=EDGE, lw=1.2, zorder=1)
+                colour = ORANGE if call[i] else BLUE
+                ax.plot(xy[[i, j], 0], xy[[i, j], 1], color=to_rgba(colour, 0.55), lw=5.0, zorder=2)
             ax.text(
                 0.02,
                 0.02,
-                f"{keep.sum()} of {len(xy)} kept",
+                f"{int(keep.sum())} of {len(xy)} kept, in {len(np.unique(labels))} clusters",
                 ha="left",
                 va="bottom",
                 fontsize=MID,
                 color=INK,
                 transform=ax.transAxes,
             )
-            for c in np.unique(cluster):
-                members = np.flatnonzero(cluster == c)
-                centre = xy[members].mean(axis=0)
-                radius = float(np.linalg.norm(xy[members] - centre, axis=1).max()) + 0.038
-                ax.add_patch(Circle(centre, radius, facecolor=GRID, edgecolor="none", alpha=1.0, zorder=0))
 
         for idx, (point, resistant) in enumerate(zip(xy, call, strict=True)):
             colour = ORANGE if resistant else BLUE
@@ -561,8 +576,8 @@ def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
     handles = [
         Line2D([], [], marker="o", ls="none", ms=11, color=ORANGE, label="resistant"),
         Line2D([], [], marker="o", ls="none", ms=11, color=BLUE, label="susceptible"),
-        Line2D([], [], ls=(0, (2.4, 2.0)), lw=1.7, color=INK, label="edge removed: R/S calls disagree"),
         Line2D([], [], ls="-", lw=1.6, color=EDGE, label="edge kept: both calls the same"),
+        Line2D([], [], ls=(0, (2.4, 2.0)), lw=1.8, color=INK, label="edge removed: R/S calls disagree"),
         Line2D(
             [],
             [],
@@ -581,11 +596,21 @@ def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
         ncols=1,
         frameon=False,
         fontsize=BIG,
-        labelspacing=1.1,
-        bbox_to_anchor=(card_x[0] + card_w / 2, card_y[1] + card_h / 2),
+        labelspacing=1.0,
+        bbox_to_anchor=(card_x[0] + card_w / 2, card_y[1] + card_h / 2 + 0.072),
     )
     for text in leg.get_texts():
         text.set_color(INK)
+    fig.text(
+        card_x[0] + card_w / 2,
+        card_y[1] + 0.028,
+        "An edge needs each genome to list the other,\nso a genome can end with fewer than six.",
+        ha="center",
+        va="bottom",
+        ma="center",
+        fontsize=SMALL,
+        color=INK_SOFT,
+    )
 
     # One arrow per gutter, reaching almost card to card, so the eye is told where to go next.
     inset = 0.006
