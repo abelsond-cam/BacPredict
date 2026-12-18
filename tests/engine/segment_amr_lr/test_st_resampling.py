@@ -15,8 +15,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
 
-from bacpredict.engine.segment_amr_lr import st_resampling as st  # noqa: E402
-from bacpredict.engine.segment_amr_lr.fit_lr import cross_fit_segment_logits  # noqa: E402
+from bacpredict.engine.segment_amr_lr import st_resampling as st
+from bacpredict.engine.segment_amr_lr.fit_lr import cross_fit_segment_logits
 
 
 def _st_map(n_per_st: dict[str, int]) -> tuple[dict[str, str], list[str]]:

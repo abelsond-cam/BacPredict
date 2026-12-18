@@ -14,7 +14,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
 
-from bacpredict.engine.segment_amr_lr import collect_gene_stability as collect  # noqa: E402
+from bacpredict.engine.segment_amr_lr import collect_gene_stability as collect
 
 DRUG = "ciprofloxacin"
 
