@@ -9101,22 +9101,50 @@ calls them markers as though that were settled.
 - ⚠ The mechanism classes in this block are from Claude's recall of the literature, not checked against a
   source in session. The documented-drug specifics David referred to are not yet pinned to a citation.
 
-**In flight — the C₁ extension for seven drugs** (`fine-chain` @ `99d7f72`, jobs 59009281–59009289, CPU
-only). Six drugs (tobramycin, levofloxacin, amikacin, meropenem, cefepime, aztreonam) chose C₁ = 0.0001, the
-**bottom** of the first grid; ceftazidime chose 0.01, its **top**. Layer 1 at 10⁻⁶ and 10⁻⁵ for the six is
-**complete** (jobs 58977436–58977455, 18–36 min each); ceftazidime's layer 1 at 0.1 and 1 is running. Each
-drug's all-gene lasso is then refitted over all five strengths, C₁ and C₂ chosen together on validate. **The
-refits overwrite `lasso_allgenes_fine_*`, so none of the nine drugs' AUROCs is entered here yet** — only the
-mechanism read above, which is marked provisional for every drug but those that chose an interior C₁
-(imipenem and piperacillin-tazobactam, both 0.001).
+**The C₁ extension: eight of nine PsA drugs are settled, and the first pass held**
+(`fine-chain` @ `99d7f72`, jobs 59009281–59009289, CPU only; read from
+`lasso_allgenes_fine_layered_gene_head_<drug>.csv`, the row where `c1_chosen` is true).
+Six drugs had chosen C₁ = 0.0001, the **bottom** of the first grid {0.0001, 0.001, 0.01}; the grid was
+extended to 10⁻⁶ and the all-gene lasso refitted over all five strengths, C₁ and C₂ chosen together on
+validate. **The chosen C₁ is now interior for every settled drug, and the path never ends at an end.**
 
-- ⚠ **The first attempt at these six refits failed in four seconds each** (jobs 58977438–58977455, exit 1).
+| drug | C₁ | grid | genes | validate | holdout | `test_thinned` | `holdout_st` |
+|---|--:|---|--:|--:|--:|--:|--:|
+| tobramycin | 0.0001 | 10⁻⁶–10⁻² (5) | 105 | 0.9075 | **0.9389** | 0.9193 | 0.9498 |
+| levofloxacin | **10⁻⁵** | 10⁻⁶–10⁻² (5) | 159 | 0.9280 | 0.9273 | 0.9102 | 0.9693 |
+| amikacin | 0.0001 | 10⁻⁶–10⁻² (5) | 195 | 0.8551 | 0.9161 | 0.8955 | 0.8362 |
+| imipenem | 0.001 | 10⁻⁴–10⁻² (3) | 87 | 0.8903 | 0.9115 | 0.8888 | 0.8840 |
+| meropenem | 0.0001 | 10⁻⁶–10⁻² (5) | 124 | 0.8805 | 0.9022 | 0.8721 | 0.8093 |
+| piperacillin-tazobactam | 0.001 | 10⁻⁴–10⁻² (3) | 148 | 0.8318 | 0.8845 | 0.8500 | 0.6888 |
+| cefepime | 0.0001 | 10⁻⁶–10⁻² (5) | 204 | 0.8129 | 0.8507 | 0.8150 | 0.7654 |
+| aztreonam | 0.0001 | 10⁻⁶–10⁻² (5) | 166 | 0.7672 | 0.8321 | 0.8012 | 0.5849 |
+
+- **Five of the six refits returned the same model.** Tobramycin, amikacin, meropenem, cefepime and
+  aztreonam all kept C₁ = 0.0001 with 10⁻⁵ and 10⁻⁶ now on offer, and their gene counts and every read-out
+  are unchanged. **Only levofloxacin moved**, to 10⁻⁵: 118 → 159 genes, validate 0.9258 → 0.9280, holdout
+  0.9306 → 0.9273. **The meropenem and tobramycin mechanism reads below are therefore final**, and their
+  top tens reproduce node for node.
+- **These drugs want a stronger layer-1 penalty than ciprofloxacin** (which chose 0.001 from six values)
+  and keep two to four times as many genes: 87–204 against 97. Both point to more diffuse signal and no
+  single dominant locus.
+- ⚠ **Two near-ties on validate decide a visible holdout difference.** Meropenem: C₁ = 0.0001 wins on
+  validate by 0.0004 (0.8805 vs 0.8801) and is 0.007 **lower** on holdout than the C₁ = 0.001 it beat
+  (0.9022 vs 0.9096), which also keeps 339 genes rather than 124. The same pattern decided *parC*'s rank in
+  the three-gene ciprofloxacin arms. Validate at 433–659 genomes cannot resolve differences this small;
+  where it is this close the gene list is not well determined by the data.
+- ⚠ **Ceftazidime is not settled.** It chose C₁ = 0.01, the **top** of its three-value grid, so its grid is
+  being extended **upward** to 0.1 and 1 (jobs 59009287–59009289, in flight). Its first-pass numbers
+  (199 genes, holdout 0.8826) and the AmpC mechanism read below stand only until that lands.
+- **The first attempt at the six refits failed in four seconds each** (jobs 58977438–58977455, exit 1).
   The layer-1 writer names its file with Python's `{c:g}`, so C₁ = 0.000001 is written `c1e-06`, while the
-  driver built the path from the strength as typed and looked for `c0.000001`. The matrices were complete and
-  sitting beside the name that was asked for. Fixed at `99d7f72` by normalising through `printf '%g'`, which
-  agrees with Python's formatter on every strength any arm has used; `tests/apps/pa/test_gene_subset_driver_c_tag.py`
-  holds the two formatters together. The same mismatch silently defeated the "exists; not resubmitted" check,
-  so a rerun would have refitted layer 1 rather than reusing it.
+  driver built the path from the strength as typed and looked for `c0.000001`. The matrices were complete,
+  sitting beside the name that was asked for. Fixed at `99d7f72` by normalising through `printf '%g'`,
+  which agrees with Python's formatter on every strength any arm has used;
+  `tests/apps/pa/test_gene_subset_driver_c_tag.py` holds the two formatters together. The same mismatch
+  silently defeated the "exists; not resubmitted" check, so a rerun would have refitted layer 1 rather
+  than reusing it.
+- ⚠ No number in this table was recomputed independently; the verifier subagent was stopped by the model
+  provider's safeguards earlier in this work and has not been retried.
 
 **Parked at David's direction (2026-12-18): a p-value for every node.** The lasso's weights are a
 penalised fit's coefficients — shrunk, without standard errors, and among correlated genes one is kept and
