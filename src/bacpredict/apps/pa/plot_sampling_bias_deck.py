@@ -16,9 +16,10 @@ reused unchanged.
     point set so that the four panels are the same genomes at four stages.
 
 ``deck_thinning_effect.png``
-    What the rule costs in training genomes, and what the nearest-neighbour lookup is worth
-    afterwards — before being the untouched cohort on the untouched holdout, after being the thinned
-    cohort on the cluster-disjoint holdout.
+    What the nearest-neighbour lookup is worth after the rule, and what the rule costs in training
+    genomes — before being the untouched cohort on the untouched holdout, after being the thinned
+    cohort on the cluster-disjoint holdout. Neither panel carries a heading: the deck sets both, as
+    HTML above the picture, so they can be reworded without redrawing it.
 
 ``deck_st_change_<drug>.png``
     The per-ST change against the rate before thinning, drawn by
@@ -65,11 +66,6 @@ AQUA = "#00b894"
 
 #: Type sizes. A slide is read from the back of a room, so nothing below 12 pt says anything.
 BIG, MID, SMALL = 19.0, 15.0, 12.5
-
-#: The two headings of ``deck_thinning_effect.png``, one per panel, kept apart and named here so
-#: either can be reworded without touching the drawing code.
-AUROC_TITLE = "AUROC by nearest training genome"
-KEPT_TITLE = "Thinning removes 45-50% genomes"
 
 #: The four drugs, in the order every figure draws them.
 DRUGS = ("ciprofloxacin", "ceftazidime", "meropenem", "tobramycin")
@@ -500,7 +496,11 @@ def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
 
 
 def thinning_effect(table: pd.DataFrame, out_path: Path) -> Path:
-    """Draw what the rule removes, and what the near-clone lookup is worth afterwards.
+    """Draw what the near-clone lookup is worth after the rule, and what the rule removes.
+
+    Two panels, neither titled — the deck writes a heading over each one in HTML, so that the
+    wording is editable without a re-render. Left is the nearest-neighbour AUROC before and after;
+    right is the training genomes kept against the total.
 
     Parameters
     ----------
@@ -560,7 +560,6 @@ def thinning_effect(table: pd.DataFrame, out_path: Path) -> Path:
     ax.set_xticks([0.5, 0.6, 0.7, 0.8, 0.9])
     ax.xaxis.grid(True, color=GRID, lw=1.0, zorder=0)
     ax.set_axisbelow(True)
-    ax.set_title(AUROC_TITLE, fontsize=BIG, color=INK, pad=26, loc="left")
     ax.set_xlabel("AUROC", fontsize=MID, color=INK_SOFT, labelpad=10)
 
     ax = axes[1]
@@ -588,9 +587,8 @@ def thinning_effect(table: pd.DataFrame, out_path: Path) -> Path:
     ax.set_xlim(0, max(table["train_before"]) * 1.26)
     ax.set_xticks([])
     ax.spines["bottom"].set_visible(False)
-    ax.set_title(KEPT_TITLE, fontsize=BIG, color=INK, pad=26, loc="left")
 
-    fig.subplots_adjust(left=0.105, right=0.992, top=0.895, bottom=0.135, wspace=0.12)
+    fig.subplots_adjust(left=0.105, right=0.992, top=0.965, bottom=0.135, wspace=0.12)
     fig.savefig(out_path, dpi=200, facecolor=SURFACE)
     plt.close(fig)
     return out_path
