@@ -71,6 +71,8 @@ SURFACE = "#fafaf7"
 #: (slot 2). Those three slots clear the all-pairs colour-vision floors in light mode; a fourth
 #: series would not, which is why no figure here carries one.
 AQUA = "#00b894"
+#: How far the schematic's genomes are spread in x relative to y. See :func:`cpm_cartoon`.
+SPREAD = 1.47
 
 #: Type sizes. A slide is read from the back of a room, so nothing below 12 pt says anything.
 BIG, MID, SMALL = 19.0, 15.0, 12.5
@@ -403,6 +405,12 @@ def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
         ``out_path``.
     """
     world = cartoon_world()
+    # The slide is far wider than it is tall, and the staircase is three columns across. Spreading
+    # the schematic's genomes in x makes each panel landscape, so the four of them fill the slide
+    # instead of sitting as a small square in the middle of it. Every distance downstream — the
+    # edges, the focal genome's k nearest, each cluster's medoid — is computed on the spread
+    # coordinates, so the picture stays internally consistent.
+    world["xy"] = world["xy"] * np.array([SPREAD, 1.0])
     xy, call, cluster = world["xy"], world["call"], world["cluster"]
     edges = _group_edges(world)
     concordant = [(i, j) for i, j in edges if call[i] == call[j]]
@@ -411,7 +419,7 @@ def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
     # The focal genome of panel 2: the one whose k nearest are easiest to read.
     d = np.linalg.norm(xy[:, None, :] - xy[None, :, :], axis=-1)
     np.fill_diagonal(d, np.inf)
-    focal = int(np.argmin(np.abs(xy[:, 0] - 0.66) + np.abs(xy[:, 1] - 0.60)))
+    focal = int(np.argmin(np.abs(xy[:, 0] - 0.66 * SPREAD) + np.abs(xy[:, 1] - 0.60)))
     near = list(np.argsort(d[focal])[:k])
 
     keep = np.zeros(len(xy), dtype=bool)
@@ -420,18 +428,19 @@ def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
         centre = xy[members].mean(axis=0)
         keep[members[np.argmin(np.linalg.norm(xy[members] - centre, axis=1))]] = True
 
-    fig = plt.figure(figsize=(9.2, 9.4), facecolor=SURFACE)
-    # Two rows read as a zigzag — along the top, down to the left, along the bottom — with the
-    # gaps wide enough for an arrow between steps. Each panel is square in inches, so the cluster
-    # discs of the last step are drawn round.
-    panel_w, panel_h = 0.372, 0.364
-    cols = (0.045, 0.583)
-    rows = (0.589, 0.105)
+    fig = plt.figure(figsize=(16.6, 8.2), facecolor=SURFACE)
+    # A staircase over three columns: step 1 top left, step 2 top middle, then down to step 3
+    # bottom middle and along to step 4 bottom right. The two cells the staircase leaves empty are
+    # the top right, which gives the diagonal its air, and the bottom left, which holds the legend.
+    # Panel width ÷ height matches the x ÷ y span below, so the cluster discs of step 4 are round.
+    panel_w, panel_h = 0.292, 0.390
+    cols = (0.012, 0.354, 0.696)
+    rows = (0.552, 0.045)  # the bottom edge of each row
     axes = [
         fig.add_axes((cols[0], rows[0], panel_w, panel_h)),
         fig.add_axes((cols[1], rows[0], panel_w, panel_h)),
-        fig.add_axes((cols[0], rows[1], panel_w, panel_h)),
         fig.add_axes((cols[1], rows[1], panel_w, panel_h)),
+        fig.add_axes((cols[2], rows[1], panel_w, panel_h)),
     ]
     titles = [
         "every genome, by sketch distance",
@@ -441,7 +450,7 @@ def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
     ]
     for step, (ax, title) in enumerate(zip(axes, titles, strict=True)):
         ax.set_facecolor(SURFACE)
-        ax.set_xlim(0.00, 1.00)
+        ax.set_xlim(0.00, SPREAD)
         ax.set_ylim(0.05, 1.02)
         ax.set_xticks([])
         ax.set_yticks([])
@@ -514,15 +523,30 @@ def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
         ),  # fmt: skip
     ]
     leg = fig.legend(
-        handles=handles, loc="lower center", ncols=2, frameon=False, fontsize=MID, bbox_to_anchor=(0.5, 0.004)
+        handles=handles,
+        loc="center",
+        ncols=1,
+        frameon=False,
+        fontsize=BIG,
+        labelspacing=1.1,
+        bbox_to_anchor=(cols[0] + panel_w / 2, rows[1] + panel_h / 2),
     )
     for text in leg.get_texts():
         text.set_color(INK)
 
-    for (x0, y0), (x1, y1), bend in (
-        ((0.431, 0.771), (0.569, 0.771), 0.0),  # step 1 to step 2, along the top
-        ((0.700, 0.580), (0.330, 0.516), 0.22),  # step 2 down to step 3, the turn of the zigzag
-        ((0.431, 0.287), (0.569, 0.287), 0.0),  # step 3 to step 4, along the bottom
+    for (x0, y0), (x1, y1) in (
+        (
+            (0.312, 0.747),
+            (0.350, 0.747),
+        ),  # step 1 to step 2, along the top
+        (
+            (0.500, 0.544),
+            (0.500, 0.496),
+        ),  # step 2 down to step 3, the turn of the staircase
+        (
+            (0.654, 0.240),
+            (0.692, 0.240),
+        ),  # step 3 to step 4, along the bottom
     ):
         fig.add_artist(
             FancyArrowPatch(
@@ -533,7 +557,6 @@ def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
                 mutation_scale=26,
                 linewidth=2.2,
                 color=INK_SOFT,
-                connectionstyle=f"arc3,rad={bend}",
                 zorder=6,
             )
         )
