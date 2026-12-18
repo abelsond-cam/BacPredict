@@ -100,3 +100,28 @@ def test_measure_slot_refuses_a_cohort_with_no_adjacent_pair():
     with pytest.raises(ValueError, match="one PAO1 locus apart"):
         measure_slot(np.random.default_rng(0).normal(size=(20, 3)), node_ids,
                      np.repeat(["a", "b"], 10), _loci(node_ids, [100, 200, 300]))
+
+
+def test_spectrum_separates_one_shared_direction_from_a_low_dimensional_slot():
+    """Pairwise |r| cannot tell these apart; the spectrum must."""
+    from bacpredict.apps.pa.slot_logit_coupling import logit_spectrum
+
+    rng = np.random.default_rng(3)
+    n, p = 400, 60
+    shared = rng.normal(size=(n, 1))
+    one_direction = shared + 0.5 * rng.normal(size=(n, p))      # one shared PC, rich remainder
+    basis = rng.normal(size=(n, 3))
+    low_rank = basis @ rng.normal(size=(3, p)) + 0.01 * rng.normal(size=(n, p))
+
+    rich, thin = logit_spectrum(one_direction), logit_spectrum(low_rank)
+    assert rich["pc1_share"] > 0.4 and thin["pc1_share"] > 0.4   # both look coupled pairwise
+    # what is left once the leading directions are taken is what a lasso has to work with
+    assert rich["pcs_to_90"] > 5 * thin["pcs_to_90"]
+    assert rich["effective_rank"] > thin["effective_rank"]
+
+
+def test_spectrum_refuses_an_all_flat_matrix():
+    from bacpredict.apps.pa.slot_logit_coupling import logit_spectrum
+
+    with pytest.raises(ValueError, match="no spectrum|flat"):
+        logit_spectrum(np.zeros((10, 4)))

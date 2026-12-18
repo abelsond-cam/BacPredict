@@ -9229,12 +9229,62 @@ logits do, not a reading of the weights — the layer-1 heads are not saved, so 
 the 960 ESM columns against the 960 Bacformer columns, for a handful of genes) needs a small job and has
 not been run.
 
-**In flight — the concatenated ESM+Bacformer arm** (jobs 59068007–59068018, CPU only, 1,920 columns per
-slot). Layer 1 at C₁ ∈ {10⁻⁶ … 10⁻²}; the first matrices are clean (4,545 genomes × 14,007 nodes, 0 of
-84,042 fits hit the iteration cap) at 1:47–1:50 per C₁ against 23–26 min for Bacformer. The fine all-gene
-lasso is chained behind each drug's five. Bacformer's own layer 2 took 1:25 and 1:30 against 1–17 min for
-the ESM arms, which tracks its wider logits: median column sd on the ciprofloxacin train rows is 0.4363
-against ESM's 0.2786, so more genes are active along the path.
+**The concatenated ESM+Bacformer slot, all-gene lasso** (jobs 59068007–59068018 @ `ccaf791`;
+`…/layered_gene_head_esm_bacformer/lasso_allgenes_fine_layered_gene_head_<drug>.csv`, the `c1_chosen`
+rows). Every slot holds that gene's ESM-C vector and its frozen contextualised Bacformer vector, 1,920
+columns, standardised column by column inside layer 1 as every arm already is.
+
+| drug | slot | C₁ | genes | validate | holdout | `test_thinned` | ST holdout |
+|---|---|--:|--:|--:|--:|--:|--:|
+| ciprofloxacin | ESM | 0.001 | 97 | 0.9286 | **0.9164** | 0.9046 | 0.9530 |
+| ciprofloxacin | Bacformer | 0.001 | 118 | 0.9026 | 0.8960 | 0.8788 | 0.9429 |
+| ciprofloxacin | ESM+Bacformer | 0.0001 | **74** | 0.9236 | 0.9119 | 0.8985 | **0.9555** |
+| meropenem | ESM | 0.0001 | 124 | 0.8805 | 0.9022 | 0.8721 | 0.8093 |
+| meropenem | Bacformer | 0.0001 | 165 | 0.8795 | 0.9001 | 0.8653 | **0.8611** |
+| meropenem | ESM+Bacformer | 0.0001 | 129 | 0.8816 | **0.9043** | 0.8720 | 0.8400 |
+
+- **The concatenation is ESM's equal, not its better.** Ciprofloxacin −0.0045 on holdout, meropenem
+  +0.0021: both inside the spread we have been treating as noise, and neither is the 1–2 points David's
+  hypothesis (2026-12-18) looked for. All three arms chose an interior C₁; every chosen point converged,
+  none at a path end, optimality violation ≤ 3.2 × 10⁻⁴.
+- **It is the sparsest arm for ciprofloxacin — 74 genes against ESM's 97 and Bacformer's 118 — with the
+  same mechanism set at the top**: *gyrA* 1, *oprD* 2, ***gyrB* 3**, IS6100 transposase 4, *mexR* 6,
+  *mexZ* 7, *nalD* 8. **It recovers *gyrB*, which the Bacformer arm drops**, at the rank ESM gives it.
+  For meropenem its first four are ESM's first four, in order.
+- **On the held-out-ST read-out every contextual arm is at or above ESM, in both drugs**: ciprofloxacin
+  0.9555 and 0.9429 against 0.9530, meropenem 0.8400 and **0.8611** against 0.8093. Meropenem's is the
+  one place Bacformer alone is clearly best, by 0.0518. That read-out is genomes of lineages no head saw.
+  ⚠ Both ST holdouts are small (123 and 207 genomes) and this is one draw, not a design.
+
+**Claude's recorded prediction was half right, and the half that failed is the informative one.** Its
+premise held — the concatenated logits are nearly as coupled as Bacformer's (random pair 0.6027 against
+0.6523, ESM 0.0802) — but the conclusion drawn from it, that layer 2 would struggle with the same
+near-collinear design, did not: the arm matched ESM and kept **fewer** genes. **Pairwise \|r\| overstates
+the problem**, and the spectrum of the same matrices says why (`apps/pa/slot_logit_coupling.py
+--spectrum`, ciprofloxacin at C₁ = 0.001, standardised columns):
+
+| slot | PC1 share | PC1–5 | PCs to 90 % | effective rank |
+|---|--:|--:|--:|--:|
+| ESM | 9.5 % | 18.8 % | 1,290 | 642.8 |
+| Bacformer | 28.0 % | 34.6 % | 1,228 | 267.2 |
+| ESM+Bacformer | 26.2 % | 33.1 % | 1,245 | 296.1 |
+
+- **The coupling is mostly one direction.** PC1 holds 28 % of a Bacformer slot's variance against ESM's
+  9.5 %, which is what lifts every pair's correlation. **What is left is comparably rich in all three**:
+  1,228, 1,245 and 1,290 components to reach 90 %. A lasso can absorb one shared direction; it is not the
+  same obstacle as a genuinely low-dimensional slot.
+- **Hypothesis, not decided.** If one shared direction is absorbable, Bacformer's 0.020 loss is not about
+  coupling at all but about what replaced ESM's gene-specific directions in the remainder — and the
+  concatenation keeps those, which is why it recovers *gyrB* and the ESM ordering. **What would test it:**
+  the weight split inside a concatenated head, ‖w‖ over the 960 ESM columns against the 960 Bacformer
+  columns. The heads are not saved, so this needs a small job on a handful of genes; it is also the test
+  of David's second clause, that the ridge favours the ESM half.
+- ⚠ **No number in this block was independently recomputed**; the verifier subagent remains blocked.
+
+**Run cost, for sizing the other eight drugs.** Concatenated layer 1 took 1:47–2:21 per C₁ against 23–26
+min for Bacformer (twice the columns, node batch halved to 250), and its layer 2 1:00 and 1:05 against
+Bacformer's 1:25 and 1:30 and the ESM arms' 1–17 min. All 24 jobs completed, no failures. The first
+concatenated matrix is clean: 4,545 genomes × 14,007 nodes, 0 of 84,042 fits hit the iteration cap.
 
 **Decision of record (David, 2026-12-18): a mobile-element hit is a causal candidate, not a dismissal.**
 Insertion sequences and integron integrases are not only clone markers. An IS carries its own outward-facing

@@ -74,6 +74,28 @@ def _standardise(x: np.ndarray) -> np.ndarray:
     return (x - x.mean(axis=0)) / np.where(sd > 0, sd, 1.0)
 
 
+def logit_spectrum(x: np.ndarray) -> dict[str, float]:
+    """How concentrated a slot's logit variance is, over the standardised columns.
+
+    Pairwise |r| cannot tell one shared direction from many.  A single direction running through
+    every column raises every pair's correlation, yet a lasso can absorb it in one gene and work
+    with what is left; a slot whose structure is genuinely low-dimensional has less left to work
+    with.  ``pcs_to_90`` and ``effective_rank`` (the exponential of the spectrum's entropy) measure
+    the second thing, and ``pc1_share`` the first.
+    """
+    z = _standardise(x)
+    eigenvalues = np.clip(np.linalg.eigvalsh(z @ z.T / z.shape[1])[::-1], 0.0, None)
+    total = eigenvalues.sum()
+    if total <= 0:
+        raise ValueError("every column is flat, so there is no spectrum to report")
+    fraction = eigenvalues / total
+    nonzero = fraction[fraction > 0]
+    return {"pc1_share": float(fraction[0]),
+            "pc1_to_5_share": float(fraction[:5].sum()),
+            "pcs_to_90": float(np.searchsorted(np.cumsum(fraction), 0.90) + 1),
+            "effective_rank": float(np.exp(-(nonzero * np.log(nonzero)).sum()))}
+
+
 def pair_correlations(x: np.ndarray, left: np.ndarray, right: np.ndarray) -> np.ndarray:
     """|Pearson r| between the column pairs ``(left[i], right[i])`` of ``x``."""
     z = _standardise(x)
@@ -133,6 +155,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--pao1-nodes", type=Path, required=True,
                         help="CSV mapping node_id to a PAO1 locus tag, with columns node_id and pa")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--spectrum", action="store_true",
+                        help="also report how concentrated the logit variance is")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -146,7 +170,10 @@ def main(argv: list[str] | None = None) -> None:
         result = measure_slot(logit, node_ids, groups, loci, seed=args.seed)
         logger.info("%s: %d nodes, %d train genomes, %d lineage units",
                     path.name, result.n_nodes, result.n_train, result.n_lineage_units)
-        rows.append({"scores": path.name, **result.summary()})
+        row = {"scores": path.name, **result.summary()}
+        if args.spectrum:
+            row |= logit_spectrum(logit)
+        rows.append(row)
     print(pd.DataFrame(rows).to_string(index=False))
 
 
