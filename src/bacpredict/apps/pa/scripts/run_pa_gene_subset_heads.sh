@@ -33,6 +33,9 @@
 #                   genomes and nodes it should. Exits 1 if not.
 #   layer2-fit      CPU: the gene weights, ridge and lasso, over four input sets of genes; fitted on
 #                   train's out-of-fold logits, with C1 and C2 chosen together on validate.
+#   fine-chain      CPU, one command for a drug with nothing yet: every layer-1 strength, then the lasso
+#                   over every gene at the fine path density behind them, C1 and C2 chosen on validate.
+#                   The per-drug form of `entry-order`, which reads one already-chosen strength.
 #   layer2-elastic-net  CPU: the same fit with an elastic net at layer 2 (a mix of ridge and lasso), at each
 #                   lasso share of PA_LASSO_SHARES, on the two input sets where ridge and lasso differ.
 #   layer2-refits   CPU: two refits that each ask one question of the all-gene lasso. (a) gyrA + gyrB plus
@@ -577,6 +580,7 @@ submit_layer2_arm() {  # submit_layer2_arm <arm> <penalty> <selector and other f
         --job-name="pa-layer2-$arm" --time="$LAYER2_TIME" --mem="$LAYER2_MEM" \
         --cpus-per-task="$LAYER2_CPUS" \
         --output="$LOGS/pa-layer2-${arm}_%J.out" --error="$LOGS/pa-layer2-${arm}_%J.err" \
+        "${DEPENDENCY[@]}" \
         --wrap="cd '$ARRAY_REPO' && $ONE_THREAD PYTHONPATH='$ARRAY_REPO/src' '$PY' -m \
             bacpredict.engine.segment_amr_lr.fit_layered_gene_head \
             --scores $matrices --split-table '$SPLIT_TABLE' --out-dir '$LAYERED_OUT' --drug '$DRUG' \
@@ -757,6 +761,44 @@ stage_layer2_fit() {
     # mem/cores: a matrix is 255 MB and each of the four workers holds one as float64 with its train copy,
     # about 2 GB. wall: on a synthetic matrix of the real size the ridge path took 37 s and the lasso path
     # 5 min per C1; real gene scores are more correlated, so this is padded, and 2 h still routes to short.
+}
+
+stage_fine_chain() {
+    # One command for a drug that has nothing yet: every layer-1 strength, then the fine all-gene lasso
+    # behind them. The lasso is `entry-order` (Run A) generalised -- Run A read one matrix because six
+    # strengths had already been fitted for ciprofloxacin and validate had chosen among them. Here C1 and
+    # C2 are chosen together on validate, as the plan's layer-2 arms do, and the path is ten times as
+    # dense, so genes enter close to one at a time and the order of entry is the estimator's own ranking.
+    preflight
+    mkdir -p "$LAYERED_OUT"
+    echo "=== $DRUG: layer 1 over C1 in {$LAYER1_C}, then the fine all-gene lasso -> $LAYERED_OUT"
+    local c jid after=()
+    for c in $LAYER1_C; do
+        if [[ -s $(layer1_matrix "$c") ]]; then
+            echo "    C1=$c: $(layer1_matrix "$c") exists; not resubmitted"
+            continue
+        fi
+        jid=$(sbatch --parsable "${CPU_FLAGS[@]}" \
+            --job-name="pa-l1-$DRUG-c$c" --time="$LAYER1_TIME" --mem="$LAYER1_MEM" \
+            --cpus-per-task="$LAYER1_CPUS" \
+            --output="$LOGS/pa-l1-${DRUG}-c${c}_%J.out" --error="$LOGS/pa-l1-${DRUG}-c${c}_%J.err" \
+            --wrap="cd '$ARRAY_REPO' && $ONE_THREAD PYTHONPATH='$ARRAY_REPO/src' '$PY' -m \
+                bacpredict.engine.segment_amr_lr.write_per_node_cross_fit_scores \
+                --split-table '$SPLIT_TABLE' --nuna-assignments '$NUNA' --embed-dir '$ESM' --store-kind esm \
+                --store-dtype float32 --out-dir '$LAYERED_OUT' --drug '$DRUG' --c '$c' \
+                --min-prevalence '$LAYER1_MIN_PREVALENCE' --n-folds 5 --seed 1 \
+                --segment-batch-size 500 --n-jobs '$LAYER1_CPUS'")
+        resource_line "$jid" "pa-l1-$DRUG-c$c" "$LAYER1_MEM" "$LAYER1_CPUS" "$LAYER1_TIME"
+        after+=("$jid")
+    done
+    DEPENDENCY=()
+    (( ${#after[@]} > 0 )) && DEPENDENCY=(--dependency="afterok:$(IFS=:; echo "${after[*]}")")
+    # The fine path is ten times the points of the path of record, so it takes the fine job's wall.
+    LAYER2_TIME=$FINE_TIME
+    LAYER2_MEM=$FINE_MEM
+    submit_layer2_arm lasso_allgenes_fine lasso --all-nodes \
+        --values-per-decade "$FINE_PER_DECADE" --cross-check-solvers liblinear
+    DEPENDENCY=()
 }
 
 require_layer1_matrices() {
@@ -1025,6 +1067,7 @@ case ${1:-} in
     layer1-verify) stage_layer1_verify ;;
     layer2-gate) stage_layer2_gate ;;
     layer2-fit) stage_layer2_fit ;;
+    fine-chain) stage_fine_chain ;;
     layer2-elastic-net) stage_layer2_elastic_net ;;
     layer2-refits) stage_layer2_refits ;;
     layer2-collect) stage_layer2_collect ;;
@@ -1038,7 +1081,7 @@ case ${1:-} in
     joint-fit) stage_joint_fit ;;
     joint-collect) stage_joint_collect ;;
     *) echo "usage: $0 {gate|rank|heads|concat|onehot|collect|layer1-scores|layer1-verify|layer2-gate|\
-layer2-fit|layer2-elastic-net|layer2-refits|layer2-collect|joint-blocks|joint-fit-small|joint-fit|\
+layer2-fit|fine-chain|layer2-elastic-net|layer2-refits|layer2-collect|joint-blocks|joint-fit-small|joint-fit|\
 joint-collect|entry-order|st-folds|stability-draw|stability|stability-collect}" >&2
        exit 2 ;;
 esac
