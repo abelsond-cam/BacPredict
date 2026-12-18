@@ -82,8 +82,9 @@ CARD_EDGE = "#d2cec1"
 #: :func:`cpm_cartoon`, so the cards cannot drift out of step with the axes inside them.
 FIG_W, FIG_H = 16.6, 8.2
 Y_LO, Y_HI = 0.05, 1.02
-MARGIN, COL_GAP, ROW_GAP = 0.011, 0.062, 0.085
-TITLE_ZONE, PAD_BOTTOM, CARD_PAD_X = 0.060, 0.016, 0.008
+MARGIN, COL_GAP, ROW_GAP = 0.011, 0.062, 0.075
+TITLE_ZONE, PAD_BOTTOM, CARD_PAD_X = 0.095, 0.016, 0.008
+TITLE_PAD = 0.024
 
 #: Type sizes. A slide is read from the back of a room, so nothing below 12 pt says anything.
 BIG, MID, SMALL = 19.0, 15.0, 12.5
@@ -469,13 +470,28 @@ def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
             )
         )
     axes = [fig.add_axes((x + CARD_PAD_X, y + PAD_BOTTOM, panel_w, panel_h)) for x, y in cells]
+    # Two of the four are too long for one line on a card, so they are wrapped by hand rather than
+    # shortened. Each title is drawn against the top of its card, not against the axes under it, so
+    # the one-line and two-line titles start at the same height across the four cards.
     titles = [
-        "1 · every genome, by sketch distance",
-        f"2 · join each to its {k} nearest",
-        "3 · cut each edge whose calls disagree",
-        "4 · keep one genome per cluster",
+        "1 · Map every genome by sketch distance",
+        f"2 · Join each genome to its {k} nearest",
+        "3 · Remove edges whose R/S calls\ndisagree for the drug",
+        "4 · Cluster genomes by CPM,\nkeep one genome per cluster",
     ]
-    for step, (ax, title) in enumerate(zip(axes, titles, strict=True)):
+    for (x, y), title in zip(cells, titles, strict=True):
+        fig.text(
+            x + card_w / 2,
+            y + card_h - TITLE_PAD,
+            title,
+            ha="center",
+            va="top",
+            ma="center",
+            fontsize=MID,
+            color=INK,
+            zorder=2,
+        )
+    for step, ax in enumerate(axes):
         ax.set_facecolor(CARD)
         ax.set_xlim(0.00, spread)
         ax.set_ylim(Y_LO, Y_HI)
@@ -483,7 +499,6 @@ def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
         ax.set_yticks([])
         for side in ("top", "right", "bottom", "left"):
             ax.spines[side].set_visible(False)
-        ax.set_title(title, fontsize=MID, color=INK, pad=12)
 
         if step == 1:
             for i, j in edges:
@@ -536,7 +551,7 @@ def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
     handles = [
         Line2D([], [], marker="o", ls="none", ms=11, color=ORANGE, label="resistant"),
         Line2D([], [], marker="o", ls="none", ms=11, color=BLUE, label="susceptible"),
-        Line2D([], [], marker="x", ls="none", ms=10, mew=2.4, color=INK, label="edge cut: the calls disagree"),
+        Line2D([], [], marker="x", ls="none", ms=10, mew=2.4, color=INK, label="edge removed: R/S calls disagree"),
         Line2D(
             [],
             [],
