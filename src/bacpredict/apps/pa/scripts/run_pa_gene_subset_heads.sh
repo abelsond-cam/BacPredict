@@ -435,10 +435,13 @@ PY
 
 # ------------------------------------------------------------------- the two-layer gene head
 
-layer1_matrix() { echo "$LAYERED_OUT/per_node_cross_fit_logits_${DRUG}_c$1.npz"; }
+# The writer names its file with Python's "{c:g}", so the strength must be spelled the same way here:
+# a literal 0.000001 would look for a file written as c1e-06, and every path built from it would miss.
+c_tag() { printf '%g' "$1"; }
+layer1_matrix() { echo "$LAYERED_OUT/per_node_cross_fit_logits_${DRUG}_c$(c_tag "$1").npz"; }
 # A variant layer 1 at the same strength -- ST-grouped folds, or one resample's draw -- lives beside it
 # under its own tag, in the gene-stability directory so the model of record's files are never touched.
-stability_matrix() { echo "$STABILITY_OUT/per_node_cross_fit_logits_${DRUG}_c${STABILITY_C1}_$1.npz"; }
+stability_matrix() { echo "$STABILITY_OUT/per_node_cross_fit_logits_${DRUG}_c$(c_tag "$STABILITY_C1")_$1.npz"; }
 masks_file() { echo "$STABILITY_OUT/st_resample_masks_${DRUG}.csv"; }
 fit_ids_file() { echo "$STABILITY_OUT/fit_ids_r$1.txt"; }
 
