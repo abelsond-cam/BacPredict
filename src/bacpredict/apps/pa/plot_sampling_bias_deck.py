@@ -54,8 +54,9 @@ import matplotlib.patheffects as pe
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from matplotlib.colors import to_rgba
 from matplotlib.lines import Line2D
-from matplotlib.patches import Circle
+from matplotlib.patches import Circle, FancyArrowPatch
 
 from bacpredict.apps.pa.plot_sampling_bias_slides import AFTER, BEFORE, change
 from bacpredict.apps.pa.plot_st_resistance_change import build_changes, draw_figure
@@ -419,11 +420,23 @@ def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
         centre = xy[members].mean(axis=0)
         keep[members[np.argmin(np.linalg.norm(xy[members] - centre, axis=1))]] = True
 
-    fig, axes = plt.subplots(1, 4, figsize=(15.5, 4.8), facecolor=SURFACE)
+    fig = plt.figure(figsize=(9.2, 9.4), facecolor=SURFACE)
+    # Two rows read as a zigzag — along the top, down to the left, along the bottom — with the
+    # gaps wide enough for an arrow between steps. Each panel is square in inches, so the cluster
+    # discs of the last step are drawn round.
+    panel_w, panel_h = 0.372, 0.364
+    cols = (0.045, 0.583)
+    rows = (0.589, 0.105)
+    axes = [
+        fig.add_axes((cols[0], rows[0], panel_w, panel_h)),
+        fig.add_axes((cols[1], rows[0], panel_w, panel_h)),
+        fig.add_axes((cols[0], rows[1], panel_w, panel_h)),
+        fig.add_axes((cols[1], rows[1], panel_w, panel_h)),
+    ]
     titles = [
         "every genome, by sketch distance",
         f"join each to its {k} nearest",
-        "cut each edge whose two calls disagree",
+        "cut each edge whose calls disagree",
         "keep one genome per cluster",
     ]
     for step, (ax, title) in enumerate(zip(axes, titles, strict=True)):
@@ -480,7 +493,7 @@ def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
         for idx, (point, resistant) in enumerate(zip(xy, call, strict=True)):
             colour = ORANGE if resistant else BLUE
             if step == 3 and not keep[idx]:
-                ax.plot(*point, marker="o", ms=12, mfc=SURFACE, mec=colour, mew=2.0, alpha=0.8, zorder=3)
+                ax.plot(*point, marker="o", ms=12, mfc=SURFACE, mec=to_rgba(colour, 0.5), mew=2.0, zorder=3)
             else:
                 ax.plot(*point, marker="o", ms=13, color=colour, zorder=3)
 
@@ -488,15 +501,42 @@ def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
         Line2D([], [], marker="o", ls="none", ms=11, color=ORANGE, label="resistant"),
         Line2D([], [], marker="o", ls="none", ms=11, color=BLUE, label="susceptible"),
         Line2D([], [], marker="x", ls="none", ms=10, mew=2.4, color=INK, label="edge cut: the calls disagree"),
-        Line2D([], [], marker="o", ls="none", ms=11, mfc=SURFACE, mec=INK_SOFT, mew=1.8, label="dropped from training"),
+        Line2D(
+            [],
+            [],
+            marker="o",
+            ls="none",
+            ms=11,
+            mfc=SURFACE,
+            mec=to_rgba(INK_SOFT, 0.5),
+            mew=1.8,
+            label="dropped from training",
+        ),  # fmt: skip
     ]
     leg = fig.legend(
-        handles=handles, loc="lower center", ncols=4, frameon=False, fontsize=MID, bbox_to_anchor=(0.5, 0.0)
+        handles=handles, loc="lower center", ncols=2, frameon=False, fontsize=MID, bbox_to_anchor=(0.5, 0.004)
     )
     for text in leg.get_texts():
         text.set_color(INK)
 
-    fig.tight_layout(rect=(0, 0.10, 1, 1.0))
+    for (x0, y0), (x1, y1), bend in (
+        ((0.431, 0.771), (0.569, 0.771), 0.0),  # step 1 to step 2, along the top
+        ((0.700, 0.580), (0.330, 0.516), 0.22),  # step 2 down to step 3, the turn of the zigzag
+        ((0.431, 0.287), (0.569, 0.287), 0.0),  # step 3 to step 4, along the bottom
+    ):
+        fig.add_artist(
+            FancyArrowPatch(
+                (x0, y0),
+                (x1, y1),
+                transform=fig.transFigure,
+                arrowstyle="-|>",
+                mutation_scale=26,
+                linewidth=2.2,
+                color=INK_SOFT,
+                connectionstyle=f"arc3,rad={bend}",
+                zorder=6,
+            )
+        )
     fig.savefig(out_path, dpi=200, facecolor=SURFACE)
     plt.close(fig)
     return out_path
