@@ -47,6 +47,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 
+import matplotlib.patheffects as pe
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -64,6 +65,11 @@ AQUA = "#00b894"
 
 #: Type sizes. A slide is read from the back of a room, so nothing below 12 pt says anything.
 BIG, MID, SMALL = 19.0, 15.0, 12.5
+
+#: The two headings of ``deck_thinning_effect.png``, one per panel, kept apart and named here so
+#: either can be reworded without touching the drawing code.
+AUROC_TITLE = "AUROC by nearest training genome"
+KEPT_TITLE = "Thinning removes 45-50% genomes"
 
 #: The four drugs, in the order every figure draws them.
 DRUGS = ("ciprofloxacin", "ceftazidime", "meropenem", "tobramycin")
@@ -508,62 +514,83 @@ def thinning_effect(table: pd.DataFrame, out_path: Path) -> Path:
     pathlib.Path
         ``out_path``.
     """
-    fig, axes = plt.subplots(1, 2, figsize=(13.33, 6.0), facecolor=SURFACE, gridspec_kw={"wspace": 0.28})
+    fig, axes = plt.subplots(1, 2, figsize=(13.33, 6.0), facecolor=SURFACE, gridspec_kw={"wspace": 0.12})
     y = np.arange(len(table))[::-1]
     names = list(table["drug"])
+    ylim = (-0.95, len(table) - 0.25)
 
     ax = axes[0]
+    _style(ax)
+    ax.axvline(0.5, color=INK_SOFT, lw=1.4, zorder=1)
+    ax.text(0.507, -0.58, "chance", ha="left", va="center", fontsize=SMALL, color=INK_SOFT)
+    for n, (yi, before, after) in enumerate(zip(y, table["nn_before"], table["nn_after"], strict=True)):
+        ax.plot([after, before], [yi, yi], color=GRID, lw=5.0, solid_capstyle="round", zorder=2)
+        ax.plot([before], [yi], marker="o", ms=15, mfc=SURFACE, mec=INK_SOFT, mew=2.4, zorder=3)
+        ax.plot([after], [yi], marker="o", ms=15, color=AQUA, zorder=4)
+        halo = [pe.withStroke(linewidth=5.0, foreground=SURFACE)]
+        ax.text(
+            before + 0.019,
+            yi,
+            f"{before:.2f}",
+            ha="left",
+            va="center",
+            fontsize=MID,
+            color=INK_SOFT,
+            zorder=5,
+            path_effects=halo,
+        )
+        ax.text(
+            after - 0.019,
+            yi,
+            f"{after:.2f}",
+            ha="right",
+            va="center",
+            fontsize=MID,
+            color=INK,
+            zorder=5,
+            path_effects=halo,
+        )
+        if n == 0:
+            ax.text(before, yi + 0.40, "before", ha="center", va="bottom", fontsize=SMALL, color=INK_SOFT)
+            ax.text(after, yi + 0.40, "after", ha="center", va="bottom", fontsize=SMALL, color=AQUA)
+    ax.set_yticks(y)
+    ax.set_yticklabels(names, fontsize=MID, color=INK)
+    ax.set_ylim(*ylim)
+    ax.set_xlim(0.46, 0.90)
+    ax.set_xticks([0.5, 0.6, 0.7, 0.8, 0.9])
+    ax.xaxis.grid(True, color=GRID, lw=1.0, zorder=0)
+    ax.set_axisbelow(True)
+    ax.set_title(AUROC_TITLE, fontsize=BIG, color=INK, pad=26, loc="left")
+    ax.set_xlabel("AUROC", fontsize=MID, color=INK_SOFT, labelpad=10)
+
+    ax = axes[1]
     _style(ax)
     ax.barh(y, table["train_before"], height=0.48, color=GRID, zorder=2)
     ax.barh(y, table["train_after"], height=0.48, color=BLUE, zorder=3)
     for n, (yi, before, after) in enumerate(zip(y, table["train_before"], table["train_after"], strict=True)):
         ax.text(after - 90, yi, f"{after:,}", ha="right", va="center", fontsize=MID, color=SURFACE, zorder=4)
         ax.text(
-            before + 120,
+            (after + before) / 2,
             yi,
-            f"of {before:,}   {after / before:.0%}",
-            ha="left",
+            f"{1 - after / before:.0%} dropped",
+            ha="center",
             va="center",
             fontsize=MID,
             color=INK_SOFT,
             zorder=4,
         )
+        ax.text(before + 140, yi, f"of {before:,}", ha="left", va="center", fontsize=MID, color=INK_SOFT, zorder=4)
         if n == 0:
             ax.text(after / 2, yi + 0.40, "kept", ha="center", va="bottom", fontsize=SMALL, color=BLUE)
-            ax.text(
-                (after + before) / 2, yi + 0.40, "dropped", ha="center", va="bottom", fontsize=SMALL, color=INK_SOFT
-            )
-    ax.set_yticks(y)
-    ax.set_yticklabels(names, fontsize=MID, color=INK)
-    ax.set_xlim(0, max(table["train_before"]) * 1.30)
-    ax.set_xticks([])
-    ax.spines["bottom"].set_visible(False)
-    ax.set_title("training genomes kept — about half", fontsize=BIG, color=INK, pad=26, loc="left")
-
-    ax = axes[1]
-    _style(ax)
-    ax.axvline(0.5, color=INK_SOFT, lw=1.4, zorder=1)
-    ax.text(0.507, -0.52, "chance", ha="left", va="center", fontsize=SMALL, color=INK_SOFT)
-    for n, (yi, before, after) in enumerate(zip(y, table["nn_before"], table["nn_after"], strict=True)):
-        ax.plot([after, before], [yi, yi], color=GRID, lw=5.0, solid_capstyle="round", zorder=2)
-        ax.plot([before], [yi], marker="o", ms=15, mfc=SURFACE, mec=INK_SOFT, mew=2.4, zorder=3)
-        ax.plot([after], [yi], marker="o", ms=15, color=AQUA, zorder=4)
-        ax.text(before + 0.013, yi, f"{before:.2f}", ha="left", va="center", fontsize=MID, color=INK_SOFT)
-        ax.text(after - 0.013, yi, f"{after:.2f}", ha="right", va="center", fontsize=MID, color=INK)
-        if n == 0:
-            ax.text(before, yi + 0.40, "before", ha="center", va="bottom", fontsize=SMALL, color=INK_SOFT)
-            ax.text(after, yi + 0.40, "after", ha="center", va="bottom", fontsize=SMALL, color=AQUA)
     ax.set_yticks(y)
     ax.set_yticklabels([])
-    ax.set_ylim(-0.9, len(table) - 0.25)
-    ax.set_xlim(0.46, 0.90)
-    ax.set_xticks([0.5, 0.6, 0.7, 0.8, 0.9])
-    ax.xaxis.grid(True, color=GRID, lw=1.0, zorder=0)
-    ax.set_axisbelow(True)
-    ax.set_title("copying the nearest training genome", fontsize=BIG, color=INK, pad=26, loc="left")
-    ax.set_xlabel("AUROC", fontsize=MID, color=INK_SOFT, labelpad=10)
+    ax.set_ylim(*ylim)
+    ax.set_xlim(0, max(table["train_before"]) * 1.26)
+    ax.set_xticks([])
+    ax.spines["bottom"].set_visible(False)
+    ax.set_title(KEPT_TITLE, fontsize=BIG, color=INK, pad=26, loc="left")
 
-    fig.tight_layout()
+    fig.subplots_adjust(left=0.105, right=0.992, top=0.895, bottom=0.135, wspace=0.12)
     fig.savefig(out_path, dpi=200, facecolor=SURFACE)
     plt.close(fig)
     return out_path
