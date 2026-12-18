@@ -363,6 +363,10 @@ CARTOON_GAMMA = 0.70
 #: drawing's own units, which are the same in x and y because the x spread is set to the panel's
 #: aspect.
 CLUSTER_PAD = 0.065
+#: How strongly that shape is tinted with its cluster's call colour. Light enough that the faded
+#: outlines of the genomes it drops still read against it, which is what the shape is there to let
+#: the eye do.
+CLUSTER_SHADE = 0.10
 
 
 def cartoon_world(spread: float = 1.0, seed: int = 11) -> dict[str, np.ndarray]:
@@ -605,13 +609,13 @@ def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
                 ax.plot(
                     xy[[i, j], 0],
                     xy[[i, j], 1],
-                    color=to_rgba(ORANGE if call[i] else BLUE, 0.17),
+                    color=to_rgba(ORANGE if call[i] else BLUE, CLUSTER_SHADE),
                     lw=2 * pads[int(labels[i])] * per_unit,
                     solid_capstyle="round",
                     zorder=0,
                 )
             for idx, c in enumerate(labels):
-                shade = to_rgba(ORANGE if call[idx] else BLUE, 0.17)
+                shade = to_rgba(ORANGE if call[idx] else BLUE, CLUSTER_SHADE)
                 ax.add_patch(Circle(xy[idx], pads[int(c)], facecolor=shade, edgecolor="none", zorder=0))
             for i, j in graph["kept"]:
                 ax.plot(xy[[i, j], 0], xy[[i, j], 1], color=EDGE, lw=1.3, zorder=1)
