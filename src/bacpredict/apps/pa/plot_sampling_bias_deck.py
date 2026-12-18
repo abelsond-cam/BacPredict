@@ -56,7 +56,7 @@ import numpy as np
 import pandas as pd
 from matplotlib.colors import to_rgba
 from matplotlib.lines import Line2D
-from matplotlib.patches import Circle, FancyArrowPatch
+from matplotlib.patches import Circle, FancyArrowPatch, FancyBboxPatch
 
 from bacpredict.apps.pa.plot_sampling_bias_slides import AFTER, BEFORE, change
 from bacpredict.apps.pa.plot_st_resistance_change import build_changes, draw_figure
@@ -71,8 +71,19 @@ SURFACE = "#fafaf7"
 #: (slot 2). Those three slots clear the all-pairs colour-vision floors in light mode; a fourth
 #: series would not, which is why no figure here carries one.
 AQUA = "#00b894"
-#: How far the schematic's genomes are spread in x relative to y. See :func:`cpm_cartoon`.
-SPREAD = 1.47
+
+#: The schematic's cards: each step sits on its own white panel, so the four of them read as four
+#: steps rather than one picture, with the deck's paper between them. See :func:`cpm_cartoon`.
+CARD = "#ffffff"
+CARD_EDGE = "#d2cec1"
+
+#: The schematic's layout, as fractions of the figure. Everything else about it — the panel sizes,
+#: how far the genomes are spread in x, where the arrows go — is derived from these in
+#: :func:`cpm_cartoon`, so the cards cannot drift out of step with the axes inside them.
+FIG_W, FIG_H = 16.6, 8.2
+Y_LO, Y_HI = 0.05, 1.02
+MARGIN, COL_GAP, ROW_GAP = 0.011, 0.062, 0.085
+TITLE_ZONE, PAD_BOTTOM, CARD_PAD_X = 0.060, 0.016, 0.008
 
 #: Type sizes. A slide is read from the back of a room, so nothing below 12 pt says anything.
 BIG, MID, SMALL = 19.0, 15.0, 12.5
@@ -404,13 +415,22 @@ def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
     pathlib.Path
         ``out_path``.
     """
+    # The cards first, because how far the genomes are spread in x follows from how wide a card is.
+    card_w = (1 - 2 * MARGIN - 2 * COL_GAP) / 3
+    card_h = (1 - 2 * MARGIN - ROW_GAP) / 2
+    panel_w = card_w - 2 * CARD_PAD_X
+    panel_h = card_h - TITLE_ZONE - PAD_BOTTOM
+    card_x = (MARGIN, MARGIN + card_w + COL_GAP, MARGIN + 2 * (card_w + COL_GAP))
+    card_y = (1 - MARGIN - card_h, MARGIN)
+    # The slide is twice as wide as the picture is tall, so a panel is landscape and its genomes
+    # are spread to match: x span ÷ y span is set to the panel's width ÷ height, which is what
+    # keeps the cluster discs of the last step round.
+    spread = (Y_HI - Y_LO) * (panel_w * FIG_W) / (panel_h * FIG_H)
+
     world = cartoon_world()
-    # The slide is far wider than it is tall, and the staircase is three columns across. Spreading
-    # the schematic's genomes in x makes each panel landscape, so the four of them fill the slide
-    # instead of sitting as a small square in the middle of it. Every distance downstream — the
-    # edges, the focal genome's k nearest, each cluster's medoid — is computed on the spread
-    # coordinates, so the picture stays internally consistent.
-    world["xy"] = world["xy"] * np.array([SPREAD, 1.0])
+    # Every distance downstream — the edges, the focal genome's k nearest, each cluster's medoid —
+    # is computed on the spread coordinates, so the picture stays internally consistent.
+    world["xy"] = world["xy"] * np.array([spread, 1.0])
     xy, call, cluster = world["xy"], world["call"], world["cluster"]
     edges = _group_edges(world)
     concordant = [(i, j) for i, j in edges if call[i] == call[j]]
@@ -419,7 +439,7 @@ def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
     # The focal genome of panel 2: the one whose k nearest are easiest to read.
     d = np.linalg.norm(xy[:, None, :] - xy[None, :, :], axis=-1)
     np.fill_diagonal(d, np.inf)
-    focal = int(np.argmin(np.abs(xy[:, 0] - 0.66 * SPREAD) + np.abs(xy[:, 1] - 0.60)))
+    focal = int(np.argmin(np.abs(xy[:, 0] - 0.66 * spread) + np.abs(xy[:, 1] - 0.60)))
     near = list(np.argsort(d[focal])[:k])
 
     keep = np.zeros(len(xy), dtype=bool)
@@ -428,30 +448,37 @@ def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
         centre = xy[members].mean(axis=0)
         keep[members[np.argmin(np.linalg.norm(xy[members] - centre, axis=1))]] = True
 
-    fig = plt.figure(figsize=(16.6, 8.2), facecolor=SURFACE)
+    fig = plt.figure(figsize=(FIG_W, FIG_H), facecolor=SURFACE)
     # A staircase over three columns: step 1 top left, step 2 top middle, then down to step 3
     # bottom middle and along to step 4 bottom right. The two cells the staircase leaves empty are
     # the top right, which gives the diagonal its air, and the bottom left, which holds the legend.
-    # Panel width ÷ height matches the x ÷ y span below, so the cluster discs of step 4 are round.
-    panel_w, panel_h = 0.292, 0.390
-    cols = (0.012, 0.354, 0.696)
-    rows = (0.552, 0.045)  # the bottom edge of each row
-    axes = [
-        fig.add_axes((cols[0], rows[0], panel_w, panel_h)),
-        fig.add_axes((cols[1], rows[0], panel_w, panel_h)),
-        fig.add_axes((cols[1], rows[1], panel_w, panel_h)),
-        fig.add_axes((cols[2], rows[1], panel_w, panel_h)),
-    ]
+    cells = ((card_x[0], card_y[0]), (card_x[1], card_y[0]), (card_x[1], card_y[1]), (card_x[2], card_y[1]))
+    for x, y in cells:
+        # Drawn in inches, so the corners are round on a figure twice as wide as it is tall.
+        fig.add_artist(
+            FancyBboxPatch(
+                (x * FIG_W, y * FIG_H),
+                card_w * FIG_W,
+                card_h * FIG_H,
+                transform=fig.dpi_scale_trans,
+                boxstyle="round,pad=0,rounding_size=0.16",
+                facecolor=CARD,
+                edgecolor=CARD_EDGE,
+                linewidth=2.0,
+                zorder=0,
+            )
+        )
+    axes = [fig.add_axes((x + CARD_PAD_X, y + PAD_BOTTOM, panel_w, panel_h)) for x, y in cells]
     titles = [
-        "every genome, by sketch distance",
-        f"join each to its {k} nearest",
-        "cut each edge whose calls disagree",
-        "keep one genome per cluster",
+        "1 · every genome, by sketch distance",
+        f"2 · join each to its {k} nearest",
+        "3 · cut each edge whose calls disagree",
+        "4 · keep one genome per cluster",
     ]
     for step, (ax, title) in enumerate(zip(axes, titles, strict=True)):
-        ax.set_facecolor(SURFACE)
-        ax.set_xlim(0.00, SPREAD)
-        ax.set_ylim(0.05, 1.02)
+        ax.set_facecolor(CARD)
+        ax.set_xlim(0.00, spread)
+        ax.set_ylim(Y_LO, Y_HI)
         ax.set_xticks([])
         ax.set_yticks([])
         for side in ("top", "right", "bottom", "left"):
@@ -502,7 +529,7 @@ def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
         for idx, (point, resistant) in enumerate(zip(xy, call, strict=True)):
             colour = ORANGE if resistant else BLUE
             if step == 3 and not keep[idx]:
-                ax.plot(*point, marker="o", ms=12, mfc=SURFACE, mec=to_rgba(colour, 0.5), mew=2.0, zorder=3)
+                ax.plot(*point, marker="o", ms=12, mfc=CARD, mec=to_rgba(colour, 0.5), mew=2.0, zorder=3)
             else:
                 ax.plot(*point, marker="o", ms=13, color=colour, zorder=3)
 
@@ -516,7 +543,7 @@ def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
             marker="o",
             ls="none",
             ms=11,
-            mfc=SURFACE,
+            mfc=CARD,
             mec=to_rgba(INK_SOFT, 0.5),
             mew=1.8,
             label="dropped from training",
@@ -529,24 +556,22 @@ def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
         frameon=False,
         fontsize=BIG,
         labelspacing=1.1,
-        bbox_to_anchor=(cols[0] + panel_w / 2, rows[1] + panel_h / 2),
+        bbox_to_anchor=(card_x[0] + card_w / 2, card_y[1] + card_h / 2),
     )
     for text in leg.get_texts():
         text.set_color(INK)
 
+    # One arrow per gutter, reaching almost card to card, so the eye is told where to go next.
+    inset = 0.006
+    mid_top = card_y[0] + PAD_BOTTOM + panel_h / 2
+    mid_bottom = card_y[1] + PAD_BOTTOM + panel_h / 2
     for (x0, y0), (x1, y1) in (
-        (
-            (0.312, 0.747),
-            (0.350, 0.747),
-        ),  # step 1 to step 2, along the top
-        (
-            (0.500, 0.544),
-            (0.500, 0.496),
-        ),  # step 2 down to step 3, the turn of the staircase
-        (
-            (0.654, 0.240),
-            (0.692, 0.240),
-        ),  # step 3 to step 4, along the bottom
+        # step 1 to step 2, along the top
+        ((card_x[0] + card_w + inset, mid_top), (card_x[1] - inset, mid_top)),
+        # step 2 down to step 3, the turn of the staircase
+        ((0.5, card_y[0] - inset), (0.5, card_y[1] + card_h + inset)),
+        # step 3 to step 4, along the bottom
+        ((card_x[1] + card_w + inset, mid_bottom), (card_x[2] - inset, mid_bottom)),
     ):
         fig.add_artist(
             FancyArrowPatch(
@@ -554,9 +579,9 @@ def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
                 (x1, y1),
                 transform=fig.transFigure,
                 arrowstyle="-|>",
-                mutation_scale=26,
-                linewidth=2.2,
-                color=INK_SOFT,
+                mutation_scale=40,
+                linewidth=3.4,
+                color=INK,
                 zorder=6,
             )
         )
