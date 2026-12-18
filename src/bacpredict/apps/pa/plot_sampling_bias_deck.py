@@ -1,0 +1,617 @@
+r"""The four pictures of the sampling-bias deck — one per slide, nothing but the picture.
+
+The deck is picture-led: each slide carries one figure and one line of text, so each figure here has
+to carry its own argument without a paragraph beside it. Three are written by this module; the
+fourth, the per-ST change plot, is :mod:`bacpredict.apps.pa.plot_sampling_bias_slides`'s and is
+reused unchanged.
+
+``deck_shortcuts_<n>drugs.png``
+    What the model scores on the untouched holdout, against what two shortcuts score on the **same
+    genomes**: the held-out genome's ST number alone, and the resistance call of its nearest
+    training genome. The shortcut bars sit close behind the model bars, which is the problem the
+    thinning exists to address.
+
+``deck_cpm_method.png``
+    A cartoon of the k 6 rule, in four steps. No data: it is a schematic laid out from a seeded
+    point set so that the four panels are the same genomes at four stages.
+
+``deck_thinning_effect.png``
+    What the rule costs in training genomes, and what the nearest-neighbour lookup is worth
+    afterwards — before being the untouched cohort on the untouched holdout, after being the thinned
+    cohort on the cluster-disjoint holdout.
+
+``deck_st_change_<drug>.png``
+    The per-ST change against the rate before thinning, drawn by
+    :func:`bacpredict.apps.pa.plot_sampling_bias_slides.change` without its own heading, because the
+    deck sets the heading.
+
+Every number is read from the two collated tables, never recomputed from a split table, so a bar
+here is the same number the report carries.
+
+Example
+-------
+::
+
+    python -m bacpredict.apps.pa.plot_sampling_bias_deck \
+        --lookups $AMR/processed/psa_sampling_bias/lookups/all_lookup_summary.csv \
+        --readout $AMR/processed/thinned_random_holdout/psaonly/readout_binary.csv \
+        --out-dir src/bacpredict/visualisations/pa/sampling_and_bias
+"""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+from matplotlib.lines import Line2D
+from matplotlib.patches import Circle
+
+from bacpredict.apps.pa.plot_sampling_bias_slides import AFTER, BEFORE, change
+from bacpredict.apps.pa.plot_st_resistance_change import build_changes
+from bacpredict.apps.pa.plot_st_size_vs_resistance import BLUE, GRID, INK, INK_SOFT, ORANGE, SURFACE
+
+#: Categorical slot 3 of the validated default palette, beside ``BLUE`` (slot 1) and ``ORANGE``
+#: (slot 2). Those three slots clear the all-pairs colour-vision floors in light mode; a fourth
+#: series would not, which is why no figure here carries one.
+AQUA = "#00b894"
+
+#: Type sizes. A slide is read from the back of a room, so nothing below 12 pt says anything.
+BIG, MID, SMALL = 19.0, 15.0, 12.5
+
+#: The four drugs, in the order every figure draws them.
+DRUGS = ("ciprofloxacin", "ceftazidime", "meropenem", "tobramycin")
+
+#: Where each side of the before/after comparison is read from in ``all_lookup_summary.csv``.
+#: Before is the untouched training cohort scored on the whole holdout; after is the thinned cohort
+#: scored on the holdout genomes that are themselves one per cluster. (``BEFORE``/``AFTER``, imported
+#: above, are the matching *split* cells the per-ST figure pools — a different table.)
+BEFORE_LABEL = "i_tier1_{drug}"
+AFTER_LABEL = "i_tier3_thintest_{drug}"
+
+
+def _style(ax: plt.Axes) -> None:
+    """Strip an axis back to a recessive grid and two spines."""
+    ax.set_facecolor(SURFACE)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    for side in ("left", "bottom"):
+        ax.spines[side].set_color(GRID)
+    ax.tick_params(colors=INK_SOFT, labelsize=SMALL, length=0)
+
+
+def read_lookup(lookups: pd.DataFrame, label: str, baseline: str) -> dict[str, float]:
+    """Return one lookup cell's metrics, insisting the table holds exactly one set of them.
+
+    ``all_lookup_summary.csv`` holds every cell twice: the lookups stage was run before and after
+    ``n_holdout_before_subset`` was added to the schema, and both runs appended. The two rows agree
+    on every metric, so take the distinct metrics and refuse anything but one set.
+
+    Parameters
+    ----------
+    lookups : pandas.DataFrame
+        The collated lookup summary.
+    label : str
+        The cell's ``label``, e.g. ``i_tier1_ciprofloxacin``.
+    baseline : str
+        The predictor, ``nn`` or ``st``.
+
+    Returns
+    -------
+    dict of str to float
+        ``auroc``, ``n_samples`` and ``n_train`` for that cell.
+
+    Raises
+    ------
+    ValueError
+        If the table holds no row for the cell, or rows that disagree.
+    """
+    sel = lookups[(lookups["label"] == label) & (lookups["baseline"] == baseline)]
+    metrics = sel[["auroc", "n_samples", "n_train"]].drop_duplicates()
+    if len(metrics) != 1:
+        raise ValueError(f"{label}/{baseline}: {len(metrics)} distinct metric rows, expected 1")
+    row = metrics.iloc[0]
+    return {"auroc": float(row["auroc"]), "n_samples": int(row["n_samples"]), "n_train": int(row["n_train"])}
+
+
+def read_model(readout: pd.DataFrame, drug: str, model: str, scored_on: str) -> dict[str, float]:
+    """Return one model's AUROC and cohort size from the read-out table.
+
+    Parameters
+    ----------
+    readout : pandas.DataFrame
+        ``readout_binary.csv``.
+    drug : str
+        The drug.
+    model : str
+        ``unthinned`` or ``k6``.
+    scored_on : str
+        ``full`` or ``k6``.
+
+    Returns
+    -------
+    dict of str to float
+        ``auroc`` and ``n_samples``.
+
+    Raises
+    ------
+    ValueError
+        If the cell is absent, duplicated or not ``ok``.
+    """
+    sel = readout[(readout["drug"] == drug) & (readout["model"] == model) & (readout["scored_on"] == scored_on)]
+    if len(sel) != 1:
+        raise ValueError(f"{drug}/{model}/{scored_on}: {len(sel)} rows, expected 1")
+    row = sel.iloc[0]
+    if row["status"] != "ok":
+        raise ValueError(f"{drug}/{model}/{scored_on}: status {row['status']!r}")
+    return {"auroc": float(row["auroc"]), "n_samples": int(row["n_samples"])}
+
+
+def collate_shortcuts(lookups: pd.DataFrame, readout: pd.DataFrame) -> pd.DataFrame:
+    """Collate the model and the two shortcuts on the untouched holdout, per drug.
+
+    Parameters
+    ----------
+    lookups : pandas.DataFrame
+        The collated lookup summary.
+    readout : pandas.DataFrame
+        ``readout_binary.csv``.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per drug: ``model``, ``st``, ``nn`` and the ``n`` they are all scored on.
+
+    Raises
+    ------
+    ValueError
+        If a drug's three numbers are not scored on the same genomes.
+    """
+    out = []
+    for drug in DRUGS:
+        model = read_model(readout, drug, "unthinned", "full")
+        st = read_lookup(lookups, BEFORE_LABEL.format(drug=drug), "st")
+        nn = read_lookup(lookups, BEFORE_LABEL.format(drug=drug), "nn")
+        sizes = {model["n_samples"], st["n_samples"], nn["n_samples"]}
+        if len(sizes) != 1:
+            raise ValueError(f"{drug}: model and lookups scored on different cohorts, {sorted(sizes)}")
+        out.append(
+            {
+                "drug": drug,
+                "model": model["auroc"],
+                "st": st["auroc"],
+                "nn": nn["auroc"],
+                "n": model["n_samples"],
+            }
+        )
+    return pd.DataFrame(out)
+
+
+def collate_thinning(lookups: pd.DataFrame) -> pd.DataFrame:
+    """Collate what thinning removes and what the near-clone lookup is worth after it.
+
+    Parameters
+    ----------
+    lookups : pandas.DataFrame
+        The collated lookup summary.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per drug: training genomes before and after, and nearest-neighbour AUROC before and
+        after.
+    """
+    out = []
+    for drug in DRUGS:
+        before = read_lookup(lookups, BEFORE_LABEL.format(drug=drug), "nn")
+        after = read_lookup(lookups, AFTER_LABEL.format(drug=drug), "nn")
+        out.append(
+            {
+                "drug": drug,
+                "train_before": before["n_train"],
+                "train_after": after["n_train"],
+                "nn_before": before["auroc"],
+                "nn_after": after["auroc"],
+            }
+        )
+    return pd.DataFrame(out)
+
+
+def shortcut_bars(table: pd.DataFrame, out_path: Path) -> Path:
+    """Draw the model against the two shortcuts, per drug, on the untouched holdout.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        :func:`collate_shortcuts`' output.
+    out_path : pathlib.Path
+        Where the PNG is written.
+
+    Returns
+    -------
+    pathlib.Path
+        ``out_path``.
+    """
+    fig, ax = plt.subplots(figsize=(13.33, 6.6), facecolor=SURFACE)
+    _style(ax)
+
+    series = [
+        ("model", BLUE, "the fine-tuned model"),
+        ("st", ORANGE, "its ST number alone"),
+        ("nn", AQUA, "its nearest training genome"),
+    ]
+    width = 0.22
+    x = np.arange(len(table))
+    for i, (col, colour, name) in enumerate(series):
+        offset = (i - 1) * width
+        bars = ax.bar(
+            x + offset,
+            table[col] - 0.5,
+            width=width * 0.92,
+            bottom=0.5,
+            color=colour,
+            label=name,
+            zorder=3,
+        )
+        for rect, value in zip(bars, table[col], strict=True):
+            ax.text(
+                rect.get_x() + rect.get_width() / 2,
+                value + 0.006,
+                f"{value:.2f}",
+                ha="center",
+                va="bottom",
+                fontsize=MID,
+                color=INK,
+                zorder=4,
+            )
+
+    ax.axhline(0.5, color=INK_SOFT, lw=1.4, zorder=2)
+    ax.set_ylim(0.5, 1.0)
+    ax.set_yticks([0.5, 0.6, 0.7, 0.8, 0.9, 1.0])
+    ax.set_xlim(-0.55, len(table) - 0.45)
+    ax.set_xticks(x)
+    ax.set_xticklabels(
+        [f"{d}\n{n:,} held-out genomes" for d, n in zip(table["drug"], table["n"], strict=True)],
+        fontsize=MID,
+        color=INK,
+    )
+    ax.set_ylabel("AUROC on the held-out genomes\n(0.50 = chance)", fontsize=MID, color=INK_SOFT, labelpad=12)
+    ax.yaxis.grid(True, color=GRID, lw=1.0, zorder=0)
+    ax.set_axisbelow(True)
+
+    leg = ax.legend(loc="upper left", frameon=False, fontsize=MID, ncols=3, bbox_to_anchor=(0.0, 1.10))
+    for text in leg.get_texts():
+        text.set_color(INK)
+
+    fig.tight_layout(rect=(0, 0, 1, 0.96))
+    fig.savefig(out_path, dpi=200, facecolor=SURFACE)
+    plt.close(fig)
+    return out_path
+
+
+def cartoon_world(seed: int = 11) -> dict[str, np.ndarray]:
+    """Lay out the schematic's genomes as declared clusters, so every panel is the same world.
+
+    The cartoon is a *schematic*, not a kNN run on a toy set: twenty-five genomes are placed as
+    twelve tight groups, two of which carry both calls. Running a real 6-nearest-neighbour graph on
+    twenty-five points would join almost every pair and show a hairball, which is the opposite of
+    what the rule does at 9,017 genomes, where six neighbours is a local neighbourhood.
+
+    Parameters
+    ----------
+    seed : int, optional
+        The RNG seed, so the panels are identical every time.
+
+    Returns
+    -------
+    dict of str to numpy.ndarray
+        ``xy`` coordinates, ``call`` (1 resistant, 0 susceptible), ``group`` before pruning, and
+        ``cluster`` after a mixed group has been split by call.
+    """
+    rng = np.random.default_rng(seed)
+    centres = np.array(
+        [
+            [0.10, 0.80],
+            [0.30, 0.90],
+            [0.50, 0.78],
+            [0.72, 0.88],
+            [0.90, 0.74],
+            [0.18, 0.56],
+            [0.42, 0.52],
+            [0.66, 0.60],
+            [0.88, 0.44],
+            [0.12, 0.24],
+            [0.40, 0.18],
+            [0.70, 0.22],
+        ]
+    )
+    sizes = [2, 3, 2, 2, 1, 2, 3, 2, 2, 2, 2, 2]
+    # Calls are regionally coherent, because resistance is clonal: near genomes usually agree, and
+    # only a few edges therefore cross a call boundary.
+    calls = [1, 1, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0]
+    mixed = {2, 9}  # the two groups that hold both calls — the case the pruning step exists for
+
+    xy, call, group = [], [], []
+    for gid, (centre, n, base) in enumerate(zip(centres, sizes, calls, strict=True)):
+        angle = rng.uniform(0, 2 * np.pi)
+        for m in range(n):
+            step = 0.035 * np.array([np.cos(angle + m * 2.1), np.sin(angle + m * 2.1)])
+            xy.append(centre + step * (1.0 if n > 1 else 0.0))
+            call.append(1 - base if (gid in mixed and m == n - 1) else base)
+            group.append(gid)
+    xy, call, group = np.array(xy), np.array(call), np.array(group)
+
+    # Pruning a group's discordant edges splits it by call; that is the cluster CPM then sees.
+    keys = {k: i for i, k in enumerate(sorted({(g, c) for g, c in zip(group, call, strict=True)}))}
+    cluster = np.array([keys[(g, c)] for g, c in zip(group, call, strict=True)])
+    return {"xy": xy, "call": call, "group": group, "cluster": cluster}
+
+
+def _group_edges(world: dict[str, np.ndarray], links: int = 2) -> list[tuple[int, int]]:
+    """Edges of the schematic: every pair inside a group, plus each group's nearest neighbours."""
+    xy, group = world["xy"], world["group"]
+    edges: set[tuple[int, int]] = set()
+    for g in np.unique(group):
+        members = np.flatnonzero(group == g)
+        for a in range(len(members)):
+            for b in range(a + 1, len(members)):
+                edges.add((int(members[a]), int(members[b])))
+    centres = np.array([xy[group == g].mean(axis=0) for g in np.unique(group)])
+    d = np.linalg.norm(centres[:, None, :] - centres[None, :, :], axis=-1)
+    np.fill_diagonal(d, np.inf)
+    for g in range(len(centres)):
+        for h in np.argsort(d[g])[:links]:
+            mg, mh = np.flatnonzero(group == g), np.flatnonzero(group == int(h))
+            pair = np.unravel_index(
+                np.argmin(np.linalg.norm(xy[mg][:, None, :] - xy[mh][None, :, :], axis=-1)),
+                (len(mg), len(mh)),
+            )
+            i, j = int(mg[pair[0]]), int(mh[pair[1]])
+            edges.add((min(i, j), max(i, j)))
+    return sorted(edges)
+
+
+def cpm_cartoon(out_path: Path, k: int = 6) -> Path:
+    """Draw the k 6 rule as a four-step schematic.
+
+    Parameters
+    ----------
+    out_path : pathlib.Path
+        Where the PNG is written.
+    k : int, optional
+        The neighbour count the rule uses; drawn explicitly for one focal genome.
+
+    Returns
+    -------
+    pathlib.Path
+        ``out_path``.
+    """
+    world = cartoon_world()
+    xy, call, cluster = world["xy"], world["call"], world["cluster"]
+    edges = _group_edges(world)
+    concordant = [(i, j) for i, j in edges if call[i] == call[j]]
+    discordant = [(i, j) for i, j in edges if call[i] != call[j]]
+
+    # The focal genome of panel 2: the one whose k nearest are easiest to read.
+    d = np.linalg.norm(xy[:, None, :] - xy[None, :, :], axis=-1)
+    np.fill_diagonal(d, np.inf)
+    focal = int(np.argmin(np.abs(xy[:, 0] - 0.66) + np.abs(xy[:, 1] - 0.60)))
+    near = list(np.argsort(d[focal])[:k])
+
+    keep = np.zeros(len(xy), dtype=bool)
+    for c in np.unique(cluster):
+        members = np.flatnonzero(cluster == c)
+        centre = xy[members].mean(axis=0)
+        keep[members[np.argmin(np.linalg.norm(xy[members] - centre, axis=1))]] = True
+
+    fig, axes = plt.subplots(1, 4, figsize=(15.5, 4.8), facecolor=SURFACE)
+    titles = [
+        "every genome, by sketch distance",
+        f"join each to its {k} nearest",
+        "cut each edge whose two calls disagree",
+        "keep one genome per cluster",
+    ]
+    for step, (ax, title) in enumerate(zip(axes, titles, strict=True)):
+        ax.set_facecolor(SURFACE)
+        ax.set_xlim(0.00, 1.00)
+        ax.set_ylim(0.05, 1.02)
+        ax.set_xticks([])
+        ax.set_yticks([])
+        for side in ("top", "right", "bottom", "left"):
+            ax.spines[side].set_visible(False)
+        ax.set_title(title, fontsize=MID, color=INK, pad=12)
+
+        if step == 1:
+            for i, j in edges:
+                ax.plot(xy[[i, j], 0], xy[[i, j], 1], color=GRID, lw=1.4, zorder=1)
+            for j in near:
+                ax.plot(xy[[focal, j], 0], xy[[focal, j], 1], color=INK_SOFT, lw=2.2, zorder=2)
+            ax.plot(*xy[focal], marker="o", ms=24, mfc="none", mec=INK, mew=2.0, zorder=5)
+            ax.annotate(
+                f"k = {k}",
+                xy=xy[focal],
+                xytext=(xy[focal][0] - 0.02, xy[focal][1] - 0.17),
+                fontsize=MID,
+                color=INK,
+                ha="center",
+            )
+        elif step == 2:
+            for i, j in concordant:
+                ax.plot(xy[[i, j], 0], xy[[i, j], 1], color=GRID, lw=1.4, zorder=1)
+            for i, j in discordant:
+                ax.plot(xy[[i, j], 0], xy[[i, j], 1], color=INK_SOFT, lw=1.3, ls=(0, (2, 2)), zorder=1)
+                mid = xy[[i, j]].mean(axis=0)
+                ax.plot(*mid, marker="x", ms=10, mew=2.4, color=INK, zorder=4)
+        elif step == 3:
+            within = [(i, j) for i, j in concordant if cluster[i] == cluster[j]]
+            for i, j in within:
+                ax.plot(xy[[i, j], 0], xy[[i, j], 1], color=GRID, lw=1.4, zorder=1)
+            ax.text(
+                0.02,
+                0.02,
+                f"{keep.sum()} of {len(xy)} kept",
+                ha="left",
+                va="bottom",
+                fontsize=MID,
+                color=INK,
+                transform=ax.transAxes,
+            )
+            for c in np.unique(cluster):
+                members = np.flatnonzero(cluster == c)
+                centre = xy[members].mean(axis=0)
+                radius = float(np.linalg.norm(xy[members] - centre, axis=1).max()) + 0.038
+                ax.add_patch(Circle(centre, radius, facecolor=GRID, edgecolor="none", alpha=1.0, zorder=0))
+
+        for idx, (point, resistant) in enumerate(zip(xy, call, strict=True)):
+            colour = ORANGE if resistant else BLUE
+            if step == 3 and not keep[idx]:
+                ax.plot(*point, marker="o", ms=12, mfc=SURFACE, mec=colour, mew=2.0, alpha=0.8, zorder=3)
+            else:
+                ax.plot(*point, marker="o", ms=13, color=colour, zorder=3)
+
+    handles = [
+        Line2D([], [], marker="o", ls="none", ms=11, color=ORANGE, label="resistant"),
+        Line2D([], [], marker="o", ls="none", ms=11, color=BLUE, label="susceptible"),
+        Line2D([], [], marker="x", ls="none", ms=10, mew=2.4, color=INK, label="edge cut: the calls disagree"),
+        Line2D([], [], marker="o", ls="none", ms=11, mfc=SURFACE, mec=INK_SOFT, mew=1.8, label="dropped from training"),
+    ]
+    leg = fig.legend(
+        handles=handles, loc="lower center", ncols=4, frameon=False, fontsize=MID, bbox_to_anchor=(0.5, 0.0)
+    )
+    for text in leg.get_texts():
+        text.set_color(INK)
+
+    fig.tight_layout(rect=(0, 0.10, 1, 1.0))
+    fig.savefig(out_path, dpi=200, facecolor=SURFACE)
+    plt.close(fig)
+    return out_path
+
+
+def thinning_effect(table: pd.DataFrame, out_path: Path) -> Path:
+    """Draw what the rule removes, and what the near-clone lookup is worth afterwards.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        :func:`collate_thinning`'s output.
+    out_path : pathlib.Path
+        Where the PNG is written.
+
+    Returns
+    -------
+    pathlib.Path
+        ``out_path``.
+    """
+    fig, axes = plt.subplots(1, 2, figsize=(13.33, 6.0), facecolor=SURFACE, gridspec_kw={"wspace": 0.28})
+    y = np.arange(len(table))[::-1]
+    names = list(table["drug"])
+
+    ax = axes[0]
+    _style(ax)
+    ax.barh(y, table["train_before"], height=0.48, color=GRID, zorder=2)
+    ax.barh(y, table["train_after"], height=0.48, color=BLUE, zorder=3)
+    for n, (yi, before, after) in enumerate(zip(y, table["train_before"], table["train_after"], strict=True)):
+        ax.text(after - 90, yi, f"{after:,}", ha="right", va="center", fontsize=MID, color=SURFACE, zorder=4)
+        ax.text(
+            before + 120,
+            yi,
+            f"of {before:,}   {after / before:.0%}",
+            ha="left",
+            va="center",
+            fontsize=MID,
+            color=INK_SOFT,
+            zorder=4,
+        )
+        if n == 0:
+            ax.text(after / 2, yi + 0.40, "kept", ha="center", va="bottom", fontsize=SMALL, color=BLUE)
+            ax.text(
+                (after + before) / 2, yi + 0.40, "dropped", ha="center", va="bottom", fontsize=SMALL, color=INK_SOFT
+            )
+    ax.set_yticks(y)
+    ax.set_yticklabels(names, fontsize=MID, color=INK)
+    ax.set_xlim(0, max(table["train_before"]) * 1.30)
+    ax.set_xticks([])
+    ax.spines["bottom"].set_visible(False)
+    ax.set_title("training genomes kept — about half", fontsize=BIG, color=INK, pad=26, loc="left")
+
+    ax = axes[1]
+    _style(ax)
+    ax.axvline(0.5, color=INK_SOFT, lw=1.4, zorder=1)
+    ax.text(0.507, -0.52, "chance", ha="left", va="center", fontsize=SMALL, color=INK_SOFT)
+    for n, (yi, before, after) in enumerate(zip(y, table["nn_before"], table["nn_after"], strict=True)):
+        ax.plot([after, before], [yi, yi], color=GRID, lw=5.0, solid_capstyle="round", zorder=2)
+        ax.plot([before], [yi], marker="o", ms=15, mfc=SURFACE, mec=INK_SOFT, mew=2.4, zorder=3)
+        ax.plot([after], [yi], marker="o", ms=15, color=AQUA, zorder=4)
+        ax.text(before + 0.013, yi, f"{before:.2f}", ha="left", va="center", fontsize=MID, color=INK_SOFT)
+        ax.text(after - 0.013, yi, f"{after:.2f}", ha="right", va="center", fontsize=MID, color=INK)
+        if n == 0:
+            ax.text(before, yi + 0.40, "before", ha="center", va="bottom", fontsize=SMALL, color=INK_SOFT)
+            ax.text(after, yi + 0.40, "after", ha="center", va="bottom", fontsize=SMALL, color=AQUA)
+    ax.set_yticks(y)
+    ax.set_yticklabels([])
+    ax.set_ylim(-0.9, len(table) - 0.25)
+    ax.set_xlim(0.46, 0.90)
+    ax.set_xticks([0.5, 0.6, 0.7, 0.8, 0.9])
+    ax.xaxis.grid(True, color=GRID, lw=1.0, zorder=0)
+    ax.set_axisbelow(True)
+    ax.set_title("copying the nearest training genome", fontsize=BIG, color=INK, pad=26, loc="left")
+    ax.set_xlabel("AUROC", fontsize=MID, color=INK_SOFT, labelpad=10)
+
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=200, facecolor=SURFACE)
+    plt.close(fig)
+    return out_path
+
+
+def main(argv: list[str] | None = None) -> None:
+    """Write the deck's three new figures.
+
+    Parameters
+    ----------
+    argv : list of str, optional
+        Command-line arguments; ``None`` reads ``sys.argv``.
+    """
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--lookups", type=Path, required=True, help="all_lookup_summary.csv")
+    parser.add_argument("--readout", type=Path, required=True, help="readout_binary.csv")
+    parser.add_argument("--by-st", type=Path, help="by_st.csv, for the per-ST change figure")
+    parser.add_argument("--drug", default="ciprofloxacin", help="the drug the change figure draws")
+    parser.add_argument("--min-samples", type=int, default=10, help="smallest ST the change figure draws")
+    parser.add_argument("--label-top", type=int, default=3, help="how many STs the change figure names")
+    parser.add_argument("--out-dir", type=Path, required=True, help="where the PNGs are written")
+    args = parser.parse_args(argv)
+
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    lookups = pd.read_csv(args.lookups)
+    readout = pd.read_csv(args.readout)
+
+    shortcuts = collate_shortcuts(lookups, readout)
+    thinning = collate_thinning(lookups)
+
+    written = [
+        shortcut_bars(shortcuts, args.out_dir / "deck_shortcuts_4drugs.png"),
+        cpm_cartoon(args.out_dir / "deck_cpm_method.png"),
+        thinning_effect(thinning, args.out_dir / "deck_thinning_effect.png"),
+    ]
+    if args.by_st is not None:
+        out_png = args.out_dir / f"deck_st_change_{args.drug}.png"
+        change(
+            build_changes(pd.read_csv(args.by_st), BEFORE, AFTER, min_samples=args.min_samples),
+            args.drug,
+            label_top=args.label_top,
+            out_png=out_png,
+            show_title=False,
+        )
+        written.append(out_png)
+    for path in written:
+        print(path)
+
+
+if __name__ == "__main__":
+    main()

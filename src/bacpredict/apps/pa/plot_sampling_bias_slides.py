@@ -131,8 +131,14 @@ def landscape(by_st: pd.DataFrame, drug: str, *, min_samples: int, label_top: in
     plt.close(fig)
 
 
-def change(changes: pd.DataFrame, drug: str, *, label_top: int, out_png: Path) -> dict:
-    """One drug's change in ST resistance rate against its rate before thinning, large."""
+def change(
+    changes: pd.DataFrame, drug: str, *, label_top: int, out_png: Path, show_title: bool = True
+) -> dict:
+    """One drug's change in ST resistance rate against its rate before thinning, large.
+
+    ``show_title=False`` leaves the figure without its own heading, for a slide whose heading is
+    set in the deck rather than drawn into the picture.
+    """
     pts = changes[changes["drug"] == drug]
     sts = pts[(pts["kind"] == "st") & pts["change_pp"].notna()]
     s = summarise(pts)
@@ -152,13 +158,20 @@ def change(changes: pd.DataFrame, drug: str, *, label_top: int, out_png: Path) -
     ax.set_xlabel("the ST's resistance rate before thinning, %", fontsize=MID + 1, color=INK)
     ax.set_ylabel("change after thinning, percentage points", fontsize=MID + 1, color=INK)
     ax.legend(loc="lower left", frameon=False, fontsize=MID, labelcolor=INK)
-    fig.suptitle(f"PsA {drug}: thinning pulls every ST in towards an even split",
-                 x=0.011, y=0.985, ha="left", fontsize=BIG, color=INK, fontweight="bold")  # fmt: skip
-    fig.text(0.011, 0.925,
-             f"{s['n_st']} STs of more than 10 genomes · marker area is how many the ST held before · "
-             f"spread of ST rates {s['sd_before']:.1f} → {s['sd_after']:.1f}",
-             ha="left", va="top", fontsize=MID, color=INK_SOFT)  # fmt: skip
-    fig.tight_layout(rect=(0, 0.0, 1, 0.878))
+    if show_title:
+        fig.suptitle(f"PsA {drug}: thinning pulls every ST in towards an even split",
+                     x=0.011, y=0.985, ha="left", fontsize=BIG, color=INK, fontweight="bold")  # fmt: skip
+        fig.text(0.011, 0.925,
+                 f"{s['n_st']} STs of more than 10 genomes · marker area is how many the ST held before · "
+                 f"spread of ST rates {s['sd_before']:.1f} → {s['sd_after']:.1f}",
+                 ha="left", va="top", fontsize=MID, color=INK_SOFT)  # fmt: skip
+    else:
+        ax.set_title(
+            f"{s['n_st']} STs of more than 10 genomes · marker area is the ST's size before · "
+            f"spread {s['sd_before']:.1f} → {s['sd_after']:.1f}",
+            fontsize=MID, color=INK_SOFT, loc="left", pad=16,
+        )  # fmt: skip
+    fig.tight_layout(rect=(0, 0.0, 1, 0.878 if show_title else 1.0))
     fig.canvas.draw()
     name_the_big_sts(ax, fig, sts, [], label_top=label_top, x="pct_R_before", y="change_pp",
                      rank="n_before", sizes=sizes)  # fmt: skip
