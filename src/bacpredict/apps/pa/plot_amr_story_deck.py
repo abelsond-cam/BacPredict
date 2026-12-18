@@ -332,16 +332,6 @@ def attribution_volcano(family: pd.DataFrame, meta: dict, out_path: Path) -> Pat
         color=INK_SOFT,
         path_effects=halo,
     )
-    ax.text(
-        0.0,
-        1.035,
-        f"{len(w):,} common genes split in two by their attributions  ·  {int(hit.sum())} pass both lines",
-        transform=ax.transAxes,
-        ha="left",
-        va="bottom",
-        fontsize=MID,
-        color=INK,
-    )
     fig.tight_layout(pad=0.8)
     fig.savefig(out_path, dpi=170, facecolor=SURFACE)
     plt.close(fig)
