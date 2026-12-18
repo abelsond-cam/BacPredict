@@ -9130,13 +9130,73 @@ gene's own head, one gene at a time:
   there is no between-lineage variance to borrow. ⚠ n = 123 for ST155, and *gyrB* may be near-invariant
   within a clone, so neither number is a test.
 
-**In flight — both new arms on ciprofloxacin and meropenem** (`fine-chain` @ `ccaf791`, jobs
-59067995–59068018, CPU only). Per arm per drug: layer 1 at C₁ ∈ {10⁻⁶ … 10⁻²} (five jobs, 200 G, 16 cores)
-then the fine all-gene lasso behind them, C₁ and C₂ chosen together on validate. The concatenated arm
-halves the node batch to 250 and takes a 6 h wall: twice the columns is twice the memory per batch and
-roughly twice the time per scan (the gate's 3-node runs took 1:24 ESM, 1:18 Bacformer, 2:51 concatenated,
-peaking at 16.8, 55.7 and 67.1 GB). Comparators of record, ciprofloxacin all-gene lasso: holdout 0.9164 at
-97 genes; meropenem: 0.9022 at 124 genes.
+**The Bacformer slot, all-gene lasso, ciprofloxacin and meropenem** (jobs 59067995–59068006 @ `ccaf791`;
+`…/layered_gene_head_bacformer/lasso_allgenes_fine_layered_gene_head_<drug>.csv`, the `c1_chosen` rows).
+Every slot holds that gene's frozen **contextualised** Bacformer vector instead of its ESM-C vector; the
+model, the cohort, the split table and the read-outs are otherwise identical.
+
+| drug | arm | C₁ | genes | validate | holdout | `test_thinned` | ST holdout |
+|---|---|--:|--:|--:|--:|--:|--:|
+| ciprofloxacin | ESM | 0.001 | 97 | 0.9286 | **0.9164** | 0.9046 | 0.9530 |
+| ciprofloxacin | Bacformer | 0.001 | 118 | 0.9026 | **0.8960** | 0.8788 | 0.9429 |
+| meropenem | ESM | 0.0001 | 124 | 0.8805 | **0.9022** | 0.8721 | 0.8093 |
+| meropenem | Bacformer | 0.0001 | 165 | 0.8795 | **0.9001** | 0.8653 | 0.8611 |
+
+- **Both chose an interior C₁** of {10⁻⁶ … 10⁻²}, so the plan's grid guard does not fire. Every chosen
+  point converged, none sits at an end of its C₂ path, and the optimality violation is ≤ 3.2 × 10⁻⁴.
+- ⚠ **The ciprofloxacin comparison is not like for like on path density.** The ESM number of record comes
+  from the coarse path (`lasso_allgenes_…`, 150 rows = 25 C₂ values per C₁); the Bacformer arm ran the fine
+  path (1,205 rows = 241 per C₁). A denser path can only improve the C₂ chosen on validate, so the
+  asymmetry favours Bacformer and it still lost by 0.0204. **Meropenem is like for like** — both fine.
+- **Both arms keep more genes under Bacformer** (118 vs 97, 165 vs 124) **and mostly different ones**:
+  ciprofloxacin keeps 17 nodes in common, 101 Bacformer-only and 80 ESM-only; meropenem 38 in common,
+  127 and 86.
+- **The top of the list is the same mechanism set.** Ciprofloxacin, Bacformer: *gyrA* 1, *oprD* 2, *mexZ* 3,
+  IS6100 transposase 4, *parC* 5, *mexR* 10, *nalD* 16. Meropenem, Bacformer: *oprD* 1, *bla*VIM-2 2,
+  *nalD* 3, *mexR* 4 — the same first four as ESM, in the same order.
+- ***gyrB* is dropped by the Bacformer arm for ciprofloxacin**, though its own head is far stronger there
+  (out-of-fold train solo 0.6917 against ESM's 0.5544, and holdout 0.7231 against 0.5713 in the gate). ESM
+  keeps it 3rd. The arm keeps PA0007, three genes away, at 100th instead.
+
+**Measured: the Bacformer slot's advantage is mostly global, with a local lift on top**
+(`apps/pa/slot_gain_by_locus_distance.py`). PAO1 locus tags run along the chromosome, so
+|PA number difference| is a distance in genes. Signal loci are the **ESM arm's own top-20 kept genes** —
+no external catalogue. For every node carrying a PA number, the gain is its Bacformer out-of-fold train
+solo AUROC minus its ESM one:
+
+| distance to nearest signal locus | nodes (CIP) | mean gain | nodes (MEM) | mean gain |
+|---|--:|--:|--:|--:|
+| the gene itself | 13 | +0.077 | 8 | +0.052 |
+| 1–2 genes away | 52 | **+0.161** | 32 | **+0.114** |
+| 3–5 | 71 | +0.141 | 46 | +0.107 |
+| 6–20 | 358 | +0.118 | 238 | +0.080 |
+| more than 20 | 5,045 | +0.116 | 5,217 | +0.079 |
+
+- **The global term is the larger one.** A node more than 20 genes from any signal locus still gains
+  +0.116 (ciprofloxacin); **91.8 % of those 5,045 nodes gain more than 0.05**. Every Bacformer slot is
+  carrying something the ESM slot does not, genome-wide.
+- **The local term is real and sits where it was predicted.** Immediate neighbours gain about +0.045 above
+  that floor, and the genes the Bacformer arm newly keeps near a signal locus are its flanks:
+  PA3169 next to *gyrA* PA3168 (solo 0.8079 against ESM's 0.5472, +0.261, kept 8th), PA0957 and PA0955 next
+  to *oprD* PA0958 (+0.225, +0.194), PA0423 next to *mexR* PA0424 (+0.212), PA4963 next to *parC* PA4964
+  (+0.236), PA2021 next to *mexZ* PA2020 (+0.187). For meropenem the only such gene is *mexA* PA0425,
+  next to *mexR*, kept 150th.
+- **Hypotheses, none decided.** (1) The global lift is lineage: a contextual vector summarises the genome,
+  every slot inherits it, and a near-chance gene becomes a lineage proxy — which would explain more genes
+  kept and a lower holdout. (2) The global lift is genuine genomic context that the lasso cannot exploit
+  because it is shared across slots. (3) Dropping *gyrB* is substitution: its neighbours now carry the same
+  information, so the lasso may take any of them. **What bears on (1):** within ST155 the ciprofloxacin
+  Bacformer arm is *below* ESM (0.9429 against 0.9530), but on meropenem's 207-genome ST holdout it is
+  **above** (0.8611 against 0.8093). Mixed, and neither is a test.
+- ⚠ **No number here was independently recomputed**; the verifier subagent was stopped by the model
+  provider's safeguards earlier in this work and has not been retried.
+
+**In flight — the concatenated ESM+Bacformer arm** (jobs 59068007–59068018, CPU only, 1,920 columns per
+slot). Layer 1 at C₁ ∈ {10⁻⁶ … 10⁻²}; the first matrices are clean (4,545 genomes × 14,007 nodes, 0 of
+84,042 fits hit the iteration cap) at 1:47–1:50 per C₁ against 23–26 min for Bacformer. The fine all-gene
+lasso is chained behind each drug's five. Bacformer's own layer 2 took 1:25 and 1:30 against 1–17 min for
+the ESM arms, which tracks its wider logits: median column sd on the ciprofloxacin train rows is 0.4363
+against ESM's 0.2786, so more genes are active along the path.
 
 **Decision of record (David, 2026-12-18): a mobile-element hit is a causal candidate, not a dismissal.**
 Insertion sequences and integron integrases are not only clone markers. An IS carries its own outward-facing
