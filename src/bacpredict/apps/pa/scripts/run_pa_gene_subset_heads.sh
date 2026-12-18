@@ -212,11 +212,11 @@ stage_gate() {
     # The split-reader gate. Reads through load_splits and nothing else, and prints what PROJECT_STATE
     # records beside it so a cohort that is not the one intended is visible before any job is submitted.
     preflight
-    PYTHONPATH="$ARRAY_REPO/src" "$PY" - "$SPLIT_TABLE" <<'PY'
+    PYTHONPATH="$ARRAY_REPO/src" "$PY" - "$SPLIT_TABLE" "$DRUG" <<'PY'
 import sys
 from bacpredict.engine.splits.load_splits import load_split_ids, load_splits, load_thinned_split_ids
 
-table = sys.argv[1]
+table, drug = sys.argv[1], sys.argv[2]
 label_map, train, validate, holdout = load_splits(table)
 got = {"train": len(train), "validate": len(validate), "holdout": len(holdout)}
 for name, fn, split in (("test_thinned", load_thinned_split_ids, "holdout"),
@@ -225,8 +225,12 @@ for name, fn, split in (("test_thinned", load_thinned_split_ids, "holdout"),
         got[name] = len(fn(table, split))
     except ValueError as exc:
         got[name] = f"unavailable ({exc})"
-# PROJECT_STATE §3.11, k6 thinned PsA-only ciprofloxacin. A different drug or cohort simply prints "--".
+# PROJECT_STATE §3.11 records the k6 thinned PsA-only cohort for ciprofloxacin, and only for it. Another
+# drug of this cohort has its own sizes, which nothing records yet, so the gate prints them and compares
+# nothing -- a comparison against ciprofloxacin's would fail on every line and mean nothing.
 expected = {"train": 2429, "validate": 600, "holdout": 1393, "test_thinned": 758, "holdout_st": 123}
+if drug != "ciprofloxacin":
+    expected = {}
 print(f"{'split':<14}{'read':>10}{'expected':>12}")
 bad = 0
 for key, value in got.items():
