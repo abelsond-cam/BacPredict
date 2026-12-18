@@ -149,6 +149,23 @@ def write_masks(resamples: list[Resample], ids: list[str], unit_of: dict[str, st
     return manifest
 
 
+def fit_ids_path(out_dir: Path, index: int) -> Path:
+    """Where one resample's fit-id list is written, for layer 1 to read."""
+    return Path(out_dir) / f"fit_ids_r{index}.txt"
+
+
+def write_fit_id_lists(resamples: list[Resample], out_dir: Path) -> list[Path]:
+    """One file of Sample ids per resample: what ``--fit-ids-file`` of layer 1 reads."""
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written = []
+    for r in resamples:
+        dest = fit_ids_path(out_dir, r.index)
+        dest.write_text("\n".join(r.fit_ids) + "\n")
+        written.append(dest)
+    return written
+
+
 def read_masks(path: Path, index: int) -> tuple[list[str], list[str]]:
     """One resample's fit and held-out genomes, back from the mask CSV."""
     frame = pd.read_csv(path, dtype=str)
@@ -186,6 +203,7 @@ def main() -> None:
                              train_ids)
     resamples = draw_resamples(unit_of, train_ids, n_resamples=args.n_resamples, seed=args.seed,
                                keep_probability=args.keep_probability)
+    write_fit_id_lists(resamples, args.out_dir)
     manifest = write_masks(resamples, train_ids, unit_of, args.out_dir, args.drug, extra={
         "split_table": str(args.split_table), "split_table_md5": _md5(Path(args.split_table)),
         "unit_column": args.unit_column, "keep_probability": args.keep_probability,

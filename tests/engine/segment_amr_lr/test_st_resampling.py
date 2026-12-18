@@ -152,3 +152,13 @@ def test_fewer_groups_than_folds_lowers_the_fold_count_rather_than_failing():
     groups = np.repeat(np.arange(3), 20)
     out = cross_fit_segment_logits(x, y, np.empty((0, x.shape[1])), c=1.0, n_folds=5, seed=0, groups=groups)
     assert out is None or out["n_fits"] <= 4, "five folds cannot be cut from three groups"
+
+
+def test_the_fit_id_lists_are_written_one_per_resample(tmp_path: Path):
+    st_of, ids = _st_map({f"paeruginosa:{k}": 5 for k in range(40)})
+    unit = st.unit_of_genome(st_of, ids)
+    resamples = st.draw_resamples(unit, ids, n_resamples=3, seed=1)
+    st.write_fit_id_lists(resamples, tmp_path)
+    for r in resamples:
+        got = st.fit_ids_path(tmp_path, r.index).read_text().split()
+        assert got == r.fit_ids, "layer 1 reads this file; it must be exactly the resample's draw"

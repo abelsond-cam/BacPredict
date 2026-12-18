@@ -655,18 +655,14 @@ stage_stability_draw() {
     preflight
     mkdir -p "$STABILITY_OUT"
     echo "=== Run B: drawing $STABILITY_N resamples of whole $STABILITY_UNIT units -> $(masks_file)"
-    $ONE_THREAD PYTHONPATH="$ARRAY_REPO/src" "$PY" -m bacpredict.engine.segment_amr_lr.st_resampling \
+    env $ONE_THREAD PYTHONPATH="$ARRAY_REPO/src" "$PY" \
+        -m bacpredict.engine.segment_amr_lr.st_resampling \
         --split-table "$SPLIT_TABLE" --out-dir "$STABILITY_OUT" --drug "$DRUG" \
         --n-resamples "$STABILITY_N" --seed "$STABILITY_SEED" \
         --keep-probability "$STABILITY_KEEP" --unit-column "$STABILITY_UNIT" || die "the draw failed"
     local i
     for ((i = 0; i < STABILITY_N; i++)); do
-        $ONE_THREAD PYTHONPATH="$ARRAY_REPO/src" "$PY" -c "
-import sys
-from bacpredict.engine.segment_amr_lr.st_resampling import read_masks
-fit, _held = read_masks(sys.argv[1], int(sys.argv[2]))
-open(sys.argv[3], 'w').write('\n'.join(fit) + '\n')
-" "$(masks_file)" "$i" "$(fit_ids_file "$i")" || die "could not write $(fit_ids_file "$i")"
+        [[ -s $(fit_ids_file "$i") ]] || die "the draw wrote no fit-id list at $(fit_ids_file "$i")"
     done
     echo "    wrote $STABILITY_N fit-id lists; now run: $0 stability"
     # The draw is seconds of CPU on the login node: it reads one split table and writes small text files.
@@ -730,7 +726,8 @@ stage_stability_collect() {
 read as the whole experiment. Wait for them, or set PA_STABILITY_N to what has finished."
     echo "=== counting ${#entry[@]} resamples -> $STABILITY_OUT"
     local readout_flag=(); (( ${#readout[@]} > 0 )) && readout_flag=(--readout "${readout[@]}")
-    $ONE_THREAD PYTHONPATH="$ARRAY_REPO/src" "$PY" -m bacpredict.engine.segment_amr_lr.collect_gene_stability \
+    env $ONE_THREAD PYTHONPATH="$ARRAY_REPO/src" "$PY" \
+        -m bacpredict.engine.segment_amr_lr.collect_gene_stability \
         --entry-order "${entry[@]}" "${readout_flag[@]}" \
         --reference-weights "$LAYERED_OUT/lasso_allgenes_layered_gene_head_weights_${DRUG}.csv" \
         --out-dir "$STABILITY_OUT" --drug "$DRUG" || die "the count failed"
