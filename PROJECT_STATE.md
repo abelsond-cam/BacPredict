@@ -8711,6 +8711,36 @@ check; `write_per_node_cross_fit_scores.py` had its cohort sweep factored into `
 unchanged. Commands `layer2-elastic-net`, `layer2-refits`, `joint-blocks`, `joint-fit-small`, `joint-fit` and
 `joint-collect` of `apps/pa/scripts/run_pa_gene_subset_heads.sh`.
 
+**Run A of the gene-stability plan — the all-gene lasso's own order of entry** (methods doc §15; the
+layer-2 lasso over all 14,007 genes on the C₁ = 0.001 matrix of record, at **40 C₂ values per factor of
+ten** instead of 4, job 58892956 @ `b62115c`, 4m44s, 241 path points; `gene_stability/`
+`lasso_allgenes_fine_layered_gene_head_{entry_order,path,weights,}_ciprofloxacin.csv` and its manifest).
+Nothing new was fitted at layer 1.
+
+- **The finer grid chooses 48 genes where the grid of record chose 97, and reads the same.** Validate
+  0.9294 against 0.9286, holdout **0.9152** against 0.9164, `test_thinned` **0.9037** against 0.9046,
+  ST155 **0.9567** against 0.9530 (AUPRC 0.9544 / 0.9457 / 0.9722; balanced accuracy 0.863 / 0.857 /
+  0.893). The 97 were never 97 genes' worth of signal: they are what the coarse grid's next step
+  admitted at once. liblinear agrees at the chosen point — same 48 genes, 0 kept by one solver only,
+  largest weight difference 4.7 × 10⁻⁵, validate equal to seven places.
+- **The first ten to enter, in order** (`…_entry_order_ciprofloxacin.csv`; names joined in session from
+  `results/IG_attribution/psa/annotation/`): *gyrA* (1762, PA3168) · *oprD* (5396, PA0958) · *gyrB*
+  (3116, PA0004) · *mexZ* (5315, PA2020) · an IS6100 transposase (6262) · *mexR* (3578, PA0424) · *parC*
+  (2204, PA4964) · *sdhA* (490, PA1583) · *msr(E)* (12578) · *nalD* (5234, PA3574). **Seven of the first
+  ten are established fluoroquinolone mechanisms** — the three targets at ranks 1, 3 and 7, the porin at
+  2, the efflux regulators at 4, 6 and 10 — one is a mobile-element marker, one a macrolide gene, and
+  *sdhA* has no account. *ampD* is 12th, *bla*OXA-4 25th.
+- **From rank 11 the list turns to core housekeeping:** *caiA*, *mnmG*, *polA*, *czcD*, *potE*, *rimP*,
+  *purE*, *gltA*, *modA*, *znuA*, *dapD*, *ftsA*, a cytochrome oxidase subunit. Lineage correlates are
+  the obvious reading and are what Run B is built to test; it is a reading, not a finding.
+- **AUROC against genes admitted** (validate / holdout): 1 → 0.8654 / 0.8457 · 2 → 0.8836 / 0.8623 ·
+  3 → 0.8974 / 0.8795 · 5 → 0.9051 / 0.8903 · 6 → 0.9158 / 0.9035 · 8 → 0.9214 / 0.9078 · 12 → 0.9244 /
+  0.9115 · 21 → 0.9264 / 0.9133 · 48 (chosen) → 0.9294 / 0.9152. **Six genes reach 0.9035 on the
+  holdout**, which is what the six-gene refit of record read (0.9144) without being told the genes.
+- **1,236 genes enter somewhere on the path and 292 of them leave again.** That is the lasso swapping
+  correlated genes, measured rather than argued, and it is why a single fit's membership cannot be read
+  gene by gene.
+
 **David's direction at Checkpoint 2 (2026-12-18).**
 
 - **Layer 2 is a lasso.** No elastic-net mix beat it, and the mixes approach it only as their lasso share
