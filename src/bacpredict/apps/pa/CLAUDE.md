@@ -592,8 +592,15 @@ genomes and 18,579 at 7,183; `carriers >= 1%` keeps 14,308 and 13,891. That is w
 (it buys a stable mean) and why the old `--min-carriers 16`, written as 1% of a 1,650-genome cohort,
 was wrong the moment it was applied to 300.
 
-⚠ **`EFFECT_SIZE_FLOOR_PERCENTILE` is not settled.** Every canonical determinant fails it, *gyrA*
-included at rank 1 of 9,405. Raise it with David before relying on the screen's `hit` column.
+**`EFFECT_SIZE_FLOOR_PERCENTILE` is settled at v0.5** (David, 2026-12-18): **p50** of the upper arm's
+**geometric mean** (`EFFECT_SIZE_STATISTIC`), over a universe already restricted to common genes. Under
+v0.4's p95-of-the-arithmetic-mean every canonical determinant failed it, *gyrA* included at rank 1 of
+9,405 — the arithmetic mean was an outlier statistic and, on an unrestricted universe, mostly a
+prevalence axis. ⚠ **Restricting the universe is the caller's job, not the screen's** (on PsA: Nuna
+catalogue prevalence > 95 %, i.e. CORE + SOFT_CORE), because every gate is sized against the node
+universe. ⚠ The floor is a **magnitude** gate — how hard the model leans on the node — and is
+independent of the Fisher p on a restricted universe; hits are ordered by the p, never by it. The
+argument is `attribution_config`'s docstring; the numbers are `PROJECT_STATE.md` §3.9.
 
 ### 1. Linear heads — is the signal in the input at all?
 

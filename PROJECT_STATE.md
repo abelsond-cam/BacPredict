@@ -2,6 +2,8 @@
 
 > **2026-12-18 @ this commit (`run-on-codon`) — §3.11's gene-stability runs A, B and C only**: every figure read in session from the run's own artifacts in `gene_subset_heads/gene_stability/` (`lasso_allgenes_{fine,stfolds,r0..r9}_layered_gene_head_*_ciprofloxacin.csv`, `gene_selection_frequency_ciprofloxacin.csv`, `gene_stability_readouts_ciprofloxacin.csv`, `st_resample_masks_ciprofloxacin.*` and each layer-1 manifest); gene names joined in session from `results/IG_attribution/psa/annotation/`. The ST-folds gate was run in session against the layer-1 matrix of record. **Not checked:** no number here was recomputed independently from fresh code; the verifier subagent was stopped by the model provider's safeguards earlier in this work and was not retried.
 >
+> **2026-12-18 @ this commit (`run-on-codon`) — §3.9's IG variant-group screen v0.5 only**: the method change is David's (§6); the engine now implements it (`engine/explain/{variant_group_screen,attribution_config}.py`, 181 tests pass, ruff clean). The 12-hit table and every count in §3.9's v0.5 block were read in session from `results/IG_attribution/psa/node_wt_baseline/k6/screen_v05_core95/{ciprofloxacin_node_variant_group_test.csv,ciprofloxacin_variant_group_summary.json}`, written by that engine run. **Checked:** the engine's output reproduces the out-of-engine recompute under `screen_v04_core95/floor_p50/` to 1.8 × 10⁻¹⁵ on the geometric mean and bit-identically on p, padj and both within-ST columns, and its p, padj, `high_mean` and arm counts are **unchanged from the v0.4 run** — only the floor and the ordering moved; arms and arithmetic means were recounted from the per-genome parquet against the node table for all 5,223 divided nodes, and the Fisher p recomputed from that recount for all 12 hits. The prevalence-band cuts were verified against `annotation/pa9k_locus_names.csv`, which is not in the repository. **Not checked:** no number was recomputed by a second agent from fresh code, the literature reading of the non-canonical hits is unverified, and the mechanism hypothesis in the block is explicitly untested. A latent misalignment in the summary JSON (`bh_largest_passing_p` and the floor read off a re-sorted frame with pre-sort masks) was found and fixed in the same change.
+>
 > **2026-12-18 @ this commit (`run-on-codon`) — §3.11's direction at Checkpoint 2 and two reads only**: David's decisions (layer 2 a lasso; the joint group lasso parked) recorded from the session; the all-gene lasso's path read in session from `lasso_allgenes_layered_gene_head_path_ciprofloxacin.csv`, and the sequence-type counts of the k6 train genomes computed in session from `splits/ciprofloxacin_split.csv`. **Not checked:** neither read was recomputed independently, and no fit was run.
 >
 > **2026-12-17 @ this commit (`run-on-codon`) — §3.11's sixth C₁, elastic net, two refits and joint group lasso only**: every figure read in session from `all_arms_layered_gene_head_{table,paired_bootstrap}_ciprofloxacin.csv` (306 and 186 rows), the per-arm `*_layered_gene_head_weights_ciprofloxacin.csv`, `all_arms_joint_group_lasso_{table,paired_bootstrap}_ciprofloxacin.csv`, the two `joint_*_joint_group_lasso_{path,weights}_ciprofloxacin.csv` and their manifests, `node_blocks_ciprofloxacin/{manifest,verification}.json`, and `sacct`. Checked: the 120 rows of Checkpoint 1 are reproduced exactly by the refit over six matrices; the block store rebuilds layer 1's logits for six nodes within 5 × 10⁻⁷; every joint path point meets the optimality conditions of the whole problem within 10⁻³ of λ, in float64, from the blocks, over every gene; the joint solver and skglm's dense solver keep the same genes at all three reference points of the 100-gene path. **Not checked: no number here was recomputed independently from fresh code.** The verifier subagent was stopped by the model provider's safeguards earlier in this session and was not retried. Gene names were joined in session from the annotation tables under `results/IG_attribution/psa/annotation/`, which are not in the repository.
@@ -5253,8 +5255,16 @@ PsA-specific AMR catalogue — mostly chromosomal SNPs, indels and gene loss —
 **(a)** a catalogue model on rung 2's holdout beside the fine-tunes (§3.8, v2 PsA-only), and **(b)** whether the
 fine-tunes' integrated-gradients attributions land on the catalogue's causal genes, and more strongly than on lineage
 markers, with gene identity from a Nuna v0.41 build on PsA. Drugs: the eight ARDaP shares with us (AMK, TOB, CIP,
-MEM, IPM, TZP, CAZ, FEP). **Numbers of record so far: the ARDaP calls themselves** (A3–A5 below, verified); no
+MEM, IPM, TZP, CAZ, FEP). **Numbers of record: the ARDaP calls themselves** (A3–A5 below, verified) **and the v0.5
+variant-group screen on k6 ciprofloxacin** (the 12-hit table below, 2026-12-18). No fine-tune-vs-catalogue
 comparison number yet.
+
+⛔ **The attribution method of record is v0.5** (2026-12-18) — the universe restricted to prevalence > 95 % before
+the screen, the upper arm's **geometric mean** as the effect size, floored at **p50**, hits ordered by the Fisher p,
+and the within-ST Mantel–Haenszel OR reported as a diagnostic. It is
+`src/bacpredict/engine/explain/variant_group_screen.py` with every threshold in `attribution_config.py`; the
+argument is in `results/IG_attribution/ig_attribution_variant_group_method.md`. **Every new IG screen, on any
+organism, runs v0.5.**
 
 - **ARDaP is a rule catalogue, not a fitted model** (read from the paper and `bin/AbR_reports.sh`): a drug is called R
   if any hit carries its `r` tag, else I if any carries `i`, else S; the summed weights ("Level") rank genomes. Two
@@ -5910,7 +5920,10 @@ comparison number yet.
     - Descriptive only: counts, medians, quartiles, fraction positive, within-genome rank. **No test, no null, no
       p-value, and no conclusion drawn.** Provenance `results/IG_attribution/psa/node_wt_baseline/SOURCES.md`.
     - **The screen's gates are now one tracked config, and the division is on a signed-log scale — v0.4**
-      (2026-12-17). David's two decisions: *"Use the global median."* and *"yes, use the BH minimum of 27. That is
+      (2026-12-17). ⚠ **Superseded by v0.5 below** (2026-12-18) on the effect size, its floor and the node
+      universe. The division, the computed gates and the BH family are unchanged and still described here; the
+      hit sets quoted in this block are **v0.4's** and are no longer of record. `--effect-size mean
+      --floor-percentile 95` reproduces them. David's two decisions: *"Use the global median."* and *"yes, use the BH minimum of 27. That is
       helpful."*, after *"they are mixing multiple differently defined filters that were applied in different
       places. A complete mess."* The screen moved out of the git-ignored `results/` tree into
       `src/bacpredict/engine/explain/variant_group_screen.py`, with **every threshold in
@@ -6100,6 +6113,108 @@ comparison number yet.
         **precision 0.922**, recall 0.735 (249 of 270 upper-arm genomes are ARDaP hits; 339 hits in cohort);
         parC 0.777 / **0.874** (215 hits); gyrB 0.138 / 0.321 (28 hits). ⚠ Descriptive — no test of the
         concordance itself.
+    - **The effect size is the geometric mean of the upper arm, the universe is restricted to common genes,
+      and the floor is p50 — v0.5, the method of choice** (2026-12-18). David's three decisions, in order:
+      *"Using the kMean as the effect size is very biased ... A much better measure of the effect size is
+      probably the geometric mean in the high group?"*; *"lets restrict to core and soft core ... Just restrict
+      whole analysis to > 95% prevalence"*; *"The 3 hits is purely an artefact of our cutoff of p95 of the
+      geometric mean. That is an arbitary cutoff. I think we can use a cutoff of p50."* The screen is still
+      `src/bacpredict/engine/explain/variant_group_screen.py`, every threshold still in
+      `attribution_config.py`; `--effect-size mean --floor-percentile 95` reproduces v0.4 exactly and
+      `--transform none --arm-floor 4 --min-carriers 16` still reproduces v0.3. 7 new tests (181 pass).
+      - **Why the v0.4 floor was wrong, measured three ways** (full universe, k6, node-wt baseline;
+        `k6/screen_v04/ciprofloxacin_effect_size_statistics.csv`). *(i)* The arithmetic mean is an outlier
+        statistic: at *mexS* the top five genomes hold **99.9 %** of the upper arm and mean/median = 2,581; at
+        *mexR* 86.9 %; at *mucA* 85.9 %, where the largest value belongs to a **susceptible** genome. *gyrA*,
+        by contrast, is mean/median 1.1 with 9.6 % in its top five — small but uniform. *(ii)* The magnitude
+        axis was largely a **prevalence** axis: Spearman ρ against carrier count −0.394 to −0.404 over the full
+        family, and SHELL nodes were 18 % of that family but **78 %** of everything above the p95 floor, while
+        SHELL has the *lowest* significance rate (0.22 % against CORE 0.93 % and SOFT_CORE 0.97 %).
+        *(iii)* Within the restricted universe, magnitude and association are **independent**: ρ against
+        −log10 p is −0.017 (arithmetic mean) and −0.019 (geometric mean), neither significant (p = 0.27, 0.21).
+        A p95 floor on an independent axis therefore intersects the significant set at random.
+      - **The restriction is applied to the input, not inside the screen**, because every gate depends on the
+        node universe — the arm floor is sized against `alpha / n_nodes`, the carrier pre-filter follows from
+        it, BH runs over the family, and the floor is a percentile of it. Cut: Nuna catalogue prevalence
+        > 95 %, i.e. SOFT_CORE (95.0–99.0 %) + CORE (99.0–100 %), verified against
+        `annotation/pa9k_locus_names.csv` (SOFT_CORE min 95.002 %, CORE min 99.005 %; 0 of 20,354 cohort nodes
+        lacked a catalogue row). Universe **20,354 → 5,226**; arm floor 29 → **26**, carrier pre-filter 58 →
+        **52**, asinh scale 6.894e-06 → **5.172e-06** (so divisions move slightly — *mexS*'s 2×2 goes
+        161/61/34/42 → 135/46/60/57); family 4,948 → **4,224**; BH-significant 40 → **36** (11 left, 7 joined,
+        mostly CORE nodes crossing the boundary; PA4311 padj 0.048 → 0.062). Prevalence is organism-specific,
+        so the engine does not define it.
+      - **⛔ NUMBERS OF RECORD — PsA ciprofloxacin, k6 thinned censored-MIC model, node-wt baseline, v0.5.**
+        Read from `results/IG_attribution/psa/node_wt_baseline/k6/screen_v05_core95/` —
+        `ciprofloxacin_node_variant_group_test.csv` and `ciprofloxacin_variant_group_summary.json`. Cohort 300
+        genomes (196 R / 104 S), 1,558,316 (genome, node) rows, 5,226 nodes carried, 5,223 divided, family
+        4,224, **36 BH-significant** (largest passing raw p 4.164e-04), geometric-mean floor **p50 =
+        8.627e-06**, 2,112 above it, **12 hits**. Ordered by Fisher p — the evidence orders them; the effect
+        size says how hard the model leans:
+
+        | node | gene | PA | p | padj | %R up | %R lo | OR | geomean | rank | OR within ST | p | STs |
+        |---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+        | 1762 | ***gyrA*** | PA3168 | 4.27e-20 | 1.80e-16 | 93.6 | 45.4 | 17.59 | 2.25e-05 | 468 | **12.78** | 1.0e-07 | 25 |
+        | 2204 | ***parC*** | PA4964 | 1.24e-15 | 2.62e-12 | 92.0 | 49.2 | 11.93 | 2.60e-05 | 367 | **5.96** | 7.1e-06 | 22 |
+        | 4610 | PA2358 | PA2358 | 1.30e-07 | 1.37e-04 | 72.3 | 34.5 | 4.97 | **7.14e-04** | **3** | **8.66** | 2.8e-04 | 16 |
+        | 2632 | *yuxK* | PA1134 | 1.83e-05 | 7.45e-03 | 76.4 | 53.1 | 2.86 | 2.00e-05 | 577 | 2.98 | 4.1e-03 | 30 |
+        | 4936 | *tam* | PA2088 | 3.69e-05 | 1.04e-02 | 78.2 | 55.6 | 2.87 | 1.28e-05 | 1,261 | 6.49 | 7.6e-05 | 24 |
+        | 1386 | *azoR3* | PA3223 | 4.44e-05 | 1.10e-02 | 75.3 | 53.0 | 2.71 | 1.02e-05 | 1,717 | 1.61 | 0.186 | 31 |
+        | 149 | — | PA3051 | 6.09e-05 | 1.22e-02 | 82.7 | 58.9 | 3.34 | 1.16e-05 | 1,449 | 2.23 | 0.075 | 24 |
+        | 3213 | *hisJ* | PA1260 | 6.74e-05 | 1.29e-02 | 79.3 | 57.2 | 2.86 | 1.45e-05 | 1,022 | 1.97 | 0.110 | 23 |
+        | 4414 | *ftsN* | PA5052 | 9.97e-05 | 1.79e-02 | 74.2 | 52.5 | 2.60 | 2.12e-05 | 524 | 1.73 | 0.170 | 29 |
+        | 4853 | *migA* | PA0705 | 1.03e-04 | 1.79e-02 | 74.8 | 53.4 | 2.59 | 2.99e-05 | 292 | 2.23 | 0.033 | 26 |
+        | 3578 | ***mexR*** | PA0424 | 1.66e-04 | 2.26e-02 | 78.7 | 57.8 | 2.70 | **1.10e-04** | **51** | **4.60** | 3.3e-04 | 26 |
+        | 4178 | *mucA* | PA0763 | 1.91e-04 | 2.44e-02 | 71.5 | 48.9 | 2.63 | 4.59e-05 | 157 | **1.05** | **0.931** | 23 |
+
+        `rank` is the node's position on the geometric-mean axis within the 4,224-node family. The 24
+        BH-significant nodes below the p50 floor include *mexS* (4330, geomean 5.47e-06, rank 3,114), *mexB*
+        (3899, 4.11e-06, rank 3,527), *algQ* (957, 1.89e-06, rank 4,076) and *dksA* (6.92e-08, rank 4,223 of
+        4,224, padj 0.007) — significant divisions the model barely weights.
+      - **⚠ What the two axes each mean, and what they do not.** The Fisher p says the division tracks
+        resistance; the geometric mean says how far the model's logit moves with the node, and on the
+        restricted universe the two are **independent**. David's reading, which the table supports: *"the model
+        sees some difference in gyrA. But is not seeing it as a strong determinant of resistance. That is, it
+        doesn't see that and flip its call."* PA2358 moves the logit ~32× more than *gyrA* (7.14e-04 against
+        2.25e-05). ⚠ **That is a statement about output sensitivity, not about the model's priority.** Under
+        this baseline the attribution is integrated from the node's **own susceptible-donor mean**, so
+        magnitude = sensitivity × displacement, and a single QRDR substitution in a 924-aa GyrA displaces the
+        ESM embedding very little by construction. *"The model weights gyrA lightly"* and *"gyrA's resistant
+        allele sits close to its susceptible consensus in ESM space"* both predict this table and the geometric
+        mean cannot separate them. Untested; testable against the upper-arm alleles.
+      - **The lineage diagnostic, now in the engine** (`--stratum-column`): the Mantel–Haenszel common odds
+        ratio of (arm × R/S) within ST, with its Cochran–Mantel–Haenszel p, over the strata where all four
+        margins are non-zero. **A diagnostic, never a selector** — nothing in `hit` depends on it. Seven of the
+        twelve hold at p < 0.05 within ST and the three strongest on evidence are also the three strongest
+        within lineage; ***mucA* flatly does not** (crude OR 2.63 → **1.05**, p 0.93) and is, on this evidence,
+        a lineage marker rather than a mechanism. *azoR3*, PA3051, *hisJ* and *ftsN* are also unsupported
+        there, with less power. ⚠ It sees only the informative strata (~half the cohort), ST is coarse, and it
+        is not corrected for multiplicity.
+      - **AUROC of per-genome attribution against R/S was built, examined and dropped.** It is a restatement of
+        the evidence, not an independent effect size: ρ = 0.764 against −log10 p, and the log-odds of the same
+        2×2 is ρ = 0.997. Being a monotone rank statistic it also cannot see a bimodal division — PA2358 scores
+        0.533 overall because the gradient *inside* its upper arm runs backwards (0.320 within the arm), while
+        k-means sees the two modes; *gyrA* is monotone throughout (0.769 / 0.760 / 0.756) and *mexR* loses
+        evidence to a mis-placed cut (0.713 overall, 0.743 within its **lower** arm). David: *"I've changed my
+        mind on auroc. Lets drop it. The kmeans is doing a better job of seeing the bimodal changes."* It
+        survives only as a column in `screen_v04_core95/ciprofloxacin_effect_size_statistics.csv`.
+      - **Checks that passed.** Arms and arithmetic means recounted from the per-genome parquet against the
+        node table for all 6,520 divided nodes (full universe) and all 5,223 (restricted); Fisher p recomputed
+        from the recount for every histogram node and all 12 hits; `auroc()` against `sklearn.roc_auc_score` on
+        300 random cases including heavy ties, 0 mismatches; the engine's v0.5 output reproduces the
+        out-of-engine recompute to 1.8e-15 on the geometric mean and bit-identically on p, padj and both
+        within-ST columns, with p/padj/`high_mean`/arm counts **unchanged from v0.4** — only the floor and the
+        ordering moved. A latent defect was fixed in passing: the summary JSON read `bh_largest_passing_p` and
+        the effect-size floor off `t` **after** it had been re-sorted and re-indexed, while the `fam`/`sig`
+        masks still carried the pre-sort order, so both were silently misaligned; they are now computed before
+        the sort.
+      - **Figures and the hit table** under
+        `results/IG_attribution/psa/node_wt_baseline/k6/screen_v04_core95/floor_p50/`:
+        `ciprofloxacin_hit_table_geomean.csv` (the table above at full precision, with the 2×2 counts, band,
+        carriers and informative-stratum genome count), `figures/` (the single-panel geometric-mean volcano
+        with the 12 hits ringed and labelled, and a four-panel mean/median/geomean/asinh version) and
+        `histograms/` (all 12). Built by `restrict_per_genome_node_to_prevalence_band.py`,
+        `recompute_effect_size_statistics.py`, `plot_effect_size_statistic_volcanoes.py`,
+        `plot_hit_node_ig_histograms.py` and `build_hit_table_with_lineage.py` in that tree, all ruff-clean.
     - **A reproducibility defect fixed while checking a flaky test** (2026-12-17): `attribute_genome_gradient_shap`
       seeded its draw with `hash((sample, seed))`, and Python salts `str` hashing per process, so a seeded
       GradientSHAP run did **not** reproduce across processes — contradicting its own docstring. Now
@@ -9165,6 +9280,7 @@ directory was consolidated. Several of these existed nowhere else.
 |---|---|
 | 2026-12-17 | **Gene-subset arm: no further seeds of the pooled-mean fine-tunes; the second-stage (stacked) estimator is the line of work.** David: *"I do not think we need more seeds … The second-stage estimator is clearly what we need to work on. So, yes, we will run the above."* The estimator's own choices (what stage two is trained on, its penalty) are not yet agreed — §3.11. |
 | 2026-12-17 | **Two-layer gene head: the estimator's choices, agreed with David.** Layer 1 ridge, one head per Nuna node, cross-fitted on train; layer 2 on raw logits, fitted on train, **ridge first, then lasso as a second sub-phase**, elastic net only if they disagree. Layer-1 C fixed at 0.01 for the initial run, then swept (0.001, 0.1, 1) **before the model is judged**; both strengths chosen on validate. Nodes: **train** prevalence above 1 % (David: *"I wouldn't bother with 7,729. I would do all, but limit to nodes with 1% in first instance"*), the floor being for cross-fitting, not memory. Joint model afterwards: **gene-level penalty only** (group lasso). Penalties are written *ridge* and *lasso*, and the levels are *layers*, not stages (David). Design: `apps/pa/gene_subset_prediction_methods.md` §14. |
+| 2026-12-18 | **IG variant-group screen v0.5 is the method of choice for every organism.** Three decisions by David, in order: the effect size is the **geometric mean of the upper arm**, not its arithmetic mean (*"Using the kMean as the effect size is very biased"*); the node universe is **restricted to prevalence > 95 %** before the screen runs, not normalised within band (*"Just restrict whole analysis to > 95% prevalence"*); and the floor is **p50**, not p95 (*"The 3 hits is purely an artefact of our cutoff of p95 … I think we can use a cutoff of p50"*). Hits are ordered by the **Fisher p**; the geometric mean is reported beside it as a *magnitude*, with the within-ST Mantel–Haenszel OR as a diagnostic that gates nothing. **AUROC of attribution against R/S was built and dropped** — it restates the evidence (ρ 0.764 against −log10 p) and cannot see a bimodal division (*"I've changed my mind on auroc. Lets drop it."*). `--effect-size mean --floor-percentile 95` reproduces v0.4; `--transform none --arm-floor 4 --min-carriers 16` reproduces v0.3. Evidence and numbers in §3.9; argument in `results/IG_attribution/ig_attribution_variant_group_method.md`. |
 | 2026-12-18 | **Two-layer gene head: layer 2 is a lasso, and the joint group lasso is parked** (David, at Checkpoint 2). No elastic-net mix beat the lasso at layer 2, so the elastic net is closed. The joint group lasso over 14,007 genes read below the two-layer lasso and is harder to interpret; a ridge term inside its blocks and a presence/absence group lasso are **not** being run. The two-layer head is the model the causal investigation works from. Figures in §3.11. |
 | 2026-12-17 | **"Synergism" is the word for the within-class dependence component of a two-gene gain** (Hamilton 1987; the same quantity as enhancement), and *gyrA* – *gyrB* synergism for ciprofloxacin is a finding of record: +0.0217 of +0.0405 on the ESM holdout, by a within-class permutation null. David: *"It is used in the maths literature and fits with how biologists think of it."* It is measured as synergism of predictors; whether the mutations' effects are synergistic or substitute for each other is open and parked — §3.11. |
 | 2026-12-16 | **The thinned-cohort training programme is cut to MIC interval only, k 6 only, and arm ii is banded at odds 2.** David: *"We can't run null, k 4 and k 6. It is too much on the GPU."* · *"Agree, arm ii (PsA + Acinetobacter) should be balanced at odd 2 as well."* · *"focus on one of binary or mic models. Lets do the mic. And do k 6. And consider just doing two drugs first, rather than 4."* The binary arm is not trained on the thinned cohorts; k 4 and the unthinned null are not trained. **The cost is that nothing separates thinning from cross-species *within* the cross-species cohort** — the dropped null was the only arm that could. The ladder that remains is PsA unthinned → PsA k 6 → Pseudomonadales k 6 banded → full k 6 banded, all scored on the same 1,507-genome PsA holdout, and it measures cross-species gain under thinning. Arm ii is banded because as built its species-only AUROC reached 0.683 on meropenem, past the 0.66 David set when he rejected the band of 3. Costed in §3.11: **428 GPU-h central for four drugs, 896 at the 40-epoch ceiling**; mero + cipro 244 / 512. Which two drugs is open. |

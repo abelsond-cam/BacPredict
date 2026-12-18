@@ -12,6 +12,7 @@ from bacpredict.engine.explain.variant_group_screen import (
     divide_nodes,
     kmeans2_exact,
     main,
+    mantel_haenszel_by_stratum,
     transform_values,
 )
 
@@ -24,8 +25,12 @@ def _cohort(rng, n_genomes=300, n_resistant=196):
     return samples, labels
 
 
-def _write_table(path, rows):
-    pd.DataFrame(rows, columns=["Sample", "node_id", "attr", "label"]).to_parquet(path, index=False)
+def _write_table(path, rows, strata=None):
+    cols = ["Sample", "node_id", "attr", "label"] + (["ST"] if strata else [])
+    df = pd.DataFrame(rows, columns=cols[:4] if not strata else cols[:4])
+    if strata:
+        df["ST"] = df.Sample.map(strata)
+    df.to_parquet(path, index=False)
 
 
 # ------------------------------------------------------------------ the division
@@ -73,9 +78,10 @@ def test_cluster_means_and_the_cut_are_reported_in_raw_units_whatever_the_scale(
 # ------------------------------------------------------------------ the gates, end to end
 
 
-def _screen(tmp_path, rows, extra=()):
+def _screen(tmp_path, rows, extra=(), strata=None):
+    tmp_path.mkdir(parents=True, exist_ok=True)
     src = tmp_path / "per_genome_node.parquet"
-    _write_table(src, rows)
+    _write_table(src, rows, strata)
     out = tmp_path / "out"
     main(["--per-genome-node", str(src), "--drug", "cipro", "--out-dir", str(out), *extra])
     table = pd.read_csv(out / "cipro_node_variant_group_test.csv")
@@ -141,3 +147,113 @@ def test_a_genome_with_two_different_labels_is_refused(tmp_path):
     _write_table(src, [("S1", 1, 0.1, 1), ("S1", 2, 0.2, 0)])
     with pytest.raises(ValueError, match="one label"):
         main(["--per-genome-node", str(src), "--drug", "cipro", "--out-dir", str(tmp_path / "o")])
+
+
+# ------------------------------------------------------------------ v0.5: the effect size
+
+
+def test_the_geometric_mean_resists_the_one_genome_that_carries_the_arithmetic_mean():
+    """Why v0.5 changed statistic: *mexS*'s arm held 99.9 % of its total in five genomes."""
+    attr = np.r_[np.full(29, 1e-6), [1.0], np.full(30, 1e-9)]     # 30 in the upper arm, one of them huge
+    df = pd.DataFrame({"node_id": 1, "attr": attr, "label": 0})
+    t, _ = divide_nodes(df, min_carriers=4, transform="asinh", scale_mode="1e-9")
+    assert int(t.n_upper.iat[0]) == 30
+    assert t.high_mean.iat[0] == pytest.approx(1.0 / 30, rel=1e-3)   # one value sets it
+    assert t.high_geomean.iat[0] == pytest.approx(1.6e-06, rel=0.1)  # ~ the 29 that agree
+
+
+def test_the_geometric_mean_is_undefined_when_the_upper_arm_holds_no_positive_value():
+    attr = np.r_[np.full(10, -1e-6), np.full(10, -1.0)]
+    df = pd.DataFrame({"node_id": 1, "attr": attr, "label": 0})
+    t, _ = divide_nodes(df, min_carriers=4, transform="asinh", scale_mode="1e-6")
+    assert np.isnan(t.high_geomean.iat[0])
+
+
+def test_the_floor_defaults_to_p50_of_the_geometric_mean_over_the_family(tmp_path):
+    rng = np.random.default_rng(3)
+    samples, labels = _cohort(rng)
+    rows = [(s, node, abs(float(rng.normal())), int(y))
+            for node in range(1, 9) for s, y in zip(samples, labels, strict=True)]
+    table, summary = _screen(tmp_path, rows)
+    assert summary["effect_size"] == "geomean" and summary["effect_size_column"] == "high_geomean"
+    assert summary["floor_percentile"] == 50.0
+    fam = table.in_family_D.to_numpy(dtype=bool)
+    assert summary["effect_size_floor"] == pytest.approx(
+        float(np.percentile(table.high_geomean.to_numpy()[fam], 50)))
+    assert summary["n_above_floor"] == int((fam & (table.high_geomean > summary["effect_size_floor"])).sum())
+
+
+def test_v0_4_is_still_reachable(tmp_path):
+    """--effect-size mean --floor-percentile 95 is v0.4's gate, unchanged."""
+    rng = np.random.default_rng(4)
+    samples, labels = _cohort(rng)
+    rows = [(s, node, abs(float(rng.normal())), int(y))
+            for node in range(1, 9) for s, y in zip(samples, labels, strict=True)]
+    table, summary = _screen(tmp_path, rows, extra=("--effect-size", "mean", "--floor-percentile", "95"))
+    assert summary["effect_size_column"] == "high_mean" and summary["floor_percentile"] == 95.0
+    fam = table.in_family_D.to_numpy(dtype=bool)
+    assert summary["effect_size_floor"] == pytest.approx(summary["floor_upper_mean"])
+    assert summary["effect_size_floor"] == pytest.approx(
+        float(np.percentile(table.high_mean.to_numpy()[fam], 95)))
+
+
+# ------------------------------------------------------------------ v0.5: the lineage diagnostic
+
+
+def test_the_mantel_haenszel_estimator_is_the_textbook_one_and_counts_its_strata():
+    """Two informative strata by hand - sum(ad/n) = 10.5, sum(bc/n) = 3 - and one that carries
+    no information because every one of its genomes is in the upper arm.
+    """
+    up, is_r, st = [], [], []
+
+    def add(label, a, b, c, d):
+        up.extend([True] * (a + b) + [False] * (c + d))
+        is_r.extend([True] * a + [False] * b + [True] * c + [False] * d)
+        st.extend([label] * (a + b + c + d))
+
+    add("A", 20, 5, 5, 20)
+    add("B", 10, 10, 10, 10)
+    add("C", 9, 9, 0, 0)                                        # one arm only: not informative
+    or_mh, p, n = mantel_haenszel_by_stratum(np.array(up), np.array(is_r), np.array(st))
+    assert or_mh == pytest.approx(10.5 / 3.0)
+    assert n == 2
+    assert p < 0.01
+
+
+def test_a_division_that_only_tracks_lineage_has_an_odds_ratio_of_one_within_it(tmp_path):
+    """The *mucA* shape: crude OR 2.66 because the arms follow two lineages of different resistance,
+    but exactly 1.00 within lineage. Nothing in ``hit`` moves - the column is a diagnostic.
+    """
+    rows, strata, i = [], {}, 0
+    #           lineage   upper R/S   lower R/S
+    for lineage, (ur, us), (lr, ls) in (("A", (56, 14), (24, 6)), ("B", (6, 24), (14, 56))):
+        for attr, (n_r, n_s) in ((1e-3, (ur, us)), (1e-6, (lr, ls))):
+            for y in [1] * n_r + [0] * n_s:
+                sample = f"G{i:04d}"
+                strata[sample] = lineage
+                rows.append((sample, 1, attr, y))
+                i += 1
+    plain, _ = _screen(tmp_path / "plain", rows, extra=("--arm-floor", "20"))
+    table, summary = _screen(tmp_path / "strat", rows, extra=("--arm-floor", "20", "--stratum-column", "ST"),
+                             strata=strata)
+    assert summary["stratum_column"] == "ST"
+    assert table.upper_R.iat[0] == 62 and table.lower_R.iat[0] == 38
+    crude = (62 * 62) / (38 * 38)
+    assert crude == pytest.approx(2.662, rel=1e-3)
+    assert table.or_within_stratum.iat[0] == pytest.approx(1.0)
+    assert table.n_informative_strata.iat[0] == 2
+    assert table.p_within_stratum.iat[0] > 0.5
+    assert table.hit.tolist() == plain.hit.tolist()              # the diagnostic gates nothing
+
+
+def test_a_rebuilt_arm_that_disagrees_with_the_table_is_refused(tmp_path):
+    """Arm membership is rebuilt from the reported cut, so the rebuild is checked, not trusted."""
+    from bacpredict.engine.explain import variant_group_screen as vgs
+
+    df = pd.DataFrame({"node_id": [1] * 20, "Sample": [f"G{i}" for i in range(20)],
+                       "attr": np.r_[np.full(10, 1e-6), np.full(10, 1e-3)],
+                       "label": [0] * 10 + [1] * 10, "ST": ["A"] * 20})
+    t, _ = vgs.divide_nodes(df, min_carriers=4, transform="asinh", scale_mode="1e-6")
+    t.loc[0, "upper_R"] = 3                                       # the table no longer matches the cut
+    with pytest.raises(AssertionError, match="rebuilt from the cut"):
+        vgs.add_stratum_columns(t, df, "ST", np.array([True]))

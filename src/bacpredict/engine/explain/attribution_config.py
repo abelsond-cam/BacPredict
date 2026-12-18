@@ -61,13 +61,42 @@ null, so removing un-passable nodes does not inflate the false-discovery rate - 
 multiplicity correction. Measured on the k6 ciprofloxacin screen: 9,017 tests / 31 BH-significant
 before, 5,090 / 39 after (``filter_chain_options.csv``).
 
-Still undecided, and deliberately left as it stands
----------------------------------------------------
-``EFFECT_SIZE_FLOOR_PERCENTILE`` is **not settled** (David, 2026-12-17, deferred until the division
-was fixed). Every canonical determinant fails it, including *gyrA* at rank 1 of 9,405 with
-p = 8.8e-20, because it is a percentile of upper-cluster means in raw attribution units and a point
-mutation in a conserved core gene is a small displacement by construction. Left unchanged here so
-that no screen changes behaviour by accident; raise it before relying on ``hit``.
+The effect-size floor - settled at v0.5
+---------------------------------------
+``EFFECT_SIZE_FLOOR_PERCENTILE`` was undecided through v0.4 and is now **50**, applied to the
+**geometric mean** of the upper arm (``EFFECT_SIZE_STATISTIC``), over a universe restricted to
+common genes. David, 2026-12-18: *"the geometric mean is actually working and doing its job ... The
+3 hits is purely an artefact of our cutoff of p95 ... I think we can use a cutoff of p50."*
+
+Three measurements drove it, all on the k6 PsA ciprofloxacin screen (the tables are under
+``results/IG_attribution/psa/node_wt_baseline/k6/``, and ``PROJECT_STATE.md`` section 3.9 holds the
+numbers of record):
+
+1. **The arithmetic mean is an outlier statistic.** The upper arm's mean is carried by a handful of
+   genomes: at *mexS* the top five hold **99.9 %** of the arm and its mean/median ratio is 2,581;
+   at *mexR* 86.9 %; at *mucA* 85.9 %, where the largest value belongs to a *susceptible* genome.
+   The geometric mean removes that without removing the scale: *mexS* falls from effect rank 26 to
+   3,114, while *gyrA* rises from 2,176 to 1,074.
+2. **The magnitude axis was largely a prevalence axis.** Over the full node universe every
+   candidate statistic correlated with carrier count at Spearman rho ~ -0.40; SHELL nodes were
+   18 % of the family but **78 %** of everything above the p95 floor, and SHELL has the *lowest*
+   significance rate (0.22 % against 0.93-0.97 %). Restricting the universe to prevalence > 95 %
+   (CORE + SOFT_CORE) more than halves that confound: over the restricted family rho is -0.159
+   (geometric mean) to -0.174 (arithmetic mean), against -0.394 to -0.404 over the full one.
+3. **Magnitude and association are independent, so a high floor selects almost nothing.** Within
+   the restricted universe, Spearman rho between every statistic and -log10 p is -0.014 to -0.019,
+   and **not significant** (p = 0.21-0.36). A p95 floor therefore intersected the significant set
+   almost at random - 2 to 4 hits of 36 - while p50 keeps the genes the model demonstrably weights
+   and still drops 24 significant nodes whose attributions are negligible, among them ``dksA``
+   (geometric mean 6.9e-08, effect rank 4,223 of 4,224, padj 0.007).
+
+⚠ The floor is a **magnitude** gate and nothing more: it asks how much the model's output moves
+with this node, not how well the node separates R from S. Evidence remains the Fisher p and its BH
+adjustment. The two are reported side by side and must not be collapsed.
+
+⚠ **The universe restriction is not applied here.** It is a property of the input: give the screen
+a per-(genome, node) table already restricted to common genes. Prevalence is organism-specific - on
+PsA it is the Nuna catalogue's band - so the engine cannot define it.
 """
 
 from __future__ import annotations
@@ -78,6 +107,7 @@ __all__ = [
     "DIVISION_TRANSFORM_SCALE",
     "DONOR_BANK_SIZE",
     "EFFECT_SIZE_FLOOR_PERCENTILE",
+    "EFFECT_SIZE_STATISTIC",
     "MIN_CARRIERS_TO_DIVIDE",
     "SUBSTITUTION_GATE_MIN_DONORS",
     "best_case_p",
@@ -142,11 +172,18 @@ DIVISION_TRANSFORM = "asinh"
 DIVISION_TRANSFORM_SCALE = "global-median"
 
 # ---------------------------------------------------------------------------------------------
-# The effect-size floor - UNDECIDED, see the module docstring.
+# The effect-size floor - settled at v0.5, see the module docstring.
 # ---------------------------------------------------------------------------------------------
-#: Percentile of the upper-cluster mean, over the tested family, below which a division is not
-#: called a hit. Not settled; every canonical determinant currently fails it.
-EFFECT_SIZE_FLOOR_PERCENTILE = 95.0
+#: Which summary of the upper arm the floor is applied to. ``geomean`` is
+#: ``exp(mean(log x))`` over the arm's strictly positive values - a 50 % breakdown point against
+#: the single-genome outliers that dominated the arithmetic mean. ``mean`` is v0.4's arithmetic
+#: mean, kept so that method can be reproduced exactly.
+EFFECT_SIZE_STATISTIC = "geomean"
+
+#: Percentile of :data:`EFFECT_SIZE_STATISTIC`, over the tested family, below which a division is
+#: not called a hit. 50 since v0.5: the axis is independent of association (see the docstring), so
+#: a high percentile selects near-randomly among the significant nodes rather than enriching them.
+EFFECT_SIZE_FLOOR_PERCENTILE = 50.0
 
 
 def best_case_p(n_cohort: int, n_resistant: int, arm: int) -> float:

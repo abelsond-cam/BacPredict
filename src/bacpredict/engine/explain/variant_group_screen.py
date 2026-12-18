@@ -1,9 +1,34 @@
-r"""Call variant-group hits from per-genome attributions: the method of choice, v0.4.
+r"""Call variant-group hits from per-genome attributions: the method of choice, v0.5.
 
 One drug per call; nothing here is organism-specific. The argument and the known properties of the
 method are in ``results/IG_attribution/ig_attribution_variant_group_method.md``. **Every threshold
 comes from** :mod:`bacpredict.engine.explain.attribution_config` - read that module before changing
 one, because each gate has a population and a unit and they are not interchangeable.
+
+What changed from v0.4, and why
+-------------------------------
+**The effect size is the geometric mean of the upper arm, and the floor is p50.** v0.4 used the
+arm's arithmetic mean at p95, and that gate was never settled. Three things were measured before
+it was (``attribution_config`` holds them, with the paths): the arithmetic mean is carried by a
+handful of genomes - 99.9 % of *mexS*'s arm sits in its top five - the magnitude axis was largely
+a prevalence axis (rho ~ -0.40 against carrier count), and once the universe is restricted to
+common genes, magnitude and association are **independent** (rho -0.014 to -0.019 against
+-log10 p, p = 0.21-0.36). A high percentile of an independent axis selects near-randomly; p50 on a
+robust statistic keeps the nodes the model actually weights. ``--effect-size mean
+--floor-percentile 95`` reproduces v0.4 exactly.
+
+**The universe is restricted upstream, not here.** v0.5 is run on a per-(genome, node) table
+already cut to common genes (on PsA: catalogue prevalence > 95 %, i.e. CORE + SOFT_CORE). It must
+be done *before* the screen, because every gate depends on the node universe - the arm floor is
+sized against ``alpha / n_nodes``, the carrier pre-filter follows from it, Benjamini-Hochberg runs
+over the family, and the floor is a percentile of it. Prevalence is organism-specific, so the
+engine does not define it.
+
+**An optional lineage column.** ``--stratum-column`` adds the Mantel-Haenszel common odds ratio of
+(arm x R/S) stratified by that column, with its Cochran-Mantel-Haenszel p. It is a **diagnostic,
+never a selector**: nothing in ``hit`` depends on it. It is how a division that merely tracks
+population structure is told from one that does not - on PsA ciprofloxacin, *mucA* goes from a
+crude odds ratio of 2.63 to 1.05 within ST, while *gyrA* holds at 12.78.
 
 What changed from v0.3, and why
 -------------------------------
@@ -46,13 +71,16 @@ ii.  For each node above the pre-filter: exact 1-D k-means with k = 2 on ``arcsi
 iii. cut = midway between the two cluster means. Upper arm = carriers above it.
 iv.  Family = both arms at or above the arm floor. One-sided Fisher exact over every divided node
      (R enriched in the upper arm), Benjamini-Hochberg over the family.
-v.   Floor = the ``--floor-percentile`` percentile of the upper-cluster mean over the family.
-     Hit = in the family, above that floor, and BH-adjusted p below alpha. **The effect-size floor
-     is not settled** - see the config module - and every canonical determinant currently fails it.
+v.   Floor = the ``--floor-percentile`` percentile of the ``--effect-size`` statistic over the
+     family (v0.5: the upper arm's geometric mean, at p50). Hit = in the family, above that floor,
+     and BH-adjusted p below alpha. The floor is a **magnitude** gate and the Fisher p an
+     **association** one; on a restricted universe they are independent, which is the point - the
+     floor says the model weights the node, the p says the division tracks resistance.
 
 Output (in ``--out-dir``)
 -------------------------
 ``<drug>_node_variant_group_test.csv``   every node divided, with ``in_family_D`` and ``hit``
+                                         (and the stratum columns, with ``--stratum-column``)
 ``<drug>_variant_group_summary.json``    cohort, every effective parameter, family size, floor, counts
 ``variant_group_screen.log``
 
@@ -71,20 +99,24 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from scipy.stats import false_discovery_control, fisher_exact, hypergeom
+from scipy.stats import chi2, false_discovery_control, fisher_exact, hypergeom
 
 from bacpredict.engine.explain.attribution_config import (
     ALPHA,
     DIVISION_TRANSFORM,
     DIVISION_TRANSFORM_SCALE,
     EFFECT_SIZE_FLOOR_PERCENTILE,
+    EFFECT_SIZE_STATISTIC,
     min_arm_for_significance,
     min_carriers_to_analyse,
 )
 
-COLUMNS = ["node_id", "n_carriers", "pct_carriers", "low_mean", "high_mean", "cut", "n_upper", "n_lower",
-           "upper_R", "upper_S", "lower_R", "lower_S", "pctR_upper", "pctR_lower", "p", "padj", "in_family_D", "hit",
-           "asinh_scale"]
+COLUMNS = ["node_id", "n_carriers", "pct_carriers", "low_mean", "high_mean", "high_geomean", "cut", "n_upper",
+           "n_lower", "upper_R", "upper_S", "lower_R", "lower_S", "pctR_upper", "pctR_lower", "p", "padj",
+           "in_family_D", "hit", "asinh_scale"]
+STRATUM_COLUMNS = ["or_within_stratum", "p_within_stratum", "n_informative_strata"]
+#: The column each effect-size statistic lives in. ``mean`` is v0.4's.
+EFFECT_SIZE_COLUMN = {"geomean": "high_geomean", "mean": "high_mean"}
 
 
 def transform_values(x: np.ndarray, mode: str, scale_mode: str) -> tuple[np.ndarray, float]:
@@ -149,7 +181,8 @@ def divide_nodes(df: pd.DataFrame, min_carriers: int, transform: str = DIVISION_
 
     The division is computed on ``transform_values(x, transform, scale_mode)``; the cluster means
     and the cut are reported in raw attribution units, so only where the split falls depends on the
-    transform.
+    transform. ``high_geomean`` is the upper arm's geometric mean over its strictly positive values
+    - the effect size of record since v0.5 - and is NaN when the arm holds no positive value.
 
     Parameters
     ----------
@@ -190,12 +223,14 @@ def divide_nodes(df: pd.DataFrame, min_carriers: int, transform: str = DIVISION_
         if int(up.sum()) != x.size - kk:
             raise AssertionError(f"node {node[s]}: the upper arm must be the upper k-means cluster")
         lo, hi = float(x[:kk].mean()), float(x[kk:].mean())           # cluster means in RAW units
+        pos = x[kk:][x[kk:] > 0]                                       # geometric mean needs x > 0
+        geo = float(np.exp(np.log(pos).mean())) if pos.size else np.nan
         cut = float(sc * np.sinh(cut_t)) if transform != "none" else cut_t
         u_r, u_s = int((up & y).sum()), int((up & ~y).sum())
         l_r, l_s = int((~up & y).sum()), int((~up & ~y).sum())
-        rows.append((node[s], x.size, lo, hi, cut, u_r + u_s, l_r + l_s, u_r, u_s, l_r, l_s, sc))
-    t = pd.DataFrame(rows, columns=["node_id", "n_carriers", "low_mean", "high_mean", "cut", "n_upper", "n_lower",
-                                    "upper_R", "upper_S", "lower_R", "lower_S", "asinh_scale"])
+        rows.append((node[s], x.size, lo, hi, geo, cut, u_r + u_s, l_r + l_s, u_r, u_s, l_r, l_s, sc))
+    t = pd.DataFrame(rows, columns=["node_id", "n_carriers", "low_mean", "high_mean", "high_geomean", "cut",
+                                    "n_upper", "n_lower", "upper_R", "upper_S", "lower_R", "lower_S", "asinh_scale"])
     return t, no_split
 
 
@@ -217,6 +252,99 @@ def fisher_upper_arm_greater(t: pd.DataFrame) -> np.ndarray:
     return hypergeom.cdf(t.upper_S, t.n_carriers, t.n_upper, t.upper_S + t.lower_S)
 
 
+def mantel_haenszel_by_stratum(up: np.ndarray, is_r: np.ndarray, stratum: np.ndarray) -> tuple[float, float, int]:
+    """Common odds ratio for (upper arm x R/S) stratified by `stratum`, and its CMH p.
+
+    A **diagnostic**, never a selector: it says whether a division separates R from S *within*
+    lineage or merely tracks it. With per-stratum cells a = upper & R, b = upper & S,
+    c = lower & R, d = lower & S and n their sum, ``OR_MH = sum(a d / n) / sum(b c / n)`` over the
+    strata where all four margins are non-zero - a stratum holding only one arm, or only one class,
+    carries no information and contributes to neither sum. The p is the Cochran-Mantel-Haenszel
+    chi-square with continuity correction on 1 df.
+
+    ⚠ It sees only the informative strata, so ``n_informative_strata`` has to be read beside it: a
+    small-stratum result is not a null. It is not corrected for multiplicity.
+
+    Parameters
+    ----------
+    up : numpy.ndarray
+        True where the carrier is in the upper arm.
+    is_r : numpy.ndarray
+        True where the carrier is resistant.
+    stratum : numpy.ndarray
+        The stratifying label, one per carrier.
+
+    Returns
+    -------
+    tuple of (float, float, int)
+        ``OR_MH``, the CMH p, and the number of informative strata. Both floats are NaN when no
+        stratum is informative.
+    """
+    num = den = a_sum = e_sum = v_sum = 0.0
+    n_strata = 0
+    for lab in pd.unique(stratum):
+        m = stratum == lab
+        a, b = int((m & up & is_r).sum()), int((m & up & ~is_r).sum())
+        c, d = int((m & ~up & is_r).sum()), int((m & ~up & ~is_r).sum())
+        n = a + b + c + d
+        if 0 in (a + b, c + d, a + c, b + d):
+            continue
+        n_strata += 1
+        num += a * d / n
+        den += b * c / n
+        a_sum += a
+        e_sum += (a + b) * (a + c) / n
+        v_sum += (a + b) * (c + d) * (a + c) * (b + d) / (n * n * (n - 1))
+    or_mh = num / den if den > 0 else np.nan
+    p = float(chi2.sf((abs(a_sum - e_sum) - 0.5) ** 2 / v_sum, 1)) if v_sum > 0 else np.nan
+    return or_mh, p, n_strata
+
+
+def add_stratum_columns(t: pd.DataFrame, df: pd.DataFrame, stratum_column: str,
+                        which: np.ndarray) -> pd.DataFrame:
+    """Add the within-stratum odds ratio, its CMH p and the informative-stratum count.
+
+    Arm membership is rebuilt from the reported ``cut`` (``attr > cut``) rather than carried out of
+    :func:`divide_nodes`, so it is **checked** against the table's own 2x2 and raises on any
+    disagreement - a carrier sitting exactly on the cut after the raw round-trip would be silent
+    otherwise.
+
+    Parameters
+    ----------
+    t : pandas.DataFrame
+        The node table, one row per divided node.
+    df : pandas.DataFrame
+        The per-(genome, node) frame, carrying ``stratum_column``.
+    stratum_column : str
+        The stratifying column, constant within ``Sample``.
+    which : numpy.ndarray
+        True for the rows of ``t`` to compute; the rest stay NaN.
+
+    Returns
+    -------
+    pandas.DataFrame
+        ``t`` with :data:`STRATUM_COLUMNS` appended.
+    """
+    t = t.copy()
+    for c in STRATUM_COLUMNS:
+        t[c] = np.nan
+    cut = dict(zip(t.node_id, t.cut, strict=True))
+    want = set(t.node_id.to_numpy()[which])
+    d = df[df.node_id.isin(want)]
+    for node, g in d.groupby("node_id", sort=False):
+        up = g.attr.to_numpy(dtype=float) > cut[node]
+        is_r = g.label.to_numpy() == 1
+        i = int(np.flatnonzero(t.node_id.to_numpy() == node)[0])
+        got = (int((up & is_r).sum()), int((up & ~is_r).sum()),
+               int((~up & is_r).sum()), int((~up & ~is_r).sum()))
+        want_2x2 = tuple(int(t[c].iat[i]) for c in ("upper_R", "upper_S", "lower_R", "lower_S"))
+        if got != want_2x2:
+            raise AssertionError(f"node {node}: arms rebuilt from the cut are {got}, table says {want_2x2}")
+        t.loc[t.index[i], STRATUM_COLUMNS] = mantel_haenszel_by_stratum(
+            up, is_r, g[stratum_column].to_numpy())
+    return t
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line parser.
 
@@ -235,9 +363,15 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--min-carriers", type=int, default=None,
                     help="Carrier pre-filter. Default: twice the arm floor, which is the necessary condition "
                          "for both arms to reach it.")
+    ap.add_argument("--effect-size", choices=sorted(EFFECT_SIZE_COLUMN), default=EFFECT_SIZE_STATISTIC,
+                    help="Upper-arm statistic the floor is applied to. 'geomean' is v0.5; 'mean' is v0.4.")
     ap.add_argument("--floor-percentile", type=float, default=EFFECT_SIZE_FLOOR_PERCENTILE,
-                    help="Effect-size floor, as a percentile of the upper-cluster mean over the family. "
-                         "NOT SETTLED - see attribution_config. 0 disables it.")
+                    help="Effect-size floor, as a percentile of that statistic over the family. "
+                         "0 disables it. '--effect-size mean --floor-percentile 95' is v0.4.")
+    ap.add_argument("--stratum-column", default=None,
+                    help="A column of the input parquet, constant within Sample (e.g. ST or a cluster "
+                         "label). Adds the Mantel-Haenszel OR of (arm x R/S) within it, and its CMH p, "
+                         "for every node in the family. A DIAGNOSTIC: no gate depends on it.")
     ap.add_argument("--alpha", type=float, default=ALPHA)
     ap.add_argument("--transform", choices=["none", "asinh"], default=DIVISION_TRANSFORM,
                     help="Scale the carrier scores are clustered on; 'none' is v0.3 as published.")
@@ -267,9 +401,12 @@ def main(argv: list[str] | None = None) -> int:
         print(s)
         log.write(s + "\n")
 
-    df = pd.read_parquet(a.per_genome_node, columns=["Sample", "node_id", "attr", "label"])
+    cols = ["Sample", "node_id", "attr", "label"] + ([a.stratum_column] if a.stratum_column else [])
+    df = pd.read_parquet(a.per_genome_node, columns=cols)
     if df.duplicated(["node_id", "Sample"]).any():
         raise ValueError(f"{a.per_genome_node}: one row per (genome, node) expected")
+    if a.stratum_column and df.groupby("Sample")[a.stratum_column].nunique(dropna=False).max() > 1:
+        raise ValueError(f"{a.per_genome_node}: {a.stratum_column!r} must be constant within Sample")
     lab = df.groupby("Sample").label.agg(["min", "max"])
     if not (lab["min"] == lab["max"]).all():
         raise ValueError(f"{a.per_genome_node}: each Sample must carry exactly one label")
@@ -325,35 +462,52 @@ def main(argv: list[str] | None = None) -> int:
     say(f"  BH over the family: {int(sig.sum()):,} with adjusted p < {a.alpha:g}"
         + (f"; largest raw p that passes {t.p[sig].max():.2e}" if sig.any() else ""))
 
-    # step v - the effect-size floor (UNDECIDED)
-    floor = float(np.percentile(t.high_mean[fam], a.floor_percentile)) if fam.any() else float("nan")
-    above = fam & (t.high_mean.to_numpy() > floor)
+    # step v - the effect-size floor
+    es = EFFECT_SIZE_COLUMN[a.effect_size]
+    v = t[es].to_numpy(dtype=float)
+    ok = fam & np.isfinite(v)                       # a geometric mean is NaN on an all-negative arm
+    floor = float(np.percentile(v[ok], a.floor_percentile)) if ok.any() else float("nan")
+    above = ok & (v > floor)
     t["hit"] = above & sig.to_numpy()
-    if fam.any():
-        say("  upper-cluster mean over the family: " + " | ".join(
-            f"p{q:g} {np.percentile(t.high_mean[fam], q):.4g}" for q in (50, 90, 95, 97.5, 99)))
-    say(f"  effect-size floor = p{a.floor_percentile:g} = {floor:.4g} | above it {int(above.sum())} | "
-        f"HITS {int(t.hit.sum())}   [the floor is NOT settled - see attribution_config]")
+    if ok.any():
+        say(f"  upper-arm {a.effect_size} over the family ({int(ok.sum()):,} of {int(fam.sum()):,} defined): "
+            + " | ".join(f"p{q:g} {np.percentile(v[ok], q):.4g}" for q in (50, 90, 95, 97.5, 99)))
+    say(f"  effect-size floor = p{a.floor_percentile:g} of {es} = {floor:.4g} | above it {int(above.sum())} | "
+        f"HITS {int(t.hit.sum())}")
+
+    # the lineage diagnostic, over the family only - never a gate
+    if a.stratum_column:
+        t = add_stratum_columns(t, df, a.stratum_column, fam)
+        say(f"  Mantel-Haenszel within {a.stratum_column}: computed for {int(fam.sum()):,} family nodes "
+            f"(a diagnostic; no gate depends on it)")
+
+    largest_passing_p = float(t.p[sig].max()) if sig.any() else None
+    floor_upper_mean_v04 = float(np.percentile(t.high_mean[fam], a.floor_percentile)) if fam.any() else None
+    n_divided, n_hits = len(t), int(t.hit.sum())
 
     t["pct_carriers"] = 100 * t.n_carriers / n_cohort
     t["pctR_upper"], t["pctR_lower"] = 100 * t.upper_R / t.n_upper, 100 * t.lower_R / t.n_lower
-    t = t[COLUMNS].sort_values("p", kind="mergesort").reset_index(drop=True)
+    out_cols = COLUMNS + (STRATUM_COLUMNS if a.stratum_column else [])
+    t = t[out_cols].sort_values("p", kind="mergesort").reset_index(drop=True)
     t.to_csv(a.out_dir / f"{a.drug}_node_variant_group_test.csv", index=False)
 
-    h = t[t.hit].sort_values("high_mean", ascending=False)
-    say("\n  hits, by upper-cluster mean:")
-    say(h[["node_id", "n_carriers", "high_mean", "low_mean", "cut", "upper_R", "upper_S", "lower_R", "lower_S",
-           "p", "padj"]].to_string(index=False))
+    h = t[t.hit].sort_values("p", kind="mergesort")
+    say("\n  hits, by Fisher p - the evidence orders them; the effect size says how hard the model leans:")
+    say(h[["node_id", "n_carriers", "pctR_upper", "pctR_lower", es, "upper_R", "upper_S", "lower_R", "lower_S",
+           "p", "padj"] + (STRATUM_COLUMNS if a.stratum_column else [])].to_string(index=False))
     summary = {
         "drug": a.drug, "input": str(a.per_genome_node), "n_genomes": n_cohort, "n_R": n_r, "n_S": n_cohort - n_r,
         "n_nodes_carried": n_nodes, "arm_floor": int(arm_floor), "arm_floor_pinned": a.arm_floor is not None,
         "min_carriers": int(min_carriers), "min_carriers_pinned": a.min_carriers is not None,
         "transform": a.transform, "asinh_scale": a.asinh_scale, "asinh_scale_resolved": scale_mode,
+        "effect_size": a.effect_size, "effect_size_column": es,
         "floor_percentile": a.floor_percentile, "alpha": a.alpha,
-        "n_nodes_divided": len(t), "n_no_split": no_split, "n_family": int(fam.sum()),
-        "n_significant": int(sig.sum()),
-        "bh_largest_passing_p": float(t.p[sig].max()) if sig.any() else None,
-        "floor_upper_mean": floor, "n_above_floor": int(above.sum()), "n_hits": int(t.hit.sum()),
+        "stratum_column": a.stratum_column,
+        "n_nodes_divided": n_divided, "n_no_split": no_split, "n_family": int(fam.sum()),
+        "n_significant": int(sig.sum()), "bh_largest_passing_p": largest_passing_p,
+        "effect_size_floor": floor, "n_above_floor": int(above.sum()), "n_hits": n_hits,
+        # kept under its v0.4 name and meaning - p<floor_percentile> of high_mean - for older readers
+        "floor_upper_mean": floor_upper_mean_v04,
     }
     (a.out_dir / f"{a.drug}_variant_group_summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     say(f"\n  wrote {a.drug}_node_variant_group_test.csv, {a.drug}_variant_group_summary.json")
