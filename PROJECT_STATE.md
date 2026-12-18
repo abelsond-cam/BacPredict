@@ -9198,14 +9198,14 @@ properties of a slot decide what it can do — how alike the genes look, and how
 
 | slot | lineage R² median | mean | p90 | \|r\| adjacent pair | \|r\| random pair | local term |
 |---|--:|--:|--:|--:|--:|--:|
-| ESM | 0.4383 | 0.4781 | 0.8453 | 0.1273 | **0.0837** | +0.0437 |
-| Bacformer | 0.4971 | 0.4465 | 0.6633 | 0.8302 | **0.6521** | +0.1781 |
-| ESM+Bacformer | 0.4873 | 0.4533 | 0.7007 | 0.7597 | **0.6031** | +0.1771 |
+| ESM | 0.4383 | 0.4781 | 0.8453 | 0.1273 | **0.0802** | +0.0471 |
+| Bacformer | 0.4971 | 0.4465 | 0.6633 | 0.8302 | **0.6523** | +0.1779 |
+| ESM+Bacformer | 0.4873 | 0.4533 | 0.7007 | 0.7597 | **0.6027** | +0.1570 |
 
 - **The coupling is overwhelmingly global, not a neighbour effect.** Two Bacformer genes drawn at random
-  correlate at 0.6521 against ESM's 0.0837 — an eightfold rise in how alike *any* two genes look.
-  Neighbours add 0.178 on top of that, against ESM's 0.044, so the local term is real and four times
-  larger, but it is the smaller half of the story.
+  correlate at 0.6523 against ESM's 0.0802 — an eightfold rise in how alike *any* two genes look.
+  Neighbours add 0.178 on top of that, against ESM's 0.047, so the local term is real and nearly four
+  times larger, but it is the smaller half of the story.
 - **This is a selection problem, not a discrimination problem.** Every individual Bacformer head is as
   good or better (the gate: *gyrA* 0.8512, *gyrB* 0.7231). A lasso over near-collinear columns keeps more
   genes and chooses among them arbitrarily, which is what the arm does: 118 genes against 97, 17 in common.
@@ -9215,10 +9215,11 @@ properties of a slot decide what it can do — how alike the genes look, and how
   slots — which fits zero imputation, where an accessory gene's logit is close to presence/absence and
   presence/absence is strongly lineage-structured. ⚠ `st_key` is the unit here, so this measures between-ST
   variance, not phylogeny.
-- ⚠ The random-pair figure is a median over one draw of 5,449 pairs at seed 0; no interval was computed.
+- ⚠ The random-pair control is drawn from the same nodes that form the adjacent pairs, so the two terms
+  share a pool; it is a median over one draw of 5,449 pairs at seed 0, and no interval was computed.
 
 **A prediction, recorded before the concatenated arm's lasso returned.** Its layer-1 logits already sit
-much closer to Bacformer than to ESM (random pair 0.6031 against 0.6521 and 0.0837), so layer 2 is handed
+much closer to Bacformer than to ESM (random pair 0.6027 against 0.6523 and 0.0802), so layer 2 is handed
 nearly the same near-collinear design as the Bacformer arm rather than ESM's clean one. **David's
 hypothesis (2026-12-18)** is that the concatenation gives each head both the homology detail and the
 context and so beats ESM alone by 1–2 points, with the ridge inside each head favouring the ESM half.
