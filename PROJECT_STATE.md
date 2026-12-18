@@ -9032,8 +9032,8 @@ the resampling penalises *gyrB* for resting on an uncommon mutation. The determi
 - ***mexR* is the clearest case of the limitation David set.** 77 % of its carriers are in three lineage
   units, its ranks run 8–143, and they bear no relation to carriers kept (Spearman +0.24).
 - ***mexZ* ranks third with no ARDaP ciprofloxacin call at all**, and the IS6100 transposase fourth.
-  Those two are what the model has that the catalogue does not — and the transposase is a mobile-element
-  marker, so co-resistance is the first thing to rule out, not a mechanism.
+  Those two are what the model has that the catalogue does not. **Co-resistance is the first thing to rule
+  out for the transposase, but it is not the only reading** — see the mobile-element decision below.
 - ⚠ n = 10 resamples. These Spearman values are descriptive; none is a test.
 
 **In flight — the fine two-layer lasso for the nine other PsA drugs** (`fine-chain` @ `cc9e24b`, jobs
@@ -9052,7 +9052,10 @@ chose from six values; a drug that chooses an end of it needs the grid extended,
 session from `results/IG_attribution/psa/annotation/`, expectations checked against
 `ardap/db_8f113a9/ardap_hit_tags.parquet` restricted to each drug's own k6 train split).
 
-- **Ceftazidime is final** (C₁ = 0.01, interior to the grid; 199 genes, holdout 0.8826). Its top four are
+- **Ceftazidime** (C₁ = 0.01, 199 genes, holdout 0.8826). ⚠ **Provisional, corrected 2026-12-18:** this
+  was first recorded as final on the ground that C₁ = 0.01 was interior. It is not — ceftazidime's grid was
+  only {0.0001, 0.001, 0.01}, so 0.01 is its **top** end, and the plan's guard requires the grid extended
+  upward. Layer 1 at 0.1 and 1 is in flight. Its top four are
   ***ampD* (PA4522), *dacB* (PA3047), *bla*VIM-2 and *ampR* (PA4109)** — the whole AmpC-derepression
   pathway, in order, with a metallo-β-lactamase among them; *bla*IMP-45 is 6th. **It zeroes *ampC* itself**
   (PA4110, solo AUROC 0.584) and keeps its three regulators.
@@ -9069,12 +9072,51 @@ session from `results/IG_attribution/psa/annotation/`, expectations checked agai
 - **One result discriminates between a drug-specific model and a generic MDR axis.** *mexR* and *nalD* are
   3rd and 4th for meropenem and **both zeroed for ceftazidime** — MexAB-OprM effluxes the carbapenem and
   matters far less for the cephalosporin. A model reading only an MDR axis could not do that.
-- **And one shows the co-resistance confound plainly.** *bla*VIM-2 is in all three drugs' top six, *gyrA*
+- **And one shows the co-resistance question plainly.** *bla*VIM-2 is in all three drugs' top six, *gyrA*
   is 1st for tobramycin and 7th for ceftazidime, and *intI1* (class 1 integron integrase) is 9th for
-  ceftazidime. These are cassette and clone markers, not mechanisms, and nothing in the fit distinguishes
-  them from mechanisms — which is the case for the parked inference work.
+  ceftazidime. Nothing in the fit distinguishes a cassette or clone marker from a mechanism — which is the
+  case for the parked inference work. **It does not license calling them markers**: see the decision below.
 - ⚠ *fusA1* repeats the *gyrB* pattern in another drug: weight **+1.951**, the largest in any of the three
   fits, on a spread of 0.196, the smallest. Little variation, and where it varies it decides.
+
+**Decision of record (David, 2026-12-18): a mobile-element hit is a causal candidate, not a dismissal.**
+Insertion sequences and integron integrases are not only clone markers. An IS carries its own outward-facing
+promoter and can supply one to a downstream gene, and it can interrupt the promoter or the coding sequence of
+a repressor or a porin. **If an element inserts at the same site across genomes, that insertion is itself a
+resistance mechanism, and the element's node is reporting it.** This is documented for several drugs. So the
+IS6100 transposase (node 6262, 4th for ciprofloxacin, entered 10 of 10 resamples) and *intI1* (9th for
+ceftazidime) are to be carried as **candidate causal** alongside the co-resistance reading, and no write-up
+calls them markers as though that were settled.
+
+- **Claude's framing before this was wrong** in two places (both corrected above): the transposase was called
+  "a mobile-element marker … not a mechanism", and *intI1* and *bla*VIM-2 "cassette and clone markers, not
+  mechanisms". Neither was measured; both were assumed.
+- **What would separate the two readings, and is not yet run.** A clone marker rides a lineage; a causal
+  insertion sits at a **consistent site**. Nuna gives each gene's neighbours, so the flanking nodes of the
+  IS6100 node's carriers are directly checkable — one site across lineages argues causal, scattered sites
+  argue hitchhiking. Two specific pairings are worth testing with it: IS disruption of *oprD* (node 5396 is
+  2nd for ciprofloxacin and 1st for meropenem, and an IS in *oprD* is a known carbapenem-resistance route),
+  and IS-driven derepression of *mexZ*, *mexR* or *nalD*, all of which the model keeps while zeroing the
+  pumps they repress.
+- ⚠ The mechanism classes in this block are from Claude's recall of the literature, not checked against a
+  source in session. The documented-drug specifics David referred to are not yet pinned to a citation.
+
+**In flight — the C₁ extension for seven drugs** (`fine-chain` @ `99d7f72`, jobs 59009281–59009289, CPU
+only). Six drugs (tobramycin, levofloxacin, amikacin, meropenem, cefepime, aztreonam) chose C₁ = 0.0001, the
+**bottom** of the first grid; ceftazidime chose 0.01, its **top**. Layer 1 at 10⁻⁶ and 10⁻⁵ for the six is
+**complete** (jobs 58977436–58977455, 18–36 min each); ceftazidime's layer 1 at 0.1 and 1 is running. Each
+drug's all-gene lasso is then refitted over all five strengths, C₁ and C₂ chosen together on validate. **The
+refits overwrite `lasso_allgenes_fine_*`, so none of the nine drugs' AUROCs is entered here yet** — only the
+mechanism read above, which is marked provisional for every drug but those that chose an interior C₁
+(imipenem and piperacillin-tazobactam, both 0.001).
+
+- ⚠ **The first attempt at these six refits failed in four seconds each** (jobs 58977438–58977455, exit 1).
+  The layer-1 writer names its file with Python's `{c:g}`, so C₁ = 0.000001 is written `c1e-06`, while the
+  driver built the path from the strength as typed and looked for `c0.000001`. The matrices were complete and
+  sitting beside the name that was asked for. Fixed at `99d7f72` by normalising through `printf '%g'`, which
+  agrees with Python's formatter on every strength any arm has used; `tests/apps/pa/test_gene_subset_driver_c_tag.py`
+  holds the two formatters together. The same mismatch silently defeated the "exists; not resubmitted" check,
+  so a rerun would have refitted layer 1 rather than reusing it.
 
 **Parked at David's direction (2026-12-18): a p-value for every node.** The lasso's weights are a
 penalised fit's coefficients — shrunk, without standard errors, and among correlated genes one is kept and
@@ -9348,6 +9390,7 @@ directory was consolidated. Several of these existed nowhere else.
 
 | Date | Decision |
 |---|---|
+| 2026-12-18 | **A mobile-element hit is a causal candidate, not a dismissal.** An IS carries an outward-facing promoter and can interrupt a repressor's or a porin's; an element inserting at the same site across genomes **is** a resistance mechanism. The IS6100 transposase (node 6262) and *intI1* are carried as candidate causal beside the co-resistance reading, and are never written up as markers as though that were settled. The test that separates the two is insertion-site consistency across lineages, via Nuna's flanking nodes — not yet run. See §3.11. |
 | 2026-12-17 | **Gene-subset arm: no further seeds of the pooled-mean fine-tunes; the second-stage (stacked) estimator is the line of work.** David: *"I do not think we need more seeds … The second-stage estimator is clearly what we need to work on. So, yes, we will run the above."* The estimator's own choices (what stage two is trained on, its penalty) are not yet agreed — §3.11. |
 | 2026-12-17 | **Two-layer gene head: the estimator's choices, agreed with David.** Layer 1 ridge, one head per Nuna node, cross-fitted on train; layer 2 on raw logits, fitted on train, **ridge first, then lasso as a second sub-phase**, elastic net only if they disagree. Layer-1 C fixed at 0.01 for the initial run, then swept (0.001, 0.1, 1) **before the model is judged**; both strengths chosen on validate. Nodes: **train** prevalence above 1 % (David: *"I wouldn't bother with 7,729. I would do all, but limit to nodes with 1% in first instance"*), the floor being for cross-fitting, not memory. Joint model afterwards: **gene-level penalty only** (group lasso). Penalties are written *ridge* and *lasso*, and the levels are *layers*, not stages (David). Design: `apps/pa/gene_subset_prediction_methods.md` §14. |
 | 2026-12-18 | **IG variant-group screen v0.5 is the method of choice for every organism.** Three decisions by David, in order: the effect size is the **geometric mean of the upper arm**, not its arithmetic mean (*"Using the kMean as the effect size is very biased"*); the node universe is **restricted to prevalence > 95 %** before the screen runs, not normalised within band (*"Just restrict whole analysis to > 95% prevalence"*); and the floor is **p50**, not p95 (*"The 3 hits is purely an artefact of our cutoff of p95 … I think we can use a cutoff of p50"*). Hits are ordered by the **Fisher p**; the geometric mean is reported beside it as a *magnitude*, with the within-ST Mantel–Haenszel OR as a diagnostic that gates nothing. **AUROC of attribution against R/S was built and dropped** — it restates the evidence (ρ 0.764 against −log10 p) and cannot see a bimodal division (*"I've changed my mind on auroc. Lets drop it."*). `--effect-size mean --floor-percentile 95` reproduces v0.4; `--transform none --arm-floor 4 --min-carriers 16` reproduces v0.3. Evidence and numbers in §3.9; argument in `results/IG_attribution/ig_attribution_variant_group_method.md`. |
