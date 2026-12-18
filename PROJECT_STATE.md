@@ -9047,6 +9047,20 @@ through `load_splits`: train 1,403–2,627, holdout 789–1,507, `test_thinned` 
 train resistance 25.6 % (amikacin) to 62.1 % (imipenem). The C₁ grid brackets the 0.001 ciprofloxacin
 chose from six values; a drug that chooses an end of it needs the grid extended, per the plan's guard.
 
+**Parked at David's direction (2026-12-18): a p-value for every node.** The lasso's weights are a
+penalised fit's coefficients — shrunk, without standard errors, and among correlated genes one is kept and
+its partner zeroed — so the gene list cannot be read gene by gene without inference behind it. David wants
+both a marginal and a conditional p-value per node, reported side by side, and judged it "a big, big, job.
+Requiring dedicated agent". The brief is
+`src/bacpredict/apps/pa/docs/two_layer_gene_head/attribution_vs_population.md`: the three questions, the
+three obstacles (741 lineage units among 2,429 train genomes; the layer-1 score is itself fitted, though
+out of fold; 14,007 correlated tests), a ladder from a lineage-corrected marginal score test (minutes) to
+multi-split p-values and a 960-dimensional kernel test (CPU-hours), the heavier options named, the
+decisions still open, and the artifacts that already exist. **Nothing in it has been run**, and the two
+genes it says will test any method first are *gyrB* (largest raw coefficient, 10th-smallest spread,
+near-chance solo AUROC) and *parC* (second-largest spread, almost no coefficient, strong solo AUROC) — a
+marginal test ranks them in the opposite order to the joint fit.
+
 **Next (superseded by the runs above, kept for the open questions).** (1) A finer layer-2 lasso path over all
 14,007 genes that writes the order in which genes enter. (2) Stability selection of the layer-2 lasso: the
 lasso refitted on many resamples of train and each gene's selection frequency reported. David's proposal is

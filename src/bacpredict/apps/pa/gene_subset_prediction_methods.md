@@ -1078,3 +1078,10 @@ cannot be told from a lineage marker — and it is the limitation to quote besid
 `entry-order` generalised — that stage reads one already-chosen strength, which only ciprofloxacin has.
 Outputs are `lasso_allgenes_fine_*` under `layered_gene_head/`; ciprofloxacin's equivalent is Run A, which
 sits under `gene_stability/` because it was run as part of this section's work.
+
+### Where the inference work is written down
+
+Giving every node a p-value is a separate piece of work, parked at David's direction on 2026-12-18 and
+briefed in [`docs/two_layer_gene_head/attribution_vs_population.md`](docs/two_layer_gene_head/attribution_vs_population.md):
+the three questions it could answer, the three obstacles, a ladder of methods with costs, and the
+decisions still open. Nothing in it has been run.
