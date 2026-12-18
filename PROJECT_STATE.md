@@ -9079,6 +9079,65 @@ session from `results/IG_attribution/psa/annotation/`, expectations checked agai
 - ⚠ *fusA1* repeats the *gyrB* pattern in another drug: weight **+1.951**, the largest in any of the three
   fits, on a spread of 0.196, the smallest. Little variation, and where it varies it decides.
 
+**Three arms that differ only in what fills a gene's slot** (David, 2026-12-18; built at `ccaf791`).
+The two-layer gene head, unchanged in every other respect, with each gene's 960 ESM-C columns replaced by
+the frozen contextualised Bacformer store's 960 (`bacformer_frozen_with_pseudogenes`), or by both laid end
+to end at 1,920 columns. One driver knob (`PA_EMBEDDING_VARIANT` ∈ `esm`, `bacformer`, `esm_bacformer`)
+sets the store, the dirs and the output directory together, so a Bacformer run cannot overwrite the ESM
+matrices of record; `esm` resolves byte-identically to every existing path.
+
+- **The two stores are interchangeable by construction.** Both hold 9,044 PsA genomes, cover every genome
+  of the ciprofloxacin (4,545) and meropenem (5,000) cohorts, index the same flat protein order and are
+  960 columns wide; 25 random genomes agreed on row count exactly. **The prevalence sweep reads only the
+  Nuna assignment table, never a `.pt`**, so all three arms screen exactly the same nodes — the comparison
+  is the embedding and nothing else.
+- **Normalisation is already in the estimator, and was before this arm existed.** Layer 1 fits a
+  `StandardScaler` on each training fold and applies it, so every column of every store is centred and
+  scaled on train before the ridge sees it. The raw scales differ by a factor of about 22 (one genome's
+  ESM rows have sd 0.025, its Bacformer rows 0.56), and that difference is removed per column. For the
+  concatenated arm this also means the two blocks arrive on a common per-column footing with no extra
+  step. **Whitening is a different thing and is not done** — the columns are scaled, not decorrelated.
+
+**The gate: three known genes, one scan each** (jobs 59066582–59066584, 1–3 min, 3 nodes, C₁ = 0.001,
+`…/layered_gene_head*/per_node_cross_fit_logits_ciprofloxacin_c0.001_gate3.npz`). Holdout AUROC of each
+gene's own head, one gene at a time:
+
+| gene | split | ESM | Bacformer | ESM+Bacformer |
+|---|---|--:|--:|--:|
+| *gyrA* | holdout | 0.8457 | 0.8512 | 0.8581 |
+| *gyrA* | `test_thinned` | 0.8309 | 0.8268 | 0.8361 |
+| *gyrA* | ST155 | 0.9100 | 0.9104 | 0.9076 |
+| *gyrB* | holdout | **0.5713** | **0.7231** | **0.7457** |
+| *gyrB* | `test_thinned` | 0.5830 | 0.6914 | 0.7242 |
+| *gyrB* | ST155 | 0.5228 | 0.5244 | 0.5311 |
+| *parC* | holdout | 0.7585 | 0.7779 | 0.7839 |
+| *parC* | `test_thinned` | 0.7276 | 0.7556 | 0.7632 |
+| *parC* | ST155 | 0.6800 | **0.6257** | 0.6529 |
+
+- **Pipeline verified:** the ESM arm reproduces the solo heads of record — *gyrB* 0.5713 exactly, *gyrA*
+  0.8457 against the recorded 0.8452, inside the documented BLAS tolerance. All three arms read 4,545
+  genomes and the manifest records widths 960, 960 and 1,920.
+- **The result, stated and not interpreted: Bacformer's *gyrB* head is 0.15 above ESM's** (0.7231 vs
+  0.5713), and the concatenation is higher again (0.7457). *gyrA* and *parC* move by 0.006–0.019.
+- ⚠ **Bacformer's vectors are contextual**, so a *gyrB* slot is not *gyrB* alone: it carries the
+  neighbourhood Bacformer attended over. A gain there cannot be attributed to the gene without a test
+  that separates the two.
+- **Hypotheses, none decided.** (1) Context disambiguates *gyrB*'s variants, which ESM alone cannot
+  resolve — the reading that would make Bacformer the better slot. (2) The gain is between-lineage
+  information reaching the slot from its neighbours, which would make it the dilution problem in a new
+  place. **Two numbers bear on this and point the second way**: within ST155 Bacformer adds nothing to
+  *gyrB* (0.5244 vs 0.5228) and is **worse** than ESM for *parC* (0.6257 vs 0.6800) — within one lineage
+  there is no between-lineage variance to borrow. ⚠ n = 123 for ST155, and *gyrB* may be near-invariant
+  within a clone, so neither number is a test.
+
+**In flight — both new arms on ciprofloxacin and meropenem** (`fine-chain` @ `ccaf791`, jobs
+59067995–59068018, CPU only). Per arm per drug: layer 1 at C₁ ∈ {10⁻⁶ … 10⁻²} (five jobs, 200 G, 16 cores)
+then the fine all-gene lasso behind them, C₁ and C₂ chosen together on validate. The concatenated arm
+halves the node batch to 250 and takes a 6 h wall: twice the columns is twice the memory per batch and
+roughly twice the time per scan (the gate's 3-node runs took 1:24 ESM, 1:18 Bacformer, 2:51 concatenated,
+peaking at 16.8, 55.7 and 67.1 GB). Comparators of record, ciprofloxacin all-gene lasso: holdout 0.9164 at
+97 genes; meropenem: 0.9022 at 124 genes.
+
 **Decision of record (David, 2026-12-18): a mobile-element hit is a causal candidate, not a dismissal.**
 Insertion sequences and integron integrases are not only clone markers. An IS carries its own outward-facing
 promoter and can supply one to a downstream gene, and it can interrupt the promoter or the coding sequence of
