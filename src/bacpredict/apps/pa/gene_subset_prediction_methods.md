@@ -948,3 +948,93 @@ from the same sweep as layer 1 (`sweep_train_band`, `collect_core_subset`).
   restores the second strength. It is not in this plan and is not run.
 - **Comparison of record:** `joint_allgenes` against `lasso_allgenes`, same 14,007 nodes, same read-outs,
   paired bootstrap (`joint-collect`).
+
+---
+
+## 15. Which of the 97 genes are real — order of entry, and ST-holdout stability selection
+
+Agreed with David at Checkpoint 2 (2026-12-18). The two-layer lasso over 14,007 genes is the model of
+record (holdout 0.9164). The joint group lasso is parked and the elastic net is closed (`PROJECT_STATE.md`
+§6). The model is to be used for **causal investigation**, so the question is no longer "how high does it
+score" but **which genes it keeps for a reason that survives the population structure**.
+
+**What the lasso reports about a gene, and what it does not.** A weight (zero if dropped), the order in
+which genes enter as the penalty weakens, and nothing else: no p-value, no interval. A zero does not mean
+irrelevant — among correlated genes the lasso keeps one somewhat arbitrarily. The refits at §14.9 show it:
+remove four named genes and 50 of 92 kept genes are new, with another node BacAtlas also calls *oprD*
+entering in their place. **Subset refits are a sufficiency check, not a screen.** Selection frequency over
+resamples is the nearest thing to a per-gene chance, and that is what Run B measures.
+
+### Run A — a finer path, for the order of entry
+
+The layer-2 lasso over all 14,007 genes on the existing C₁ = 0.001 score matrix, at 40 strengths per
+factor of ten instead of 4, over the region that spans 1 to ~300 genes (C₂ ≈ 5 × 10⁻⁴ to 0.2, ~100 points).
+Genes then enter close to one at a time. Reports each gene's **first** C₂ at which its weight is non-zero,
+its entry rank, and the AUROC after each entry; and flags any gene that enters and later leaves. Minutes
+of CPU, no new layer 1. It is the cheap, deterministic half of the question: what the one fit of record
+would rank first.
+
+### Run B — stability selection over held-out STs
+
+**Ten resamples.** Each draws the 741 **units** of train — 598 typed `st_key` values plus each of the 143
+untyped genomes as its own unit — keeping each whole with probability ½: about 1,214 train genomes, sd 154
+(counts from `splits/ciprofloxacin_split.csv`, md5 `648b8ce6…`). A unit is kept or dropped entire, so a
+gene that only marks a lineage cannot be selected when its lineage is out. Each resample then gets **its
+own layer 1** — its own train-prevalence floor, its own heads, its own cross-fit folds, those folds also
+grouped by ST — and its own layer-2 lasso path at C₁ = 0.001.
+
+- **The dropped STs are that resample's zero-shot test set**, scored alongside the fixed read-outs
+  (validate 600, holdout 1,393, `test_thinned` 758, ST155 123), which never move.
+- **The resample is a mask over train, not a new split table.** `engine/splits` and every `<drug>_split.csv`
+  are untouched, so nothing downstream is invalidated.
+- **Selection frequency:** how often a gene is among the first 10, 20, 30 and 50 to enter. A resample's
+  prevalence floor admits a different node set, so a gene not admitted cannot be selected: the count is
+  reported **over the resamples where the gene was eligible**, with both numerator and denominator.
+- **Ten, not the hundred first discussed.** A hundred was costed when a resample was layer 2 only. With its
+  own layer 1 each resample is ~20 min of CPU, so ten is the honest number and the frequencies are coarse
+  (tenths). *My proposal, not yet agreed:* also run 100 layer-2-only resamples on the single existing score
+  matrix — minutes — purely as a comparator; the gap between the two says how much layer 1's random folds
+  inflate a lineage marker's apparent stability.
+- **This is a model for genes acting across PsA**, not within one lineage. A determinant confined to a
+  single ST is selected at most about half the time by construction. The within-ST version (39 of the 40
+  STs with ≥10 train genomes hold both resistant and susceptible genomes) is a later experiment.
+
+### Run C — ST-grouped folds on the full train
+
+One layer-1 run over all 2,429 train genomes at C₁ = 0.001, with the five cross-fit folds grouped by ST so
+no ST spans two folds, then the layer-2 lasso exactly as the model of record. **Why:** today's folds are
+random, so every train genome was scored by heads that had already seen its own ST, and a lineage marker
+can carry an inflated score into layer 2. Comparing the two gene lists is the direct measurement of that.
+~30 min of CPU.
+
+### Reports
+
+Per run: the kept-gene table with entry rank and weight; for Run B the selection-frequency table at 10, 20,
+30 and 50, with eligibility denominators, and per-resample AUROC on its own held-out STs and on the four
+fixed read-outs; for Run C the two gene lists side by side with the rank each gene moved.
+
+### Build, and what it touches
+
+1. **Fold grouping (shared engine, additive):** `cross_fit_segment_logits` and
+   `write_per_node_cross_fit_scores` gain an optional group label per genome; absent, folds are built
+   exactly as now, so every number of record stays byte-identical.
+2. **Resample masks:** a module that draws ST units with a seed and writes the mask, the dropped STs and
+   the counts.
+3. **Order of entry and frequency:** a reader over the path files, and a collect step.
+4. **Driver:** commands in `apps/pa/scripts/run_pa_gene_subset_heads.sh`, writing under
+   `…/sketchlib_prune_k6/gene_subset_heads/gene_stability/`.
+
+### Housekeeping
+
+The joint model's block store
+(`…/sketchlib_prune_k6/gene_subset_heads/joint_group_lasso/node_blocks_ciprofloxacin/`, 107 GB) is deleted
+on David's word (2026-12-18). It held no original data — only the raw ESM vectors of
+`processed/esm_with_pseudogenes` regrouped gene-major, which `joint-blocks` rebuilds in 36 minutes from the
+unchanged store and Nuna's assignment parquet.
+
+### Caution for causal reading
+
+A gene the lasso keeps is **predictive**, which is not the same as causal: it may mark a lineage or
+co-resistance. The negative weights (*mnmG*, *polA*, *ndk*) are the clearest case — a negative weight can
+be correcting another gene's score rather than acting itself. Stability over held-out STs removes one
+confound, not all of them.
