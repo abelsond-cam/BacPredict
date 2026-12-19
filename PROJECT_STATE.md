@@ -9278,13 +9278,77 @@ the problem**, and the spectrum of the same matrices says why (`apps/pa/slot_log
   concatenation keeps those, which is why it recovers *gyrB* and the ESM ordering. **What would test it:**
   the weight split inside a concatenated head, ‖w‖ over the 960 ESM columns against the 960 Bacformer
   columns. The heads are not saved, so this needs a small job on a handful of genes; it is also the test
-  of David's second clause, that the ridge favours the ESM half.
+  of David's second clause, that the ridge favours the ESM half. **Run — see the weight-split block below:
+  the ridge favours Bacformer, not ESM, and the hypothesis above is supported from the other side.**
 - ⚠ **No number in this block was independently recomputed**; the verifier subagent remains blocked.
 
 **Run cost, for sizing the other eight drugs.** Concatenated layer 1 took 1:47–2:21 per C₁ against 23–26
 min for Bacformer (twice the columns, node batch halved to 250), and its layer 2 1:00 and 1:05 against
 Bacformer's 1:25 and 1:30 and the ESM arms' 1–17 min. All 24 jobs completed, no failures. The first
 concatenated matrix is clean: 4,545 genomes × 14,007 nodes, 0 of 84,042 fits hit the iteration cap.
+
+**The weight split inside a concatenated slot** (jobs 59306468 and 59308897 @ `44e0468` / `2e75340`;
+`…/layered_gene_head_esm_bacformer/concat_head_weight_split_ciprofloxacin.csv`, 1,120 rows). Layer 1 keeps
+the logit and throws the head away, so the concatenated arm could not be asked **which** store it uses.
+`apps/pa/concat_head_weight_split.py` refits twenty genes' full-fit heads — the same scaler, solver and C₁
+layer 1 uses — and reports per store the weight it carries, the share of the logit it moves, its own AUROC
+on every split, and a permutation floor. Two gene groups: **8 determinants** (the cipro arms' top kept
+genes) against **12 controls** the lasso keeps in no arm, each carried by ≥ 95 % of train with an ESM solo
+AUROC in [0.48, 0.52], taken at a fixed stride by node id. Means over each group.
+
+| | | ESM | Bacformer | ESM | Bacformer |
+|---|---|--:|--:|--:|--:|
+| | | *C₁ = 0.0001 (the arm's own)* | | *C₁ = 0.001* | |
+| **penalty share** `‖w‖²` | determinants | 0.423 | **0.577** | 0.248 | **0.752** |
+| | controls | 0.060 | **0.940** | 0.045 | **0.955** |
+| **variance share** of the logit | determinants | **0.398** | 0.294 | **0.476** | 0.341 |
+| | controls | 0.083 | **0.915** | 0.116 | **0.919** |
+
+**David's clause is refuted on the measure he named: the ridge does not favour the ESM half.** Bacformer
+takes 58 % of the penalty budget for a determinant and 94 % for a control, at every C₁ (ESM's share falls
+to 0.101 and 0.016 by C₁ = 0.1). The floor says this is not redundancy: with the ESM half permuted to
+noise, Bacformer would take 0.927 of a determinant's budget, so the 0.577 it actually takes is already
+pulled back. **But the clause survives on the measure that decides the prediction** — a determinant's ESM
+half moves more of the logit (0.398) than it is charged for (0.423 of the budget buys 0.577 of Bacformer's
+0.294), because ESM's weight is concentrated on few large-variance directions and Bacformer's is spread.
+
+**What each store is worth alone, and what it is worth within one clone** (head AUROC, C₁ = 0.001):
+
+| store, fitted alone | holdout 1,393 | ST155 123 | fall |
+|---|--:|--:|--:|
+| ESM, determinants | 0.686 | 0.661 | −0.025 |
+| ESM, controls | 0.516 | 0.501 | −0.014 |
+| Bacformer, determinants | 0.747 | 0.646 | −0.101 |
+| **Bacformer, controls** | **0.714** | **0.536** | **−0.178** |
+| both, determinants | 0.754 | 0.650 | −0.103 |
+
+- **Twelve housekeeping genes at chance in ESM (0.516) have a Bacformer half that predicts ciprofloxacin
+  at 0.714 on the holdout — and 0.536 within ST155.** That is the global lift of the slot-gain table,
+  measured at its source and shown to be lineage: within one clone there is no between-lineage variance
+  left and it is gone. Each control sits in a narrow band (0.683–0.729 on holdout), which is what a
+  genome-level readout present in every slot looks like.
+- **ESM's power is gene-specific; Bacformer's is almost all not.** Determinant minus control, same store:
+  ESM **+0.170**, Bacformer **+0.033**. ESM also barely moves within the clone (−0.025 against −0.101).
+- **Per gene this separates the slots.** *gyrA*'s Bacformer half is 0.851 and **rises** in ST155 to 0.910,
+  so that slot carries real *gyrA* information; *oprD*'s holds (0.749 → 0.755). ***gyrB*'s is 0.723 and
+  collapses to 0.524** — barely above the control band to begin with, and nothing within a clone. That is
+  why the Bacformer arm drops *gyrB*: the +0.137 its solo AUROC gained over ESM is the genome, not the gene.
+  *mexR* is the same (0.727 → 0.487).
+- **The two halves do not interact inside a slot.** Permuting one store returns the other's solo AUROC
+  almost exactly: mean difference −0.003, largest 0.014 over all twenty genes and both C₁. So a
+  concatenated slot is a *sum* of a gene-specific ESM score and a near-common genome score, and the joint
+  head beats the better single store by +0.007 for determinants and by nothing at all for controls.
+- **Hypothesis, not decided** — it would explain §3.11's three-arm table. If every concatenated column is
+  (gene-specific ESM part) + (shared genome part), then the shared part is the one direction the spectrum
+  found at PC1 = 26 %, the lasso absorbs it, and what remains is the ESM part: which is why the
+  concatenated arm *behaves* like ESM while its logits *look* like Bacformer, and why it recovers *gyrB*.
+  **What would test it:** removing the shared direction from every column before layer 2 should leave the
+  concatenated arm's holdout AUROC where it is, and should cost the Bacformer arm its 0.896.
+- **Gates.** The ST-holdout rerun reproduced run 1's weights **exactly** (max |Δ| = 0.0 on `penalty_share`
+  and `w_norm` over all 1,120 rows), so the refactor changed nothing it was not meant to; and
+  `fit_head`'s logits equal layer 1's `score_logit` at the same C by unit test, so the split belongs to
+  the arm of record. Threads pinned, no worker pool. 4:05 and 4:13, 200 GB, 2 cores.
+- ⚠ **No number in this block was independently recomputed**; the verifier subagent remains blocked.
 
 **Decision of record (David, 2026-12-18): a mobile-element hit is a causal candidate, not a dismissal.**
 Insertion sequences and integron integrases are not only clone markers. An IS carries its own outward-facing
@@ -9452,6 +9516,9 @@ both times.
   `apps/pa/gene_subset_prediction_methods.md`, and the `gene_subset_heads/` directory of each cohort it is run on
 - `engine/segment_amr_lr/paired_arm_bootstrap.py` (⚠ shared engine),
   `apps/pa/{fit_catalogue_onehot_arms,decompose_two_gene_arm}.py`
+- `apps/pa/{slot_gain_by_locus_distance,slot_logit_coupling,concat_head_weight_split}.py` — what a slot's
+  store carries: where its advantage sits along the chromosome, what layer 2 is handed, and which store a
+  concatenated head leans on
 - `engine/finetune/pooled_subset_model.py` (⚠ shared engine), `PoolMaskDataset` in `engine/finetune/datasets.py`,
   the `--nuna-parquet` / `--pool-nodes` path of `engine/finetune/finetune_amr.py`,
   `apps/pa/scripts/train_pa_gene_subset_models.sh`, and the `models_epoch12/binary_pool_*/` directories it trains
