@@ -542,9 +542,10 @@ stage_layer1_scores() {
             continue
         fi
         jid=$(sbatch --parsable "${CPU_FLAGS[@]}" \
-            --job-name="pa-layer1$VARIANT_SUFFIX-c$c" --time="$LAYER1_TIME" --mem="$LAYER1_MEM" \
+            --job-name="pa-layer1$VARIANT_SUFFIX$JOB_TAG-c$c" --time="$LAYER1_TIME" --mem="$LAYER1_MEM" \
             --cpus-per-task="$LAYER1_CPUS" \
-            --output="$LOGS/pa-layer1${VARIANT_SUFFIX}-c${c}_%J.out" --error="$LOGS/pa-layer1${VARIANT_SUFFIX}-c${c}_%J.err" \
+            --output="$LOGS/pa-layer1${VARIANT_SUFFIX}${JOB_TAG}-c${c}_%J.out" \
+            --error="$LOGS/pa-layer1${VARIANT_SUFFIX}${JOB_TAG}-c${c}_%J.err" \
             --wrap="cd '$ARRAY_REPO' && $ONE_THREAD PYTHONPATH='$ARRAY_REPO/src' '$PY' -m \
                 bacpredict.engine.segment_amr_lr.write_per_node_cross_fit_scores \
                 --split-table '$SPLIT_TABLE' --nuna-assignments '$NUNA' --embed-dir '$STORE_DIR' \
@@ -552,7 +553,7 @@ stage_layer1_scores() {
                 --store-dtype float32 --out-dir '$LAYERED_OUT' --drug '$DRUG' --c '$c' \
                 --min-prevalence '$LAYER1_MIN_PREVALENCE' --n-folds 5 --seed 1 \
                 --segment-batch-size '$LAYER1_BATCH' --n-jobs '$LAYER1_CPUS'")
-        resource_line "$jid" "pa-layer1$VARIANT_SUFFIX-c$c" "$LAYER1_MEM" "$LAYER1_CPUS" "$LAYER1_TIME"
+        resource_line "$jid" "pa-layer1$VARIANT_SUFFIX$JOB_TAG-c$c" "$LAYER1_MEM" "$LAYER1_CPUS" "$LAYER1_TIME"
     done
     # mem/wall: the 10 %-floor screen on this cohort (7,729 nodes, 3,822 genomes read, 16 cores) peaked at
     # 69.7 GiB and took 24 min for 16 batches of 500 nodes. This is 29 batches over 4,545 genomes.
