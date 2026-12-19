@@ -9614,8 +9614,40 @@ node instead of by genome, so a consumer reads only the rows it asked for and ne
   budget. A node whose own carriers exceed the budget takes a shard alone: its rows must stay contiguous
   for the reader. ~14 shards, one genome scan each.
 - **The gate is equivalence, and it is a test, not a report:** the same cohort scanned the old way and
-  read the new way must give layer 1 a **bit-for-bit identical** score matrix. 31 tests over the mirror
-  and layer 1; 747 across the three touched suites.
+  read the new way must give layer 1 a **bit-for-bit identical** score matrix. 33 tests over the mirror
+  and layer 1; 750 across the three touched suites.
+
+**Both mirrors are built, and the gate passed exactly.** 9,044 of 9,044 genomes, 0 unreadable, 69,512
+nodes, **55,784,461 pairs** — the assignment table's own row count, so no pair was dropped — 25 shards,
+100 GiB each; ESM built in 49:57 (job 59400653), Bacformer in 33:33 (59400654). Rebuilding the
+ciprofloxacin k6 layer-1 matrix through `--node-store` (59433525) reproduced
+`per_node_cross_fit_logits_ciprofloxacin_c0.001.npz` **bit for bit**: 0 of 63,661,815 logits differ, and
+`node_ids`, `sample_ids`, `split` and `label` are identical. Not "within tolerance" — equal.
+
+| k6 ciprofloxacin, C₁ = 0.001, 14,007 nodes, 16 cores | wall | MaxRSS | s / 500-node batch |
+|---|--:|--:|--:|
+| scan path (59067998, Bacformer slot, same cohort and C₁) | 25:21 | 83.5 GB | 51 |
+| **mirror** (59433525) | **11:02** | 118.2 GB | **22** |
+| mirror, 1 core — a mis-submission, not a measurement (59423277) | 30:38 | 110.6 GB | 63 |
+
+**The mirror is 2.3× on wall, and costs 42 % more memory** — it reads whole contiguous row blocks
+instead of one genome at a time. Size `--mem` from the mirror row, not the scan row.
+
+⚠ **Correction, to a number written above.** The "layer 1 is 96 % file-scanning, fitting is 4 %" line
+came from a synthetic fit bench and **does not survive this measurement**: with the scan gone, ~16 s of
+a 22 s batch remains, so fitting and its dispatch are now most of the wall, not 4 %. The likely cost is
+joblib shipping 500 matrices of ~17 MB to its workers every batch. **Do not quote the 4 %.** The no-GPU
+decision stands on its own grounds — the CPU queue is empty and the GPU queue is contended — but the
+arithmetic behind it must be redone before anyone leans on it again.
+
+Measured on real data while diagnosing that (jobs 59430321, 59431886): reading a whole 7.67 GB shard
+takes **4.2 s** by mmap and fancy index, 1.4 s read-then-index, 0.9 s by one seek per node; and
+`MultiNodeMajorStore.collect` on a real 500-node batch is **6.2 s** for 2,271,188 kept rows. The read is
+not the bottleneck.
+
+⚠ **`--n-jobs` defaults to 1 and the driver passes 16.** A hand-rolled `sbatch` that omits it fits all
+84,042 heads on one core and looks like the mirror failing: 63 s a batch against 22. Submit layer 1
+through the driver.
 - **Not deleted, not replaced:** `write_node_block_store.py` (the joint group lasso's per-drug, float32,
   train/other-split store) stays as it is. The mirror is the general layout; that one is parked with its
   model.
