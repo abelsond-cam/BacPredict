@@ -9502,6 +9502,62 @@ checkpoints that could not be reloaded — **link 1 trained and saved perfectly,
 subclass now borrows its base's `__name__`, `__qualname__` and `__module__`. A one-link smoke would have passed
 both times.
 
+**The two-layer head on three cohorts — the design, and what is in flight** (David, 2026-12-19: take the
+concatenated slot to the other eight k6 drugs; take ESM **and** concat to every drug on the unthinned random
+splits and on the whole-ST holdout). All three draw on the same 7,186-genome PsA set, the same Nuna L7n00
+table and the same two stores. They differ only in which genomes are offered to the fit and how the holdout
+was drawn. Counts are ciprofloxacin's, read through `load_splits` by the driver's `gate`.
+
+| cohort | split table | train | validate | holdout | test_thinned | ST155 | nodes > 1 % of train |
+|---|---|--:|--:|--:|--:|--:|--:|
+| k6 thinned (of record) | `thinned_random_holdout/psaonly/sketchlib_prune_k6/splits/` | 2,429 | 600 | 1,393 | 758 | 123 | 14,007 |
+| whole set, random holdout | `pseudomonadales_random_holdout/splits/` + `species=paeruginosa` | 4,522 | 1,145 | 1,393 | — | 123 | 13,872 |
+| whole set, whole-ST holdout | `psa_st_disjoint/splits/` | 4,482 | 1,181 | 1,520 | — | — | 13,767 |
+
+- **The random-holdout cohort is the k6 cohort with the thinned-out genomes added back, and its holdout is
+  k6's.** All 1,393 of its scoreable holdout genomes are k6's 1,393; its ST155 is k6's 123; its validate
+  contains k6's 600 and its train contains k6's 2,429. So a k6 arm and a whole-set arm are read on *the same
+  genomes* and differ only in what the fit was allowed to see: the comparison is what thinning costs, and
+  nothing else. ⚠ That table also carries **5,168 acinetobacter train genomes**, which the species filter is
+  what keeps out — read without one, every head would be fitted across species.
+- **The whole-ST cohort is a different question, not a harder version of the same one.** Its train, validate
+  and holdout STs are mutually disjoint (575 / 170 / 216 STs), and **only 293 of its 1,520 holdout genomes are
+  in k6's holdout** — 532 of them are in k6's *train*. Its AUROC is therefore **not comparable** with the
+  other two cohorts'; it answers what the model does on a lineage it has never seen.
+- **Neither full-cohort table has `thinned_keep`, and `psa_st_disjoint` has no `holdout_st`.** The read-outs a
+  table cannot give are left out by `read_readout_ids`, not faked.
+- **The node count barely moves** (14,007 → 13,872 → 13,767), so cost scales with genomes alone: **×1.58**.
+- **Both stores cover all 7,186 PsA genomes** — `esm_with_pseudogenes` and `bacformer_frozen_with_pseudogenes`,
+  zero missing, checked by stat.
+- ⚠ **There are ten PsA drugs, not twelve** (every cohort's `splits/` holds exactly ten): amikacin, aztreonam,
+  cefepime, ceftazidime, ciprofloxacin, imipenem, levofloxacin, meropenem, piperacillin-tazobactam, tobramycin.
+
+**Measured layer-1 cost on k6** (4,545 genomes, 14,007 nodes, 16 cores, threads pinned), the basis for every
+resource line below: ESM 18–45 min at 29–88 GiB; Bacformer 23–34 min at 36–88 GiB; **concatenated 1:47–2:21 at
+132–146 GiB** — the concatenated slot is about 1.7× ESM in memory and 4–5× in time, before the ×1.58.
+
+**In flight (2026-12-19), 168 jobs @ `4cbe36f`, all CPU.** Wave A: the k6 concatenated arm on the eight
+remaining drugs (40 layer-1 + 8 lasso, 200 GB / 16 cores / 6 h), and the **ESM** arm on both full cohorts
+(2 × 50 layer-1 + 2 × 10 lasso, 200 GB / 16 cores / 4 h). C₁ grid `{1e-6 … 1e-2}`, shifted to `{1e-5 … 1e-1}`
+for ceftazidime, whose k6 ESM run chose 1e-2. Wave B — the **concatenated** arm on both full cohorts, 100
+layer-1 jobs at an estimated 209–231 GiB and ~3:10 each — is held until wave A's full-cohort jobs have
+reported their real peak and wall. The CPU queue was empty at submission (115 idle nodes, 0 pending CPU jobs).
+
+**What the driver needed for this, and the defect the gate had** (`42d3613`, `28d6e5f`, `4cbe36f`):
+- `PA_SPECIES` threads `--species` through every stage that touches the split table — layer 1, layer 2, the
+  gate, the weight split, the verifier. The filter is `load_splits`' own; filtering the table in the driver
+  would be **a second reader of the holdout**, which is the shape of the 2026-07 leak.
+- `preflight` now refuses a species-pooled table when no species is named, rather than fitting across species.
+- ⚠ **The gate compared every run against the k6 ciprofloxacin sizes.** On a full-cohort run those sizes are
+  simply wrong; worse, a run *meant* to be full-cohort that was accidentally reading k6 would have **passed**.
+  The condition now reads the **split table**, not the cohort directory — `PA_SPLITS` can be set on its own,
+  and then the cohort directory still names k6 while the genomes are another cohort's, which is exactly what
+  happened on the first attempt and is what the fix was written from. Both paths are printed.
+- `PA_JOB_TAG` tags job names and log files, so the same drug at the same strength in the same store is three
+  names in `squeue` rather than one. Inert when unset; every existing name is unchanged.
+- **Gates run before submission:** all three cohorts read clean through `load_splits`, and k6 still reproduces
+  its five recorded sizes exactly.
+
 **Owns.**
 - `engine/genomes/sketch_assemblies.py`, `engine/genomes/sketchlib/{pixi.toml,pixi.lock}`
 - `engine/genomes/stage_assemblies.py`
