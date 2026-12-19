@@ -9558,6 +9558,72 @@ reported their real peak and wall. The CPU queue was empty at submission (115 id
 - **Gates run before submission:** all three cohorts read clean through `load_splits`, and k6 still reproduces
   its five recorded sizes exactly.
 
+**Layer 1 was 96 % file-scanning, and the fix is a node-major mirror, not a GPU** (David, 2026-12-19:
+*"Is there any way to run some of these layers on GPU?"* then *"can we do better with file management?"*).
+Measured before answering, because the answer turns on where the wall actually goes.
+
+| | one node, 16 cores | 14,007 nodes | the job takes |
+|---|--:|--:|--:|
+| k6, ESM | 0.110 s | 1.6 min | 27 min |
+| k6, concat | 0.368 s | 5.4 min | ~120 min |
+| whole set, ESM | 0.251 s | 3.7 min | 43 min |
+| whole set, concat | 1.810 s | 26.4 min | ~168 min |
+
+Confirmed per batch, not by subtraction: k6 ESM runs **79 s a batch of 500 and fits for 3.4 s of it
+(4.3 %)**; k6 concat runs 130 s a batch of 250 and fits for 5.75 s (4.4 %). Fitting
+`t_batch = scan + fit × batch` to the two whole-set pilots (jobs 59359358 at batch 500 and 59359359 at
+1000, 235 and 345 s a batch) gives **scan = 125 s** — which is 7,183 genomes × 17.4 ms, against the
+bench's 18.2 ms — and **fit = 0.22 s a node**. So batch 250 / 500 / 1000 → 168 / 110 / 81 min, and the
+floor with one scan is 53 min, of which 51 is fitting.
+
+**Where the 17 ms a genome goes** (benched on real genomes, job 59378865): reading one store file warm is
+**2.9 ms**; `records()` is **23.8 ms** for the concatenated slot — two reads, an `hstack` into a 47 MB
+float32 array, and 6,101 Python tuples with `str()` keys — and the `Counter` + filter + row copy brings
+it to **18.2 ms**. All of that runs to keep 250 of the genome's 6,101 proteins, and all of it is redone
+every batch. **The disk is not the bottleneck; re-materialising whole genomes is.**
+
+- **A GPU would attack 4 % of layer 1 and none of the 96 %.** Layer 2 is already minutes. And on Codon
+  the CPU queue is empty while the GPU queue is the contended one. **Decided (David, 2026-12-19): no
+  GPU.** It becomes the right question only after the layout is fixed, when the fit *is* the wall.
+- ⚠ **The three cohorts as planned were ~121 million file opens**, and the same number of whole-genome
+  Python passes: `n_batches × n_genomes × n_stores`, per job.
+
+**The mirror** (`engine/embedding/node_major_store.py`, `2d84f95`). The same vectors laid out by Nuna
+node instead of by genome, so a consumer reads only the rows it asked for and never opens a genome file.
+
+| | |
+|---|---|
+| keyed to | (Nuna assignment table, per-protein store) — **no labels, no splits, no drug, no cohort** |
+| covers | all **9,044** genomes of `paeruginosa_cabbage_v2` L7n00 and all **69,512** nodes; no prevalence floor, so any cut is served |
+| pairs | **55,784,461** (genome, node) — *every* pair in the table is single-copy, so nothing is dropped |
+| on disk | **107.1 GB a store** as bfloat16 bits; 214.2 GB had it been float32 |
+| the concatenated slot | two mirrors read as one, ESM columns then Bacformer, intersecting the genomes — no third copy |
+
+- **Why bfloat16 bits.** Both stores hold bfloat16 (`(1, 6412, 960)` ESM, `(5719, 960)` Bacformer) and the
+  reader widens to float32, so **bfloat16 is the top 16 bits of that float32**: the blocks are those bits
+  and widening is a shift. Exact, and half the bytes. `bf16_bits` **refuses** a value whose low 16 bits
+  are set rather than rounding it, so a store that is not bfloat16-derived fails loudly.
+- **What it buys:** ~121 M file opens becomes ~8,400 shard reads; whole-set concat ~168 min → ~55 min
+  (51 of it fitting), k6 ESM 27 min → about 4. Build cost is one pass per store, reused by every job after
+  — including the cross-species work, which is why it is scoped to the store and not to a cohort.
+- **The gate is equivalence, and it is a test, not a report:** the same cohort scanned the old way and
+  read the new way must give layer 1 a **bit-for-bit identical** score matrix. 31 tests over the mirror
+  and layer 1; 747 across the three touched suites.
+- **Not deleted, not replaced:** `write_node_block_store.py` (the joint group lasso's per-drug, float32,
+  train/other-split store) stays as it is. The mirror is the general layout; that one is parked with its
+  model.
+
+**What was stopped, and what was not** (David, 2026-12-19: *"Stop any jobs that haven't run and once store
+is built once, run the jobs on this instead."*). Cancelled: four **layer-2** lasso fits that had not
+started (59334451 k6 concat ceftazidime, 59334470 k6 concat pip-tazo, 59334516 rand ceftazidime, 59334577
+stdis ceftazidime) — they are fits, not scans, so they cost nothing to redo and are owed a resubmit.
+Left running: the layer-1 jobs already hours in, whose matrices are wanted either way. **Not touched:
+the `thin-pse-k6-mic-ciprofloxacin` chain, which is not this agent's.** Wave B was never submitted on the
+scan path and will run on the mirror instead.
+
+**Wave A landed on the scan path, before the mirror existed:** all **100** full-cohort ESM layer-1 jobs
+completed, 39–63 min at 66–110 GiB against the 200 GB requested.
+
 **Owns.**
 - `engine/genomes/sketch_assemblies.py`, `engine/genomes/sketchlib/{pixi.toml,pixi.lock}`
 - `engine/genomes/stage_assemblies.py`
@@ -9575,6 +9641,9 @@ reported their real peak and wall. The CPU queue was empty at submission (115 id
 - `apps/pa/{slot_gain_by_locus_distance,slot_logit_coupling,concat_head_weight_split}.py` — what a slot's
   store carries: where its advantage sits along the chromosome, what layer 2 is handed, and which store a
   concatenated head leans on
+- `engine/embedding/node_major_store.py` (⚠ shared engine) and the mirrors it writes under
+  `$AMR/processed/node_major_paeruginosa/`; the `--node-store` path of
+  `engine/segment_amr_lr/write_per_node_cross_fit_scores.py`
 - `engine/finetune/pooled_subset_model.py` (⚠ shared engine), `PoolMaskDataset` in `engine/finetune/datasets.py`,
   the `--nuna-parquet` / `--pool-nodes` path of `engine/finetune/finetune_amr.py`,
   `apps/pa/scripts/train_pa_gene_subset_models.sh`, and the `models_epoch12/binary_pool_*/` directories it trains

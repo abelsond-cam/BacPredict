@@ -127,6 +127,24 @@ def test_the_mirror_returns_what_a_full_genome_scan_returns_whatever_the_shard_s
         assert my_x.dtype == np.float32
 
 
+def test_no_genome_list_mirrors_every_genome_the_assignment_table_covers(tmp_path: Path):
+    """``genomes=None`` is the production call: it must take the table's own genomes, in sorted order."""
+    cohort = _cohort(tmp_path)
+    manifest = build(nuna_assignments=cohort["nuna"], embed_dir=cohort["embed_dir"], out_dir=tmp_path / "m",
+                     name="esm", nodes_per_shard=2)
+    assert manifest["n_genomes_read"] == len(cohort["ids"])
+
+    store = NodeMajorStore.open(tmp_path / "m" / "esm")
+    assert list(store.sample_ids) == sorted(cohort["ids"])
+
+    wanted = {"100", "200", "300"}
+    theirs = _scan(cohort, wanted, cohort["ids"])
+    mine = store.collect(wanted, cohort["ids"])
+    assert set(mine) == set(theirs)
+    for key in theirs:
+        np.testing.assert_array_equal(mine[key][1], theirs[key][1])
+
+
 def test_every_genome_node_pair_is_in_the_mirror_exactly_once_with_its_own_vector(tmp_path: Path):
     cohort = _cohort(tmp_path)
     manifest = build(nuna_assignments=cohort["nuna"], embed_dir=cohort["embed_dir"], out_dir=tmp_path / "m",

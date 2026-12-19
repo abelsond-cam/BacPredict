@@ -122,7 +122,7 @@ def build(
     """
     directory = Path(out_dir) / name
     assignments = load_nuna_assignments(Path(nuna_assignments), genomes=genomes)
-    sweep_ids = sorted(assignments.genomes()) if genomes is None else [str(g) for g in genomes]
+    sweep_ids = list(assignments.genomes) if genomes is None else [str(g) for g in genomes]
     locator = NunaNodeLocator(embed_dir=Path(embed_dir), assignments=assignments, store_kind=store_kind)
 
     if nodes is None:
