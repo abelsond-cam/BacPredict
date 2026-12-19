@@ -159,6 +159,19 @@ EFFLUX_QNR_NODES=${PA_EFFLUX_QNR_NODES:-3578 5234 5315 10255}
 OTHER_CLASS_NODES=${PA_OTHER_CLASS_NODES:-5396 12215 12578 6262}
 LAYER1_TIME=${LAYER1_TIME:-02:00:00}
 LAYER1_MEM=${LAYER1_MEM:-160G}
+# The concatenated head's weight split: which store the ridge leans on, gene by gene. Two gene groups,
+# and the contrast between them is the measurement. The determinants are the cipro arms' own top kept
+# genes; the controls are twelve genes the lasso keeps in no arm, each carried by >= 95 % of train with
+# an ESM solo AUROC inside [0.48, 0.52] -- where a store can only be carrying something that is not this
+# gene's own sequence. They are every such node taken at a fixed stride by node id, so the choice is a
+# rule and not a pick.
+WEIGHT_SPLIT_DETERMINANTS=${PA_WEIGHT_SPLIT_DETERMINANTS:-1762 3116 2204 5396 3578 5234 5315 6262}
+WEIGHT_SPLIT_CONTROLS=${PA_WEIGHT_SPLIT_CONTROLS:-0 159 369 584 826 1080 1408 1800 2259 2731 3335 4083}
+WEIGHT_SPLIT_C=${PA_WEIGHT_SPLIT_C:-0.0001 0.001 0.01 0.1}
+WEIGHT_SPLIT_PERMUTATION_C=${PA_WEIGHT_SPLIT_PERMUTATION_C:-0.0001 0.001}
+WEIGHT_SPLIT_PERMUTATIONS=${PA_WEIGHT_SPLIT_PERMUTATIONS:-5}
+WEIGHT_SPLIT_MEM=${WEIGHT_SPLIT_MEM:-200G}
+WEIGHT_SPLIT_TIME=${WEIGHT_SPLIT_TIME:-04:00:00}
 LAYER1_CPUS=${LAYER1_CPUS:-16}
 VERIFY_TIME=${VERIFY_TIME:-00:30:00}
 VERIFY_MEM=${VERIFY_MEM:-96G}
@@ -494,6 +507,36 @@ stage_layer1_scores() {
     done
     # mem/wall: the 10 %-floor screen on this cohort (7,729 nodes, 3,822 genomes read, 16 cores) peaked at
     # 69.7 GiB and took 24 min for 16 batches of 500 nodes. This is 29 batches over 4,545 genomes.
+}
+
+stage_weight_split() {
+    # Refit a handful of genes' layer-1 heads and report, per store, the weight it carries and the share
+    # of the logit it moves -- the only place the concatenated arm can be asked WHICH store it is using,
+    # since layer 1 keeps the logit and not the head. Needs two stores: on a single-store variant there
+    # is nothing to split.
+    preflight
+    [[ $EMBEDDING_VARIANT == esm_bacformer ]] || die "weight-split needs two stores in a slot: run it with
+        PA_EMBEDDING_VARIANT=esm_bacformer, not '$EMBEDDING_VARIANT'"
+    mkdir -p "$LAYERED_OUT"
+    local out jid
+    out="$LAYERED_OUT/concat_head_weight_split_${DRUG}.csv"
+    echo "=== concatenated head weight split, $DRUG -> $out"
+    jid=$(sbatch --parsable "${CPU_FLAGS[@]}" \
+        --job-name="pa-weight-split-$DRUG" --time="$WEIGHT_SPLIT_TIME" --mem="$WEIGHT_SPLIT_MEM" \
+        --cpus-per-task=2 \
+        --output="$LOGS/pa-weight-split-${DRUG}_%J.out" --error="$LOGS/pa-weight-split-${DRUG}_%J.err" \
+        --wrap="cd '$ARRAY_REPO' && $ONE_THREAD PYTHONPATH='$ARRAY_REPO/src' '$PY' -m \
+            bacpredict.apps.pa.concat_head_weight_split \
+            --split-table '$SPLIT_TABLE' --nuna-assignments '$NUNA' --embed-dir '$STORE_DIR' \
+            --store-kind '$STORE_KIND' $EXTRA_FLAGS --store-dtype float32 \
+            --nodes $WEIGHT_SPLIT_DETERMINANTS $WEIGHT_SPLIT_CONTROLS \
+            --c $WEIGHT_SPLIT_C --permutation-c $WEIGHT_SPLIT_PERMUTATION_C \
+            --n-permutations '$WEIGHT_SPLIT_PERMUTATIONS' --seed 1 \
+            --min-prevalence '$LAYER1_MIN_PREVALENCE' --out-csv '$out'")
+    resource_line "$jid" "pa-weight-split-$DRUG" "$WEIGHT_SPLIT_MEM" 2 "$WEIGHT_SPLIT_TIME"
+    # Threads pinned and no worker pool: every other layer-1 number of record was fitted single-threaded,
+    # and an lbfgs fit only reproduces to ~1e-3 across thread counts. mem: the concatenated store's own
+    # 3-node gate peaked at 67.1 GiB on this cohort, and the scan is what costs, not the node count.
 }
 
 stage_layer1_verify() {
@@ -1096,6 +1139,7 @@ case ${1:-} in
     collect) stage_collect ;;
     layer1-scores) stage_layer1_scores ;;
     layer1-verify) stage_layer1_verify ;;
+    weight-split) stage_weight_split ;;
     layer2-gate) stage_layer2_gate ;;
     layer2-fit) stage_layer2_fit ;;
     fine-chain) stage_fine_chain ;;
@@ -1111,7 +1155,7 @@ case ${1:-} in
     joint-fit-small) stage_joint_fit_small ;;
     joint-fit) stage_joint_fit ;;
     joint-collect) stage_joint_collect ;;
-    *) echo "usage: $0 {gate|rank|heads|concat|onehot|collect|layer1-scores|layer1-verify|layer2-gate|\
+    *) echo "usage: $0 {gate|rank|heads|concat|onehot|collect|layer1-scores|layer1-verify|weight-split|layer2-gate|\
 layer2-fit|fine-chain|layer2-elastic-net|layer2-refits|layer2-collect|joint-blocks|joint-fit-small|joint-fit|\
 joint-collect|entry-order|st-folds|stability-draw|stability|stability-collect}" >&2
        exit 2 ;;

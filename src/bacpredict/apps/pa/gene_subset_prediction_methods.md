@@ -1085,3 +1085,51 @@ Giving every node a p-value is a separate piece of work, parked at David's direc
 briefed in [`docs/two_layer_gene_head/attribution_vs_population.md`](docs/two_layer_gene_head/attribution_vs_population.md):
 the three questions it could answer, the three obstacles, a ladder of methods with costs, and the
 decisions still open. Nothing in it has been run.
+
+## 16. Which store a concatenated slot actually leans on — the weight split
+
+The concatenated arm fills each gene's slot with its ESM vector and its Bacformer vector end to end
+(960 + 960 = 1,920 columns) and fits one ridge head over the pair. §3.11 records what that arm scores;
+it does not record **which half the head uses**, because layer 1 keeps the logit and throws the head
+away. David's hypothesis (2026-12-18): *"the ridge within modelling each esm|bacformer concat grouped
+gene will probably favour the ESM side more strongly, but still like having the extra info."*
+
+[`concat_head_weight_split.py`](concat_head_weight_split.py) refits a named handful of genes' full-fit
+heads — the same `StandardScaler` + `LogisticRegression(lbfgs)` at the same C₁ that layer 1 uses for the
+head that scores the read-outs — and reports four things per store.
+
+| statistic | what it answers |
+|---|---|
+| `w_norm`, `penalty_share` | how the ridge's budget was spent. Columns are standardised before the fit, so a weight is "per train sd" and the two stores are on one scale; ridge charges `½‖w‖²`, so the share is of the squared norms |
+| `logit_sd`, `var_share` | what the head got for it: the spread of `z_block @ w_block` over train, and its share of the logit's variance. `cov_share` is the cross term, and the three sum to 1 by construction; a negative one means the stores partly cancel |
+| `half_auroc_holdout` | that store's contribution alone, on genomes no head saw |
+| `cosine_to_solo` | how far the joint head's block has turned from the head fitted on that store alone — near 1 means the joint fit kept the store's own direction |
+
+**The control, without which a share cannot be read.** A share near a half is *not* evidence that the
+ridge is indifferent: ridge spreads weight across correlated columns, so two stores carrying the same
+information would also split near evenly. The floor comes from permuting one store's rows among the
+genomes that carry the gene, **within each split**, which destroys that store's gene-specific signal
+and keeps its scale, its covariance and the gene's presence/absence pattern exactly. The share the
+other store takes under that permutation is the share it takes when its partner is noise. Reported at
+the two C₁ of record, five permutations each.
+
+**The gene set is two groups, and the contrast between them is the measurement.** Eight determinants —
+the cipro arms' own top kept genes (*gyrA*, *gyrB*, *parC*, *oprD*, *mexR*, *nalD*, *mexZ*, the IS6100
+transposase) — against twelve controls the lasso keeps in no arm, each carried by ≥ 95 % of train with
+an ESM solo AUROC inside [0.48, 0.52]. The controls are every such node taken at a fixed stride by node
+id, so the choice is a rule and not a pick. §3.11's slot-gain table found Bacformer lifts a gene's solo
+AUROC by ~0.116 even more than 20 genes from any determinant; if that global lift is lineage, a control
+gene's head has nowhere to lean but the Bacformer half, while *gyrA*'s has real ESM signal. The two
+groups' splits are therefore what separates "the ridge prefers ESM" from "the ridge prefers whichever
+store carries signal for this gene".
+
+**Gate.** `fit_head(...).logit(x_score)` must equal `cross_fit_segment_logits(...)["score_logit"]` at
+the same C — the same head, the same scores, so the split belongs to the arm of record and not to a
+re-implementation. Tested on a synthetic cohort; threads are pinned and there is no worker pool, since
+every layer-1 number of record was fitted single-threaded and an lbfgs fit reproduces only to ~1e-3
+across thread counts.
+
+Driver: `run_pa_gene_subset_heads.sh weight-split` with `PA_EMBEDDING_VARIANT=esm_bacformer` (it refuses
+a single-store variant, where there is nothing to split). Output
+`layered_gene_head_esm_bacformer/concat_head_weight_split_<drug>.csv`, one row per
+(node, C₁, fit, permutation, block).
