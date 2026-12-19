@@ -303,9 +303,11 @@ for name, fn, split in (("test_thinned", load_thinned_split_ids, "holdout"),
 # the gate prints them and compares nothing, because a comparison against ciprofloxacin-on-k6's would
 # fail on every line and mean nothing. The cohort is part of the condition, not just the drug -- the k6
 # sizes would read as a MISMATCH on every full-cohort run, and as a pass on a k6 run that was meant to
-# be a full-cohort one.
+# be a full-cohort one. The condition reads the SPLIT TABLE, which is what decides the cohort:
+# PA_SPLITS can be set on its own, and then the cohort directory still names k6 while the genomes are
+# another cohort's.
 expected = {"train": 2429, "validate": 600, "holdout": 1393, "test_thinned": 758, "holdout_st": 123}
-if drug != "ciprofloxacin" or not cohort.rstrip("/").endswith("sketchlib_prune_k6"):
+if drug != "ciprofloxacin" or species is not None or "sketchlib_prune_k6" not in table:
     expected = {}
 print(f"{'split':<14}{'read':>10}{'expected':>12}")
 bad = 0
@@ -315,7 +317,8 @@ for key, value in got.items():
     if isinstance(value, int) and isinstance(want, int) and value != want:
         flag, bad = "   <-- MISMATCH", bad + 1
     print(f"{key:<14}{value:>10}{str(want):>12}{flag}")
-print(f"\ncohort: {cohort}")
+print(f"\nsplit table: {table}")
+print(f"cohort dir: {cohort}")
 print(f"species: {species or '(the whole table)'}")
 print(f"scoreable 0/1 labels: {len(label_map)}")
 if bad:
