@@ -197,6 +197,7 @@ fi
 NODE_STORE_TIME=${NODE_STORE_TIME:-06:00:00}
 NODE_STORE_MEM=${NODE_STORE_MEM:-240G}
 NODE_STORE_SHARD=${PA_NODE_STORE_SHARD:-5400}
+NODE_STORE_PAIRS=${PA_NODE_STORE_PAIRS:-4000000}
 
 LAYERED_OUT=${PA_LAYERED_OUT:-$SUBSET_OUT/layered_gene_head$VARIANT_SUFFIX}
 # The concatenated arm's node matrices are twice as wide, so a batch of 500 is twice the memory and the
@@ -610,12 +611,15 @@ stage_node_store() {
                 bacpredict.engine.embedding.node_major_store \
                 --nuna-assignments '$NUNA' --embed-dir '$dir' --store-kind '$kind' \
                 --out-dir '$NODE_STORE_ROOT' --name '$name' \
-                --nodes-per-shard '$NODE_STORE_SHARD'")
+                --nodes-per-shard '$NODE_STORE_SHARD' --pairs-per-shard '$NODE_STORE_PAIRS'")
         resource_line "$jid" "pa-node-store-$name" "$NODE_STORE_MEM" 4 "$NODE_STORE_TIME"
     done
-    # mem/wall: 9,044 genomes x ~12 MB of mmapped store is ~108 GB of mapped pages, and one shard of
-    # 5,400 nodes is ~17 GB of float32 blocks before they are narrowed to bfloat16 bits. 13 shards at
-    # ~10 ms a genome is about 20 min of scanning, plus writing 107 GB.
+    # mem/wall: 9,044 genomes x ~12 MB of mmapped store is ~108 GB of mapped pages, and a shard costs
+    # about pairs x 960 x 6 bytes while it is assembled -- 23 GB at the 4M-pair budget. The budget, not
+    # the node count, is what bounds it: Nuna's low node ids are its core genes, so the first 5,400
+    # nodes are nearly 5,400 x every genome (~375 GB, which is how the first build was killed) while
+    # the last 5,400 are a few hundred pairs. 55.8M pairs at 4M is ~14 shards, one genome scan each,
+    # ~100 s a scan, plus writing 107 GB.
 }
 
 stage_weight_split() {

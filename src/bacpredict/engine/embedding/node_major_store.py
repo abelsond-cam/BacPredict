@@ -44,13 +44,12 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import math
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
-from bacpredict.engine.embedding.nuna_assignments import load_nuna_assignments
+from bacpredict.engine.embedding.nuna_assignments import NunaAssignments, load_nuna_assignments
 from bacpredict.engine.embedding.segment_embedding_extractor import collect_core_subset
 from bacpredict.engine.embedding.segment_locator import NunaNodeLocator
 
@@ -84,6 +83,37 @@ def widen(bits: np.ndarray) -> np.ndarray:
     return (np.asarray(bits, dtype=np.uint16).astype(np.uint32) << np.uint32(16)).view(np.float32)
 
 
+def _shard_nodes(node_keys: list[str], assignments: NunaAssignments, sweep_ids: list[str], *,
+                 nodes_per_shard: int, pairs_per_shard: int) -> list[list[str]]:
+    """Pack the nodes into shards under both caps, keeping them in ascending node order.
+
+    The carrier counts come from the assignment table alone — no ``.pt`` is opened — so this is free
+    beside the scans it sizes. A node whose own carriers exceed ``pairs_per_shard`` gets a shard to
+    itself rather than being split, because a node's rows must stay contiguous for the reader.
+    """
+    counts: dict[str, int] = {}
+    for sid in sweep_ids:
+        ids = assignments.node_ids(sid)
+        if ids is None:
+            continue
+        for node in np.unique(ids):
+            key = str(node)
+            counts[key] = counts.get(key, 0) + 1
+    shards: list[list[str]] = []
+    current: list[str] = []
+    pairs = 0
+    for key in node_keys:
+        n = counts.get(key, 0)
+        if current and (len(current) >= nodes_per_shard or pairs + n > pairs_per_shard):
+            shards.append(current)
+            current, pairs = [], 0
+        current.append(key)
+        pairs += n
+    if current:
+        shards.append(current)
+    return shards
+
+
 def build(
     *,
     nuna_assignments: Path,
@@ -94,6 +124,7 @@ def build(
     genomes: list[str] | None = None,
     nodes: list[int] | None = None,
     nodes_per_shard: int = 5400,
+    pairs_per_shard: int = 4_000_000,
 ) -> dict:
     """Write the node-major mirror of one per-protein store.
 
@@ -113,7 +144,14 @@ def build(
         The nodes to mirror. ``None`` takes every node any mirrored genome carries — the full mirror, which
         is what makes it floor-free and so reusable at any prevalence cut.
     nodes_per_shard
-        Nodes per shard file. About 8 GB a shard at 960 columns over 9,044 genomes.
+        The most nodes in one shard file.
+    pairs_per_shard
+        The most (genome, node) pairs in one shard file, and what actually bounds the build's memory:
+        a shard costs about ``pairs x dim x 6`` bytes while it is assembled (the scan's float32, which
+        is dropped node by node, plus the bfloat16 block being filled). **Node count does not bound
+        it** — Nuna's low node ids are its core genes, so a shard of the first 5,400 nodes is nearly
+        5,400 x every genome, while a shard of the last 5,400 is a few hundred pairs. Sizing by nodes
+        alone is what made the first build ask for about 375 GB on shard 1 and get killed.
 
     Returns
     -------
@@ -138,9 +176,12 @@ def build(
         raise ValueError("no node to mirror: the assignment table covers none of these genomes")
 
     directory.mkdir(parents=True, exist_ok=True)
-    n_shards = math.ceil(len(node_keys) / nodes_per_shard)
-    logger.info("node-major mirror: %d genomes, %d nodes in %d shards -> %s",
-                len(sweep_ids), len(node_keys), n_shards, directory)
+    shards = _shard_nodes(node_keys, assignments, sweep_ids, nodes_per_shard=nodes_per_shard,
+                          pairs_per_shard=pairs_per_shard)
+    n_shards = len(shards)
+    logger.info("node-major mirror: %d genomes, %d nodes in %d shards (at most %d nodes and %d pairs "
+                "each) -> %s", len(sweep_ids), len(node_keys), n_shards, nodes_per_shard,
+                pairs_per_shard, directory)
 
     read_ids: list[str] = []
     row_of: dict[str, int] = {}
@@ -149,35 +190,36 @@ def build(
     n_pairs: list[int] = []
     pair_genome: list[np.ndarray] = []
     dim = 0
-    for shard in range(n_shards):
-        keys = node_keys[shard * nodes_per_shard : (shard + 1) * nodes_per_shard]
+    for shard, keys in enumerate(shards):
         matrices, batch_read_ids = collect_core_subset(locator, sweep_ids, set(keys), store_dtype="float32")
         if not read_ids:  # identical across shards: every readable genome, in scan order
             read_ids = batch_read_ids
             row_of = {s: i for i, s in enumerate(read_ids)}
         elif batch_read_ids != read_ids:
             raise RuntimeError("the readable genomes changed between two scans of the same store")
-        parts: list[np.ndarray] = []
-        for key in keys:
-            if key not in matrices:  # a node no readable genome carries: not in the mirror, not an error
-                continue
-            present_ids, x = matrices[key]
+        # A node no readable genome carries is not in the mirror, and is not an error.
+        here = [key for key in keys if key in matrices]
+        dim = int(matrices[here[0]][1].shape[1]) if here and not dim else dim
+        # Filled a node at a time and the float32 dropped as it goes, so the shard is never held twice.
+        blocks = np.empty((sum(len(matrices[key][0]) for key in here), dim), dtype=np.uint16)
+        at = 0
+        for key in here:
+            present_ids, x = matrices.pop(key)
             rows = np.array([row_of[s] for s in present_ids], dtype=np.int32)
             if len(np.unique(rows)) != len(rows):
                 raise RuntimeError(f"node {key}: a genome is listed twice among its carriers")
-            dim = int(x.shape[1]) if not dim else dim
             if int(x.shape[1]) != dim:
                 raise RuntimeError(f"node {key}: {x.shape[1]} columns, not {dim} — the store changed width")
-            parts.append(bf16_bits(x))
+            blocks[at : at + len(rows)] = bf16_bits(x)
+            at += len(rows)
             kept_nodes.append(int(key))
             shard_of_node.append(shard)
             n_pairs.append(len(rows))
             pair_genome.append(rows)
-        blocks = np.vstack(parts) if parts else np.empty((0, dim), dtype=np.uint16)
         np.save(_shard_path(directory, shard), blocks)
-        logger.info("mirror shard %d/%d: %d nodes, %d blocks, %.2f GB", shard + 1, n_shards, len(parts),
+        logger.info("mirror shard %d/%d: %d nodes, %d blocks, %.2f GB", shard + 1, n_shards, len(here),
                     len(blocks), blocks.nbytes / 1e9)
-        del matrices, parts, blocks
+        del matrices, blocks
 
     np.savez(
         directory / "index.npz",
@@ -198,6 +240,7 @@ def build(
         "n_nodes": len(kept_nodes),
         "n_shards": n_shards,
         "nodes_per_shard": nodes_per_shard,
+        "pairs_per_shard": pairs_per_shard,
         "n_genomes_read": len(read_ids),
         "n_genomes_unreadable": len(sweep_ids) - len(read_ids),
         "n_pairs": int(sum(n_pairs)),
@@ -361,6 +404,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--out-dir", type=Path, required=True)
     p.add_argument("--name", required=True, help="the mirror's directory name under --out-dir")
     p.add_argument("--nodes-per-shard", type=int, default=5400)
+    p.add_argument("--pairs-per-shard", type=int, default=4_000_000)
     p.add_argument("--genomes-from", type=Path, default=None,
                    help="a text file of genome ids, one per line; the whole table when omitted")
     args = p.parse_args(argv)
@@ -370,7 +414,7 @@ def main(argv: list[str] | None = None) -> None:
         genomes = [line.strip() for line in args.genomes_from.read_text().splitlines() if line.strip()]
     manifest = build(nuna_assignments=args.nuna_assignments, embed_dir=args.embed_dir, out_dir=args.out_dir,
                      name=args.name, store_kind=args.store_kind, genomes=genomes,
-                     nodes_per_shard=args.nodes_per_shard)
+                     nodes_per_shard=args.nodes_per_shard, pairs_per_shard=args.pairs_per_shard)
     print(json.dumps(manifest, indent=2, default=str))
 
 

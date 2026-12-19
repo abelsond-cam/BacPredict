@@ -127,6 +127,49 @@ def test_the_mirror_returns_what_a_full_genome_scan_returns_whatever_the_shard_s
         assert my_x.dtype == np.float32
 
 
+def test_a_shard_is_bounded_by_its_pairs_not_its_nodes_and_still_mirrors_the_scan(tmp_path: Path):
+    """Node count does not bound a shard's memory: a core node is every genome, a rare one is three.
+
+    The fixture's 33 pairs sit in 15 nodes, and node 100 alone holds 12 of them. A budget of 13 pairs
+    must therefore cut the shards somewhere other than on a node boundary of its own choosing, and the
+    mirror must still return exactly what the full scan returns.
+    """
+    cohort = _cohort(tmp_path)
+    manifest = build(nuna_assignments=cohort["nuna"], embed_dir=cohort["embed_dir"], out_dir=tmp_path / "m",
+                     name="esm", genomes=cohort["ids"], nodes_per_shard=100, pairs_per_shard=13)
+    assert manifest["n_shards"] > 1, "a 13-pair budget over 33 pairs must need more than one shard"
+
+    store = NodeMajorStore.open(tmp_path / "m" / "esm")
+    for shard in np.unique(store.shard_of_node):
+        pairs = int(store.n_pairs[store.shard_of_node == shard].sum())
+        nodes_here = store.node_ids[store.shard_of_node == shard]
+        assert pairs <= 13 or len(nodes_here) == 1, f"shard {shard}: {pairs} pairs over budget"
+
+    wanted = {"100", "200", "300"}
+    theirs = _scan(cohort, wanted, cohort["ids"])
+    mine = store.collect(wanted, cohort["ids"])
+    assert set(mine) == set(theirs)
+    for key in theirs:
+        assert mine[key][0] == theirs[key][0]
+        np.testing.assert_array_equal(mine[key][1], theirs[key][1])
+
+
+def test_a_node_whose_carriers_exceed_the_budget_gets_a_shard_of_its_own(tmp_path: Path):
+    """A node's rows must stay contiguous for the reader, so an over-budget node is never split."""
+    cohort = _cohort(tmp_path)
+    build(nuna_assignments=cohort["nuna"], embed_dir=cohort["embed_dir"], out_dir=tmp_path / "m",
+          name="esm", genomes=cohort["ids"], nodes_per_shard=100, pairs_per_shard=5)
+    store = NodeMajorStore.open(tmp_path / "m" / "esm")
+
+    core = int(np.flatnonzero(store.node_ids == 100)[0])
+    assert int(store.n_pairs[core]) == len(cohort["ids"]), "node 100 is in every genome"
+    assert (store.shard_of_node == store.shard_of_node[core]).sum() == 1, "it must be alone in its shard"
+
+    theirs = _scan(cohort, {"100"}, cohort["ids"])
+    mine = store.collect({"100"}, cohort["ids"])
+    np.testing.assert_array_equal(mine["100"][1], theirs["100"][1])
+
+
 def test_no_genome_list_mirrors_every_genome_the_assignment_table_covers(tmp_path: Path):
     """``genomes=None`` is the production call: it must take the table's own genomes, in sorted order."""
     cohort = _cohort(tmp_path)

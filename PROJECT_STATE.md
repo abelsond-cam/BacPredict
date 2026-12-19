@@ -9606,6 +9606,13 @@ node instead of by genome, so a consumer reads only the rows it asked for and ne
 - **What it buys:** ~121 M file opens becomes ~8,400 shard reads; whole-set concat ~168 min → ~55 min
   (51 of it fitting), k6 ESM 27 min → about 4. Build cost is one pass per store, reused by every job after
   — including the cross-species work, which is why it is scoped to the store and not to a cohort.
+- ⚠ **A shard is bounded by its pairs, not its nodes** (`pairs_per_shard`, 4,000,000). Nuna's low node
+  ids are its core genes, so the first 5,400 nodes are nearly 5,400 × every genome while the last 5,400
+  are a few hundred pairs. Sizing by node count asked for about **375 GB on shard 1** and the first two
+  builds were OOM-killed at 240 GB in 3.5 min. A shard now costs about `pairs × dim × 6` bytes — the
+  scan's float32, dropped node by node, plus the bfloat16 block being filled — which is **23 GB** at the
+  budget. A node whose own carriers exceed the budget takes a shard alone: its rows must stay contiguous
+  for the reader. ~14 shards, one genome scan each.
 - **The gate is equivalence, and it is a test, not a report:** the same cohort scanned the old way and
   read the new way must give layer 1 a **bit-for-bit identical** score matrix. 31 tests over the mirror
   and layer 1; 747 across the three touched suites.
