@@ -44,6 +44,7 @@ from pathlib import Path
 import numpy as np
 from joblib import Parallel, delayed
 
+from bacpredict.engine.embedding.node_major_store import MultiNodeMajorStore
 from bacpredict.engine.embedding.nuna_assignments import load_nuna_assignments
 from bacpredict.engine.embedding.segment_embedding_extractor import collect_core_subset, sweep_core_prevalence
 from bacpredict.engine.embedding.segment_locator import EMBEDDING_STORES, NunaNodeLocator
@@ -181,6 +182,7 @@ def run(
     fit_ids: list[str] | None = None,
     fold_group_column: str | None = None,
     tag: str | None = None,
+    node_store: list[Path] | None = None,
 ) -> dict:
     """Cross-fit every in-band node's head and write the score matrix.
 
@@ -198,6 +200,12 @@ def run(
         Cross-fit folds and the fold-assignment seed.
     store_kind, store_dtype
         Which per-protein store the vectors come from, and the precision they are held at.
+    node_store
+        Node-major mirrors of the same per-protein stores, in column order
+        (:mod:`bacpredict.engine.embedding.node_major_store`). Given these, a batch's vectors are read
+        from the mirror instead of by scanning every genome's file, which is the same numbers and about
+        twenty times less wall. The mirrors must be the ones built from ``embed_dir`` and the extra
+        stores, in that order; the manifest records which were read.
     extra_stores
         Further ``(embed_dir, store_kind)`` stores concatenated onto the first, so a node's vector is
         the gene's vector in every store end to end. ``(..., "bacformer")`` beside an ESM ``embed_dir``
@@ -273,6 +281,20 @@ def run(
                 len(fit_ids) if fit_ids is not None else len(train_ids), len(train_ids),
                 fold_group_column or "nothing")
 
+    mirrors = MultiNodeMajorStore.open(list(node_store)) if node_store else None
+    if mirrors is not None:
+        # The mirror already knows which genomes it could read, so read_ids is settled before the first
+        # batch instead of being discovered by it. Everything downstream is unchanged.
+        mirror_read_ids = mirrors.readable(sweep_ids)
+        logger.info("layer 1: reading %d node-major mirrors (%d columns) for %d of %d genomes",
+                    len(mirrors.stores), mirrors.dim, len(mirror_read_ids), len(sweep_ids))
+
+    def collect(subset: set[str]) -> tuple[dict[str, tuple[list[str], np.ndarray]], list[str]]:
+        """One batch's nodes: from the mirrors where there are any, else by scanning every genome."""
+        if mirrors is not None:
+            return mirrors.collect(subset, mirror_read_ids), mirror_read_ids
+        return collect_core_subset(locator, sweep_ids, subset, store_dtype=store_dtype)
+
     n_batches = math.ceil(len(core_sorted) / segment_batch_size)
     read_ids: list[str] = []
     is_fit = np.empty(0, dtype=bool)
@@ -283,7 +305,7 @@ def run(
     embedding_width = 0
     for bi in range(n_batches):
         subset = set(core_sorted[bi * segment_batch_size : (bi + 1) * segment_batch_size])
-        matrices, batch_read_ids = collect_core_subset(locator, sweep_ids, subset, store_dtype=store_dtype)
+        matrices, batch_read_ids = collect(subset)
         for _ids, _x in matrices.values():  # the stores' widths laid end to end; the same in every batch
             width = int(np.asarray(_x).shape[1])
             if embedding_width and width != embedding_width:
@@ -348,6 +370,7 @@ def run(
         # matrices must compare these, not just the drug and C: they are what makes the arms different.
         "store_kinds": list(locator.store_kinds),
         "extra_stores": [[str(d), k] for d, k in extra_stores],
+        "node_store": [str(d) for d in node_store] if node_store else None,
         "embedding_width": int(embedding_width),
         "store_dtype": store_dtype,
         "c": c,
@@ -415,6 +438,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--tag", default=None, help="Names the output file where this is a variant at the same C.")
     p.add_argument("--nodes", type=int, nargs="*", default=None,
                    help="Fit exactly these node ids instead of the prevalence band.")
+    p.add_argument("--node-store", type=Path, nargs="*", default=None,
+                   help="Node-major mirrors of --embed-dir and each --extra-store, in that column order. "
+                        "Read the vectors from these instead of scanning every genome's file: the same "
+                        "numbers, about twenty times less wall. Built by "
+                        "bacpredict.engine.embedding.node_major_store.")
     return p
 
 
@@ -436,7 +464,7 @@ def main() -> None:
         extra_stores=tuple(extra_stores), store_dtype=args.store_dtype, segment_batch_size=args.segment_batch_size, n_jobs=args.n_jobs,
         species=args.species, nodes=args.nodes or None,
         fit_ids=(args.fit_ids_file.read_text().split() if args.fit_ids_file else None),
-        fold_group_column=args.fold_group_column, tag=args.tag,
+        fold_group_column=args.fold_group_column, tag=args.tag, node_store=args.node_store or None,
     )
 
 

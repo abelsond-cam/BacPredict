@@ -82,7 +82,7 @@
 # table was built on — esm_with_pseudogenes for PsA — or every node picks up a neighbouring gene's vector.
 #
 # Overrides: PA_SPLITS, PA_COHORT_DIR, PA_SPECIES, PA_ESM_DIR, PA_NUNA, PA_DRUG, PA_SUBSET_OUT,
-# PA_TOP_N, PA_SUBSET_LOGS, PA_JOB_TAG,
+# PA_TOP_N, PA_SUBSET_LOGS, PA_JOB_TAG, PA_NODE_STORE (auto|off), PA_NODE_STORE_ROOT,
 # HEADS_TIME, HEADS_MEM, SUBSET_TIME, SUBSET_MEM; for the two-layer head PA_LAYERED_OUT, PA_LAYER1_C,
 # PA_LAYER1_MIN_PREVALENCE, LAYER1_{TIME,MEM,CPUS}, LAYER2_{TIME,MEM,CPUS}, PA_LAYER2_EXTRA,
 # PA_LASSO_SHARES, PA_EFFLUX_QNR_NODES, PA_OTHER_CLASS_NODES; for the joint group lasso PA_JOINT_OUT,
@@ -171,6 +171,33 @@ case $EMBEDDING_VARIANT in
     *) echo "PA_EMBEDDING_VARIANT must be esm, bacformer or esm_bacformer, not '$EMBEDDING_VARIANT'" >&2
        exit 2 ;;
 esac
+# The node-major mirrors of those same stores. A layer-1 job used to read every genome's .pt once per
+# batch of nodes and keep a few hundred of its ~6,100 proteins: measured on Codon, 96 % of the wall. The
+# mirror holds the same vectors laid out by node, so a batch reads only its own rows. `auto` uses them
+# when they are there and says so when they are not; `off` scans. They are NOT per cohort or per drug --
+# one mirror per per-protein store serves every drug, cohort and strength.
+NODE_STORE_ROOT=${PA_NODE_STORE_ROOT:-$ROOT/processed/node_major_paeruginosa}
+NODE_STORE_USE=${PA_NODE_STORE:-auto}
+if [[ $EMBEDDING_VARIANT == esm_bacformer ]]; then
+    NODE_STORE_DIRS=("$NODE_STORE_ROOT/$(basename "$ESM")" "$NODE_STORE_ROOT/$(basename "$BACFORMER")")
+else
+    NODE_STORE_DIRS=("$NODE_STORE_ROOT/$(basename "$STORE_DIR")")
+fi
+NODE_STORE_FLAG=""
+if [[ $NODE_STORE_USE != off ]]; then
+    node_store_missing=0
+    for d in "${NODE_STORE_DIRS[@]}"; do [[ -s $d/manifest.json ]] || node_store_missing=1; done
+    if (( node_store_missing == 0 )); then
+        NODE_STORE_FLAG="--node-store ${NODE_STORE_DIRS[*]}"
+    else
+        echo "note: no node-major mirror under $NODE_STORE_ROOT for $EMBEDDING_VARIANT -- every genome's" >&2
+        echo "      store will be scanned once per batch. Build it with: $0 node-store" >&2
+    fi
+fi
+NODE_STORE_TIME=${NODE_STORE_TIME:-06:00:00}
+NODE_STORE_MEM=${NODE_STORE_MEM:-240G}
+NODE_STORE_SHARD=${PA_NODE_STORE_SHARD:-5400}
+
 LAYERED_OUT=${PA_LAYERED_OUT:-$SUBSET_OUT/layered_gene_head$VARIANT_SUFFIX}
 # The concatenated arm's node matrices are twice as wide, so a batch of 500 is twice the memory and the
 # fits take longer: half the batch, and more wall. Both stay overridable.
@@ -549,7 +576,7 @@ stage_layer1_scores() {
             --wrap="cd '$ARRAY_REPO' && $ONE_THREAD PYTHONPATH='$ARRAY_REPO/src' '$PY' -m \
                 bacpredict.engine.segment_amr_lr.write_per_node_cross_fit_scores \
                 --split-table '$SPLIT_TABLE' --nuna-assignments '$NUNA' --embed-dir '$STORE_DIR' \
-                --store-kind '$STORE_KIND' $EXTRA_FLAGS $SPECIES_FLAG \
+                --store-kind '$STORE_KIND' $EXTRA_FLAGS $SPECIES_FLAG $NODE_STORE_FLAG \
                 --store-dtype float32 --out-dir '$LAYERED_OUT' --drug '$DRUG' --c '$c' \
                 --min-prevalence '$LAYER1_MIN_PREVALENCE' --n-folds 5 --seed 1 \
                 --segment-batch-size '$LAYER1_BATCH' --n-jobs '$LAYER1_CPUS'")
@@ -557,6 +584,38 @@ stage_layer1_scores() {
     done
     # mem/wall: the 10 %-floor screen on this cohort (7,729 nodes, 3,822 genomes read, 16 cores) peaked at
     # 69.7 GiB and took 24 min for 16 batches of 500 nodes. This is 29 batches over 4,545 genomes.
+}
+
+stage_node_store() {
+    # Build the node-major mirror of each per-protein store this variant reads. One job per store, one
+    # genome scan per shard. Not per cohort and not per drug: the mirror is keyed to (assignment table,
+    # per-protein store) and nothing else, so it is built once and read by every run afterwards.
+    preflight
+    mkdir -p "$NODE_STORE_ROOT"
+    local dir kind jid name
+    for i in "${!NODE_STORE_DIRS[@]}"; do
+        name=$(basename "${NODE_STORE_DIRS[$i]}")
+        if (( i == 0 )); then dir=$STORE_DIR; kind=$STORE_KIND; else dir=$BACFORMER; kind=bacformer; fi
+        [[ $EMBEDDING_VARIANT == esm_bacformer && $i == 0 ]] && { dir=$ESM; kind=esm; }
+        if [[ -s ${NODE_STORE_DIRS[$i]}/manifest.json ]]; then
+            echo "    $name: already built; not resubmitted"
+            continue
+        fi
+        echo "=== node-major mirror of $dir -> $NODE_STORE_ROOT/$name"
+        jid=$(sbatch --parsable "${CPU_FLAGS[@]}" \
+            --job-name="pa-node-store-$name" --time="$NODE_STORE_TIME" --mem="$NODE_STORE_MEM" \
+            --cpus-per-task=4 \
+            --output="$LOGS/pa-node-store-${name}_%J.out" --error="$LOGS/pa-node-store-${name}_%J.err" \
+            --wrap="cd '$ARRAY_REPO' && $ONE_THREAD PYTHONPATH='$ARRAY_REPO/src' '$PY' -m \
+                bacpredict.engine.embedding.node_major_store \
+                --nuna-assignments '$NUNA' --embed-dir '$dir' --store-kind '$kind' \
+                --out-dir '$NODE_STORE_ROOT' --name '$name' \
+                --nodes-per-shard '$NODE_STORE_SHARD'")
+        resource_line "$jid" "pa-node-store-$name" "$NODE_STORE_MEM" 4 "$NODE_STORE_TIME"
+    done
+    # mem/wall: 9,044 genomes x ~12 MB of mmapped store is ~108 GB of mapped pages, and one shard of
+    # 5,400 nodes is ~17 GB of float32 blocks before they are narrowed to bfloat16 bits. 13 shards at
+    # ~10 ms a genome is about 20 min of scanning, plus writing 107 GB.
 }
 
 stage_weight_split() {
@@ -910,7 +969,7 @@ stage_fine_chain() {
             --wrap="cd '$ARRAY_REPO' && $ONE_THREAD PYTHONPATH='$ARRAY_REPO/src' '$PY' -m \
                 bacpredict.engine.segment_amr_lr.write_per_node_cross_fit_scores \
                 --split-table '$SPLIT_TABLE' --nuna-assignments '$NUNA' --embed-dir '$STORE_DIR' \
-                --store-kind '$STORE_KIND' $EXTRA_FLAGS $SPECIES_FLAG \
+                --store-kind '$STORE_KIND' $EXTRA_FLAGS $SPECIES_FLAG $NODE_STORE_FLAG \
                 --store-dtype float32 --out-dir '$LAYERED_OUT' --drug '$DRUG' --c '$c' \
                 --min-prevalence '$LAYER1_MIN_PREVALENCE' --n-folds 5 --seed 1 \
                 --segment-batch-size '$LAYER1_BATCH' --n-jobs '$LAYER1_CPUS'")
@@ -1191,6 +1250,7 @@ case ${1:-} in
     collect) stage_collect ;;
     layer1-scores) stage_layer1_scores ;;
     layer1-verify) stage_layer1_verify ;;
+    node-store) stage_node_store ;;
     weight-split) stage_weight_split ;;
     layer2-gate) stage_layer2_gate ;;
     layer2-fit) stage_layer2_fit ;;
@@ -1207,7 +1267,7 @@ case ${1:-} in
     joint-fit-small) stage_joint_fit_small ;;
     joint-fit) stage_joint_fit ;;
     joint-collect) stage_joint_collect ;;
-    *) echo "usage: $0 {gate|rank|heads|concat|onehot|collect|layer1-scores|layer1-verify|weight-split|layer2-gate|\
+    *) echo "usage: $0 {gate|rank|heads|concat|onehot|collect|node-store|layer1-scores|layer1-verify|weight-split|layer2-gate|\
 layer2-fit|fine-chain|layer2-elastic-net|layer2-refits|layer2-collect|joint-blocks|joint-fit-small|joint-fit|\
 joint-collect|entry-order|st-folds|stability-draw|stability|stability-collect}" >&2
        exit 2 ;;

@@ -287,3 +287,36 @@ def test_a_misspelt_fold_group_column_is_refused(tmp_path: Path):
     cohort = _build_cohort(tmp_path)
     with pytest.raises(ValueError, match="no 'lineage' column"):
         _run(cohort, tmp_path / "out", fold_group_column="lineage", tag="x")
+
+
+def test_a_mirror_gives_layer_1_the_same_matrix_as_scanning_every_genome(tmp_path: Path):
+    """The whole point of the node-major mirror: the same numbers, read a different way.
+
+    The cohort fixture writes float32, which the mirror refuses, so it is rewritten here at bfloat16 —
+    which is what every real store holds anyway — and both paths are run over that one store.
+    """
+    pytest.importorskip("torch")
+    import torch
+
+    from bacpredict.engine.embedding import node_major_store
+
+    cohort = _build_cohort(tmp_path)
+    for pt in sorted(cohort["embed_dir"].glob("*_esm_embeddings.pt")):
+        obj = torch.load(pt, map_location="cpu", weights_only=True)
+        obj["protein_embeddings"] = obj["protein_embeddings"].to(torch.bfloat16)
+        torch.save(obj, pt)
+
+    scanned = _run(cohort, tmp_path / "scan")
+    node_major_store.build(nuna_assignments=cohort["nuna"], embed_dir=cohort["embed_dir"],
+                           out_dir=tmp_path / "mirrors", name="esm", genomes=cohort["ids"],
+                           nodes_per_shard=2)
+    mirrored = _run(cohort, tmp_path / "mirror", node_store=[tmp_path / "mirrors" / "esm"])
+
+    a, b = _load(tmp_path / "scan"), _load(tmp_path / "mirror")
+    np.testing.assert_array_equal(a["node_ids"], b["node_ids"])
+    np.testing.assert_array_equal(a["sample_ids"], b["sample_ids"])
+    np.testing.assert_array_equal(a["split"], b["split"])
+    np.testing.assert_array_equal(a["n_train_carriers"], b["n_train_carriers"])
+    np.testing.assert_array_equal(a["logit"], b["logit"]), "bit for bit, or the mirror is not the store"
+    assert scanned["node_store"] is None
+    assert mirrored["node_store"] == [str(tmp_path / "mirrors" / "esm")]
