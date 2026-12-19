@@ -1102,7 +1102,7 @@ head that scores the read-outs — and reports four things per store.
 |---|---|
 | `w_norm`, `penalty_share` | how the ridge's budget was spent. Columns are standardised before the fit, so a weight is "per train sd" and the two stores are on one scale; ridge charges `½‖w‖²`, so the share is of the squared norms |
 | `logit_sd`, `var_share` | what the head got for it: the spread of `z_block @ w_block` over train, and its share of the logit's variance. `cov_share` is the cross term, and the three sum to 1 by construction; a negative one means the stores partly cancel |
-| `half_auroc_holdout` | that store's contribution alone, on genomes no head saw |
+| `half_auroc_<split>` | that store's contribution alone, on genomes no head saw — validate, holdout, and the **ST holdout**, where a contribution that is really lineage must fall, because within one clone there is no between-lineage variance left to read |
 | `cosine_to_solo` | how far the joint head's block has turned from the head fitted on that store alone — near 1 means the joint fit kept the store's own direction |
 
 **The control, without which a share cannot be read.** A share near a half is *not* evidence that the

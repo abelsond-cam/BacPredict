@@ -52,15 +52,19 @@ from sklearn.preprocessing import StandardScaler
 
 from bacpredict.engine.embedding.segment_embedding_extractor import collect_core_subset
 from bacpredict.engine.segment_amr_lr.fit_lr import LOGREG_KW, zero_imputed_matrix
-from bacpredict.engine.segment_amr_lr.write_per_node_cross_fit_scores import sweep_train_band
+from bacpredict.engine.segment_amr_lr.write_per_node_cross_fit_scores import SCORED_SPLITS, sweep_train_band
 
 logger = logging.getLogger(__name__)
 
-#: Rows of the output, one per (node, C, fit, permutation, block).
+#: Rows of the output, one per (node, C, fit, permutation, block). ``half_auroc_<split>`` is this
+#: store's contribution alone on that split; ``head_auroc_<split>`` is the whole head's. The splits are
+#: layer 1's own :data:`~bacpredict.engine.segment_amr_lr.write_per_node_cross_fit_scores.SCORED_SPLITS`,
+#: so the ST holdout is among them: a store whose contribution is lineage must fall there, within a clone.
 COLUMNS = (
     "node_id", "c", "n_train_carriers", "fit", "permutation", "block", "block_kind", "block_width",
-    "w_norm", "penalty_share", "logit_sd", "var_share", "half_auroc_holdout", "cosine_to_solo",
-    "pc1_share", "cov_share", "head_auroc_holdout", "head_auroc_validate", "n_hit_iteration_cap",
+    "w_norm", "penalty_share", "logit_sd", "var_share", "cosine_to_solo", "pc1_share", "cov_share",
+    *(f"half_auroc_{s}" for s in SCORED_SPLITS), *(f"head_auroc_{s}" for s in SCORED_SPLITS),
+    "n_hit_iteration_cap",
 )
 
 
@@ -198,13 +202,12 @@ def _head_rows(
     penalty = norms**2
     penalty_share = penalty / penalty.sum() if penalty.sum() > 0 else np.full(len(norms), np.nan)
 
-    head_auroc = {}
-    half_auroc = np.full(len(widths), np.nan)
+    head_auroc: dict[str, float] = {}
+    half_auroc: dict[str, np.ndarray] = {}
     for name, (x_split, y_split) in x_by_split.items():
         head_auroc[name] = _auroc(y_split, head.logit(x_split))
-        if name == "holdout":
-            contrib = block_contributions(head.standardise(x_split), head.w, widths)
-            half_auroc = np.array([_auroc(y_split, contrib[:, i]) for i in range(len(widths))])
+        contrib = block_contributions(head.standardise(x_split), head.w, widths)
+        half_auroc[name] = np.array([_auroc(y_split, contrib[:, i]) for i in range(len(widths))])
 
     rows = []
     for i, (kind, bound) in enumerate(zip(kinds, block_bounds(widths), strict=True)):
@@ -218,10 +221,11 @@ def _head_rows(
             "fit": fit, "permutation": int(permutation), "block": i, "block_kind": kind,
             "block_width": int(widths[i]), "w_norm": float(norms[i]),
             "penalty_share": float(penalty_share[i]), "logit_sd": float(np.std(contrib_fit[:, i])),
-            "var_share": float(var_share[i]), "half_auroc_holdout": float(half_auroc[i]),
-            "cosine_to_solo": cos, "pc1_share": float(pc1[i]), "cov_share": cov_share,
-            "head_auroc_holdout": head_auroc.get("holdout", float("nan")),
-            "head_auroc_validate": head_auroc.get("validate", float("nan")),
+            "var_share": float(var_share[i]), "cosine_to_solo": cos, "pc1_share": float(pc1[i]),
+            "cov_share": cov_share,
+            **{f"half_auroc_{s}": float(half_auroc.get(s, [np.nan] * len(widths))[i])
+               for s in SCORED_SPLITS},
+            **{f"head_auroc_{s}": head_auroc.get(s, float("nan")) for s in SCORED_SPLITS},
             "n_hit_iteration_cap": head.n_hit_iteration_cap,
         })
     return rows
@@ -251,7 +255,7 @@ def measure_node(
         raise ValueError(f"node {node_id}: no train genome to fit on")
     x_fit, y_fit = x[is_fit], y[is_fit]
     x_by_split = {name: (x[split == name], y[split == name])
-                  for name in ("validate", "holdout") if (split == name).any()}
+                  for name in SCORED_SPLITS if (split == name).any()}
     n_train_carriers = int(carrier[is_fit].sum())
     bounds = block_bounds(widths)
 

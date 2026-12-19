@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from bacpredict.apps.pa.concat_head_weight_split import (
+    COLUMNS,
     block_bounds,
     block_contributions,
     block_norms,
@@ -161,3 +162,25 @@ def test_measure_node_refuses_a_cohort_with_no_train_genome():
         measure_node(node_id=1, x=x, y=y, split=np.full(len(y), "holdout"), carrier=carrier,
                      widths=(6, 6), kinds=("esm", "bacformer"), cs=(0.1,), permutation_cs=(),
                      n_permutations=0, seed=1)
+
+
+def test_every_scored_split_gets_its_own_auroc_columns_and_is_nan_when_absent():
+    """The ST holdout is measured when present, so a store carrying lineage can be caught within a clone."""
+    x, y, split, carrier = _two_block_cohort()
+    split = split.astype("<U16")  # the fixture's dtype would silently truncate "holdout_st"
+    tail = np.flatnonzero(split == "holdout")
+    both = np.concatenate([tail[y[tail] == 0][:10], tail[y[tail] == 1][:10]])
+    split[both] = "holdout_st"  # carve a two-class clone out of the holdout
+    rows = measure_node(node_id=7, x=x, y=y, split=split, carrier=carrier, widths=(6, 6),
+                        kinds=("esm", "bacformer"), cs=(0.1,), permutation_cs=(), n_permutations=0,
+                        seed=1)
+    joint = next(r for r in rows if r["fit"] == "joint" and r["block_kind"] == "esm")
+    assert set(COLUMNS) >= {"half_auroc_holdout_st", "head_auroc_holdout_st", "half_auroc_validate"}
+    assert not np.isnan(joint["half_auroc_holdout_st"])
+    assert not np.isnan(joint["head_auroc_holdout_st"])
+
+    bare = measure_node(node_id=7, x=x, y=y, split=np.where(split == "holdout_st", "holdout", split),
+                        carrier=carrier, widths=(6, 6), kinds=("esm", "bacformer"), cs=(0.1,),
+                        permutation_cs=(), n_permutations=0, seed=1)
+    gone = next(r for r in bare if r["fit"] == "joint" and r["block_kind"] == "esm")
+    assert np.isnan(gone["half_auroc_holdout_st"]) and np.isnan(gone["head_auroc_holdout_st"])
