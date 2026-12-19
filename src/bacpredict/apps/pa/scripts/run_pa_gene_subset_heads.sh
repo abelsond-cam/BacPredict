@@ -82,7 +82,7 @@
 # table was built on — esm_with_pseudogenes for PsA — or every node picks up a neighbouring gene's vector.
 #
 # Overrides: PA_SPLITS, PA_COHORT_DIR, PA_SPECIES, PA_ESM_DIR, PA_NUNA, PA_DRUG, PA_SUBSET_OUT,
-# PA_TOP_N, PA_SUBSET_LOGS,
+# PA_TOP_N, PA_SUBSET_LOGS, PA_JOB_TAG,
 # HEADS_TIME, HEADS_MEM, SUBSET_TIME, SUBSET_MEM; for the two-layer head PA_LAYERED_OUT, PA_LAYER1_C,
 # PA_LAYER1_MIN_PREVALENCE, LAYER1_{TIME,MEM,CPUS}, LAYER2_{TIME,MEM,CPUS}, PA_LAYER2_EXTRA,
 # PA_LASSO_SHARES, PA_EFFLUX_QNR_NODES, PA_OTHER_CLASS_NODES; for the joint group lasso PA_JOINT_OUT,
@@ -108,6 +108,9 @@ SPLIT_TABLE=$SPLITS/${DRUG}_split.csv
 # score another. Empty (the default) reads the whole table, exactly as before.
 SPECIES=${PA_SPECIES:-}
 SPECIES_FLAG=${SPECIES:+--species $SPECIES}
+# A short tag on every job name and log file. The same drug, strength and store are run on three
+# cohorts, and without this they are one name in squeue and one name in the log directory.
+JOB_TAG=${PA_JOB_TAG:+-$PA_JOB_TAG}
 # The three PsA cohorts this driver is run on. All three draw on the same 7,186-genome PsA set and the
 # same two stores; they differ in which genomes are offered to the fit and how the holdout was drawn.
 #
@@ -696,9 +699,9 @@ submit_layer2_arm() {  # submit_layer2_arm <arm> <penalty> <selector and other f
     for c in $LAYER1_C; do matrices+=" '$(layer1_matrix "$c")'"; done
     flags=$(printf '%q ' "$@")
     jid=$(sbatch --parsable "${CPU_FLAGS[@]}" \
-        --job-name="pa-layer2-$arm" --time="$LAYER2_TIME" --mem="$LAYER2_MEM" \
+        --job-name="pa-layer2$JOB_TAG-$arm" --time="$LAYER2_TIME" --mem="$LAYER2_MEM" \
         --cpus-per-task="$LAYER2_CPUS" \
-        --output="$LOGS/pa-layer2-${arm}_%J.out" --error="$LOGS/pa-layer2-${arm}_%J.err" \
+        --output="$LOGS/pa-layer2${JOB_TAG}-${arm}_%J.out" --error="$LOGS/pa-layer2${JOB_TAG}-${arm}_%J.err" \
         "${DEPENDENCY[@]}" \
         --wrap="cd '$ARRAY_REPO' && $ONE_THREAD PYTHONPATH='$ARRAY_REPO/src' '$PY' -m \
             bacpredict.engine.segment_amr_lr.fit_layered_gene_head \
@@ -706,7 +709,7 @@ submit_layer2_arm() {  # submit_layer2_arm <arm> <penalty> <selector and other f
             --arm '$arm' --penalty '$penalty' --report-nodes $NAMED_NODES --n-jobs '$LAYER2_CPUS' \
             $SPECIES_FLAG \
             ${PA_LAYER2_EXTRA:-} $flags")
-    resource_line "$jid" "pa-layer2-$arm" "$LAYER2_MEM" "$LAYER2_CPUS" "$LAYER2_TIME"
+    resource_line "$jid" "pa-layer2$JOB_TAG-$arm" "$LAYER2_MEM" "$LAYER2_CPUS" "$LAYER2_TIME"
 }
 
 # --------------------------------------------------------------------------------------------------
@@ -899,9 +902,10 @@ stage_fine_chain() {
             continue
         fi
         jid=$(sbatch --parsable "${CPU_FLAGS[@]}" \
-            --job-name="pa-l1$VARIANT_SUFFIX-$DRUG-c$c" --time="$LAYER1_TIME" --mem="$LAYER1_MEM" \
+            --job-name="pa-l1$VARIANT_SUFFIX$JOB_TAG-$DRUG-c$c" --time="$LAYER1_TIME" --mem="$LAYER1_MEM" \
             --cpus-per-task="$LAYER1_CPUS" \
-            --output="$LOGS/pa-l1${VARIANT_SUFFIX}-${DRUG}-c${c}_%J.out" --error="$LOGS/pa-l1${VARIANT_SUFFIX}-${DRUG}-c${c}_%J.err" \
+            --output="$LOGS/pa-l1${VARIANT_SUFFIX}${JOB_TAG}-${DRUG}-c${c}_%J.out" \
+            --error="$LOGS/pa-l1${VARIANT_SUFFIX}${JOB_TAG}-${DRUG}-c${c}_%J.err" \
             --wrap="cd '$ARRAY_REPO' && $ONE_THREAD PYTHONPATH='$ARRAY_REPO/src' '$PY' -m \
                 bacpredict.engine.segment_amr_lr.write_per_node_cross_fit_scores \
                 --split-table '$SPLIT_TABLE' --nuna-assignments '$NUNA' --embed-dir '$STORE_DIR' \
@@ -909,7 +913,7 @@ stage_fine_chain() {
                 --store-dtype float32 --out-dir '$LAYERED_OUT' --drug '$DRUG' --c '$c' \
                 --min-prevalence '$LAYER1_MIN_PREVALENCE' --n-folds 5 --seed 1 \
                 --segment-batch-size '$LAYER1_BATCH' --n-jobs '$LAYER1_CPUS'")
-        resource_line "$jid" "pa-l1$VARIANT_SUFFIX-$DRUG-c$c" "$LAYER1_MEM" "$LAYER1_CPUS" "$LAYER1_TIME"
+        resource_line "$jid" "pa-l1$VARIANT_SUFFIX$JOB_TAG-$DRUG-c$c" "$LAYER1_MEM" "$LAYER1_CPUS" "$LAYER1_TIME"
         after+=("$jid")
     done
     DEPENDENCY=()
