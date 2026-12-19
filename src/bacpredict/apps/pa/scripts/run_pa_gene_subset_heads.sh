@@ -81,7 +81,8 @@
 # out-of-fold column, so the holdout never takes part in choosing it. The store must be the one the Nuna
 # table was built on — esm_with_pseudogenes for PsA — or every node picks up a neighbouring gene's vector.
 #
-# Overrides: PA_SPLITS, PA_ESM_DIR, PA_NUNA, PA_DRUG, PA_SUBSET_OUT, PA_TOP_N, PA_SUBSET_LOGS,
+# Overrides: PA_SPLITS, PA_COHORT_DIR, PA_SPECIES, PA_ESM_DIR, PA_NUNA, PA_DRUG, PA_SUBSET_OUT,
+# PA_TOP_N, PA_SUBSET_LOGS,
 # HEADS_TIME, HEADS_MEM, SUBSET_TIME, SUBSET_MEM; for the two-layer head PA_LAYERED_OUT, PA_LAYER1_C,
 # PA_LAYER1_MIN_PREVALENCE, LAYER1_{TIME,MEM,CPUS}, LAYER2_{TIME,MEM,CPUS}, PA_LAYER2_EXTRA,
 # PA_LASSO_SHARES, PA_EFFLUX_QNR_NODES, PA_OTHER_CLASS_NODES; for the joint group lasso PA_JOINT_OUT,
@@ -101,6 +102,35 @@ DRUG=${PA_DRUG:-ciprofloxacin}
 COHORT_DIR=${PA_COHORT_DIR:-$ROOT/processed/thinned_random_holdout/psaonly/sketchlib_prune_k6}
 SPLITS=${PA_SPLITS:-$COHORT_DIR/splits}
 SPLIT_TABLE=$SPLITS/${DRUG}_split.csv
+# A table that pools species -- the pseudomonadales ones -- is read for one species through
+# load_splits' own filter, never by filtering the table here, which would be a second reader of the
+# holdout. Every stage that touches the table passes this flag, so no run can fit on one cohort and
+# score another. Empty (the default) reads the whole table, exactly as before.
+SPECIES=${PA_SPECIES:-}
+SPECIES_FLAG=${SPECIES:+--species $SPECIES}
+# The three PsA cohorts this driver is run on. All three draw on the same 7,186-genome PsA set and the
+# same two stores; they differ in which genomes are offered to the fit and how the holdout was drawn.
+#
+#   k6 thinned (the default, and every number PROJECT_STATE §3.11 records)
+#     PA_COHORT_DIR=$ROOT/processed/thinned_random_holdout/psaonly/sketchlib_prune_k6
+#     4,545 genomes: train 2,429 / validate 600 / holdout 1,393 / test_thinned 758 / ST155 123
+#
+#   the whole PsA set, random holdout -- the k6 cohort with the thinned-out genomes added back
+#     PA_SPLITS=$ROOT/processed/pseudomonadales_random_holdout/splits  PA_SPECIES=paeruginosa
+#     PA_SUBSET_OUT=$ROOT/processed/pseudomonadales_random_holdout/gene_subset_heads_paeruginosa
+#     7,186 genomes: train 4,524 / validate 1,145 / holdout 1,394 / ST155 123. Its holdout IS the k6
+#     holdout (1,393 of 1,394 shared) and its validate contains k6's, so a k6 arm and a whole-set arm
+#     are read on the same genomes: the comparison is what thinning costs, nothing else. The table also
+#     carries 5,168 acinetobacter train genomes, which PA_SPECIES is what keeps out.
+#
+#   the whole PsA set, whole-ST holdout -- train, validate and holdout STs mutually disjoint
+#     PA_COHORT_DIR=$ROOT/processed/psa_st_disjoint
+#     7,186 genomes: train 4,485 (575 STs) / validate 1,181 (170) / holdout 1,520 (216). Only 293 of its
+#     holdout are in k6's, so its AUROC is NOT comparable with the other two cohorts' -- it is a
+#     different question (a lineage never seen), read on different genomes.
+#
+# Neither full-cohort table has thinned_keep, so neither reports test_thinned; psa_st_disjoint has no
+# holdout_st either. The read-outs a table cannot give are left out, not faked.
 ESM=${PA_ESM_DIR:-$ROOT/processed/esm_with_pseudogenes}
 NUNA=${PA_NUNA:-$ROOT/processed/paeruginosa_cabbage_v2/nuna/nuna_assignments_L7n00.parquet}
 HEADS_OUT=${PA_HEADS_OUT:-$COHORT_DIR/linear_heads}
@@ -234,6 +264,14 @@ preflight() {
     [[ -d $ESM ]] || die "no embedding store at $ESM"
     [[ -s $NUNA ]] || die "no Nuna assignment table at $NUNA"
     [[ -x $PY ]] || die "no interpreter at $PY (link the shared .venv into the worktree)"
+    local n_species
+    n_species=$(awk -F, 'NR == 1 { for (i = 1; i <= NF; i++) if ($i == "species") c = i; next }
+                         c && $c != "" { seen[$c] = 1 }
+                         END { k = 0; for (v in seen) k++; print k }' "$SPLIT_TABLE")
+    if [[ -z $SPECIES && ${n_species:-0} -gt 1 ]]; then
+        die "$SPLIT_TABLE pools $n_species species in every split, and no species was named: every head
+             would be fitted across species. Set PA_SPECIES (PA_SPECIES=paeruginosa)."
+    fi
     case $ESM in *_with_pseudogenes) ;; *)
         die "$ESM is not the pseudogene-inclusive store the PsA Nuna table was built on — every node would
              read a neighbouring gene's vector. Override PA_ESM_DIR deliberately if that is really intended." ;;
@@ -247,24 +285,27 @@ stage_gate() {
     # The split-reader gate. Reads through load_splits and nothing else, and prints what PROJECT_STATE
     # records beside it so a cohort that is not the one intended is visible before any job is submitted.
     preflight
-    PYTHONPATH="$ARRAY_REPO/src" "$PY" - "$SPLIT_TABLE" "$DRUG" <<'PY'
+    PYTHONPATH="$ARRAY_REPO/src" "$PY" - "$SPLIT_TABLE" "$DRUG" "$SPECIES" "$COHORT_DIR" <<'PY'
 import sys
 from bacpredict.engine.splits.load_splits import load_split_ids, load_splits, load_thinned_split_ids
 
-table, drug = sys.argv[1], sys.argv[2]
-label_map, train, validate, holdout = load_splits(table)
+table, drug, species, cohort = sys.argv[1], sys.argv[2], sys.argv[3] or None, sys.argv[4]
+label_map, train, validate, holdout = load_splits(table, species=species)
 got = {"train": len(train), "validate": len(validate), "holdout": len(holdout)}
 for name, fn, split in (("test_thinned", load_thinned_split_ids, "holdout"),
                         ("holdout_st", load_split_ids, "holdout_st")):
     try:
-        got[name] = len(fn(table, split))
+        got[name] = len(fn(table, split, species=species))
     except ValueError as exc:
         got[name] = f"unavailable ({exc})"
-# PROJECT_STATE §3.11 records the k6 thinned PsA-only cohort for ciprofloxacin, and only for it. Another
-# drug of this cohort has its own sizes, which nothing records yet, so the gate prints them and compares
-# nothing -- a comparison against ciprofloxacin's would fail on every line and mean nothing.
+# PROJECT_STATE §3.11 records the k6 thinned PsA-only cohort for ciprofloxacin, and only for it.
+# Another drug of that cohort, or another cohort entirely, has its own sizes, which nothing records yet:
+# the gate prints them and compares nothing, because a comparison against ciprofloxacin-on-k6's would
+# fail on every line and mean nothing. The cohort is part of the condition, not just the drug -- the k6
+# sizes would read as a MISMATCH on every full-cohort run, and as a pass on a k6 run that was meant to
+# be a full-cohort one.
 expected = {"train": 2429, "validate": 600, "holdout": 1393, "test_thinned": 758, "holdout_st": 123}
-if drug != "ciprofloxacin":
+if drug != "ciprofloxacin" or not cohort.rstrip("/").endswith("sketchlib_prune_k6"):
     expected = {}
 print(f"{'split':<14}{'read':>10}{'expected':>12}")
 bad = 0
@@ -274,7 +315,9 @@ for key, value in got.items():
     if isinstance(value, int) and isinstance(want, int) and value != want:
         flag, bad = "   <-- MISMATCH", bad + 1
     print(f"{key:<14}{value:>10}{str(want):>12}{flag}")
-print(f"\nscoreable 0/1 labels: {len(label_map)}")
+print(f"\ncohort: {cohort}")
+print(f"species: {species or '(the whole table)'}")
+print(f"scoreable 0/1 labels: {len(label_map)}")
 if bad:
     sys.exit(f"\n{bad} split(s) differ from what PROJECT_STATE §3.11 records. Resolve before running.")
 print("\ngate OK")
@@ -499,7 +542,7 @@ stage_layer1_scores() {
             --wrap="cd '$ARRAY_REPO' && $ONE_THREAD PYTHONPATH='$ARRAY_REPO/src' '$PY' -m \
                 bacpredict.engine.segment_amr_lr.write_per_node_cross_fit_scores \
                 --split-table '$SPLIT_TABLE' --nuna-assignments '$NUNA' --embed-dir '$STORE_DIR' \
-                --store-kind '$STORE_KIND' $EXTRA_FLAGS \
+                --store-kind '$STORE_KIND' $EXTRA_FLAGS $SPECIES_FLAG \
                 --store-dtype float32 --out-dir '$LAYERED_OUT' --drug '$DRUG' --c '$c' \
                 --min-prevalence '$LAYER1_MIN_PREVALENCE' --n-folds 5 --seed 1 \
                 --segment-batch-size '$LAYER1_BATCH' --n-jobs '$LAYER1_CPUS'")
@@ -528,7 +571,7 @@ stage_weight_split() {
         --wrap="cd '$ARRAY_REPO' && $ONE_THREAD PYTHONPATH='$ARRAY_REPO/src' '$PY' -m \
             bacpredict.apps.pa.concat_head_weight_split \
             --split-table '$SPLIT_TABLE' --nuna-assignments '$NUNA' --embed-dir '$STORE_DIR' \
-            --store-kind '$STORE_KIND' $EXTRA_FLAGS --store-dtype float32 \
+            --store-kind '$STORE_KIND' $EXTRA_FLAGS $SPECIES_FLAG --store-dtype float32 \
             --nodes $WEIGHT_SPLIT_DETERMINANTS $WEIGHT_SPLIT_CONTROLS \
             --c $WEIGHT_SPLIT_C --permutation-c $WEIGHT_SPLIT_PERMUTATION_C \
             --n-permutations '$WEIGHT_SPLIT_PERMUTATIONS' --seed 1 \
@@ -552,7 +595,7 @@ stage_layer1_verify() {
         --wrap="cd '$ARRAY_REPO' && $ONE_THREAD PYTHONPATH='$ARRAY_REPO/src' '$PY' -m \
             bacpredict.engine.segment_amr_lr.verify_per_node_cross_fit_scores \
             --scores '$first' --split-table '$SPLIT_TABLE' --nuna-assignments '$NUNA' --embed-dir '$ESM' \
-            --store-kind esm --nodes $GYRA $GYRB")
+            --store-kind esm $SPECIES_FLAG --nodes $GYRA $GYRB")
     resource_line "$jid" "pa-layer1-verify" "$VERIFY_MEM" 2 "$VERIFY_TIME"
     # mem/wall: the same two builds as a one-off ran 1 m 56 s and peaked at 55.6 GB (job 58511545); the
     # Nuna assignment table for the cohort is most of it.
@@ -658,6 +701,7 @@ submit_layer2_arm() {  # submit_layer2_arm <arm> <penalty> <selector and other f
             bacpredict.engine.segment_amr_lr.fit_layered_gene_head \
             --scores $matrices --split-table '$SPLIT_TABLE' --out-dir '$LAYERED_OUT' --drug '$DRUG' \
             --arm '$arm' --penalty '$penalty' --report-nodes $NAMED_NODES --n-jobs '$LAYER2_CPUS' \
+            $SPECIES_FLAG \
             ${PA_LAYER2_EXTRA:-} $flags")
     resource_line "$jid" "pa-layer2-$arm" "$LAYER2_MEM" "$LAYER2_CPUS" "$LAYER2_TIME"
 }
@@ -680,7 +724,7 @@ submit_layer2_on() {  # submit_layer2_on <arm> <score matrix> <extra flags...>
         --wrap="cd '$ARRAY_REPO' && $ONE_THREAD PYTHONPATH='$ARRAY_REPO/src' '$PY' -m \
             bacpredict.engine.segment_amr_lr.fit_layered_gene_head \
             --scores '$matrix' --split-table '$SPLIT_TABLE' --out-dir '$STABILITY_OUT' --drug '$DRUG' \
-            --arm '$arm' --penalty lasso --all-nodes --report-nodes $NAMED_NODES \
+            --arm '$arm' --penalty lasso --all-nodes --report-nodes $NAMED_NODES $SPECIES_FLAG \
             --values-per-decade '$FINE_PER_DECADE' --cross-check-solvers liblinear $flags")
     resource_line "$jid" "pa-stab-$arm" "$FINE_MEM" 2 "$FINE_TIME"
     LAST_JID=$jid
@@ -858,7 +902,7 @@ stage_fine_chain() {
             --wrap="cd '$ARRAY_REPO' && $ONE_THREAD PYTHONPATH='$ARRAY_REPO/src' '$PY' -m \
                 bacpredict.engine.segment_amr_lr.write_per_node_cross_fit_scores \
                 --split-table '$SPLIT_TABLE' --nuna-assignments '$NUNA' --embed-dir '$STORE_DIR' \
-                --store-kind '$STORE_KIND' $EXTRA_FLAGS \
+                --store-kind '$STORE_KIND' $EXTRA_FLAGS $SPECIES_FLAG \
                 --store-dtype float32 --out-dir '$LAYERED_OUT' --drug '$DRUG' --c '$c' \
                 --min-prevalence '$LAYER1_MIN_PREVALENCE' --n-folds 5 --seed 1 \
                 --segment-batch-size '$LAYER1_BATCH' --n-jobs '$LAYER1_CPUS'")
